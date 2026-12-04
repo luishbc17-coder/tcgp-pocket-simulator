@@ -178,6 +178,11 @@ class TacticalFinishAgent(PlanningAgentV0914):
         win=next((x for x in proofs if x.result=='win'),None)
         if win:
             return self._play_proof(battle, win)
+        boosted = self._damage_supporter_ko(battle, viable)
+        if boosted:
+            attack, supporter = boosted
+            battle.play_trainer(supporter)
+            return self._execute_selected(battle, attack)
         fallback=self._choose_attack(battle,viable)
         default=_one(battle,fallback)
         if default is not None:

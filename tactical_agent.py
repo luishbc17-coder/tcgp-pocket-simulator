@@ -188,7 +188,12 @@ class TacticalAgent(RuleAgent):
         i = battle.current
         p, foe = battle.players[i], battle.players[1-i]
         battle.begin_turn()
+        self._guzma_when_useful(battle, urgent_only=True)
+        if battle.finished:
+            battle.end_turn()
+            return
         self._celestic_town_elder_when_useful(battle)
+        self._random_trainer_search_when_useful(battle)
 
         # Search and set up only while a Bench slot exists.
         for card in list(p.playable_hand()):
@@ -205,6 +210,7 @@ class TacticalAgent(RuleAgent):
                     battle.end_turn()
                     return
 
+        self._targeted_search_supporter_when_useful(battle)
         for card in list(p.playable_hand()):
             if card.kind == 'stadium' and not p.stadium_used and (not battle.stadium or battle.stadium.name != card.name):
                 battle.play_stadium(card)
@@ -213,6 +219,7 @@ class TacticalAgent(RuleAgent):
                     return
                 break
         self._fragrant_forest_when_useful(battle)
+        self._mesagoza_when_useful(battle)
         # Trade a hand Pokémon with a random deck Pokémon via the exact
         # Pokémon Communication rule, not a selective hidden-deck peek.
         if not p.item_locked:
@@ -221,6 +228,7 @@ class TacticalAgent(RuleAgent):
                     any(c.kind=='pokemon' for c in p.deck):
                 battle.play_trainer(trade)
 
+        self._draw_refresh_when_useful(battle, merchant_only=True)
         # Tool attachment: Deceptive Needle has an effect only on a Darkness
         # Pokemon in the Active Spot; don't waste it on a non-Dark Pokemon.
         for card in [c for c in list(p.playable_hand()) if c.kind == 'tool']:
@@ -367,12 +375,17 @@ class TacticalAgent(RuleAgent):
                 target = max(candidates,key=lambda mon:(mon.damage / mon.max_hp, -len(mon.energy)))
                 battle.play_trainer(turo, target=target)
         for card in list(p.playable_hand()):
-            if card.effect == 'research' and not p.supporter_used and len(p.hand) <= 5 and p.deck:
+            if (card.effect == 'research' and not p.supporter_used and len(p.hand) <= 5 and p.deck
+                    and self._damage_supporter_ko(battle) is None):
                 battle.play_trainer(card)
                 break
         for card in list(p.playable_hand()):
             if card.kind == 'pokemon' and card.stage == 0 and len(p.bench) < 3:
                 battle.bench_basic(card, trigger_bench_ability=(card.ability == 'legendary_drive' and sum(len(x.energy) for x in p.all_in_play()) >= 2))
+        self._electric_generator_when_useful(battle)
+        if battle.finished:
+            battle.end_turn()
+            return
         self._rainbow_when_useful(battle)
         if not p.energy_used and not (battle.turn == 0 and battle.first == i):
             target = self.select_energy_target(p)
@@ -463,6 +476,7 @@ class TacticalAgent(RuleAgent):
         # Avoid retreating unless the new Active can do something stronger.
         self._rising_road_when_useful(battle)
         self._shifting_stream_when_useful(battle)
+        self._full_heal_when_useful(battle)
         destination = self._retreat_option(battle)
         if destination:
             battle.retreat(destination)
@@ -497,10 +511,20 @@ class TacticalAgent(RuleAgent):
             if target:
                 battle.equip_tool(tool, target)
         self._korrina_when_useful(battle)
+        self._elemental_switch_when_useful(battle)
         self._dawn_when_useful(battle)
+        self._guzma_when_useful(battle)
+        if battle.finished:
+            battle.end_turn()
+            return
+        self._red_card_when_useful(battle)
+        self._silver_when_useful(battle)
         self._dark_chase_when_useful(battle)
         self._watch_over_when_useful(battle)
         self._clemonts_backpack_when_useful(battle)
+        self._full_heal_when_useful(battle)
+        self._potion_when_useful(battle)
+        self._draw_refresh_when_useful(battle)
         if p.active and p.active.can_attack:
             viable = [a for a in battle.available_attacks(p.active, p.all_in_play()) if battle.can_pay_energy(p.active, a, foe.active)
                       and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)]
@@ -511,7 +535,12 @@ class TacticalAgent(RuleAgent):
             battle.end_turn()
 
     def _execute_attack(self, battle: Battle, viable: list[Attack]):
-        self._execute_selected(battle, self._choose_attack(battle, viable))
+        selected = self._choose_attack(battle, viable)
+        boosted = self._damage_supporter_ko(battle, viable)
+        if boosted:
+            selected, supporter = boosted
+            battle.play_trainer(supporter)
+        self._execute_selected(battle, selected)
 
     def _execute_selected(self, battle: Battle, selected: Attack):
         self._will_when_useful(battle, selected)

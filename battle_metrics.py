@@ -204,6 +204,15 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
         if event.startswith(('P0 Dual Impact: +40 with ', 'P1 Dual Impact: +40 with ')):
             stats[int(event[1])]['dual_impact_stadium_boosts'] += 1
             continue
+        if event.startswith(('P0 Traveling Merchant:', 'P1 Traveling Merchant:')):
+            stats[int(event[1])]['traveling_merchant_tools_drawn'] += int(event.split(' takes ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Iono:', 'P1 Iono:')):
+            counts = stats[int(event[1])]
+            count = event.split(' redraws ')
+            counts['iono_own_cards_redrawn'] += int(count[1].split(';', 1)[0])
+            counts['iono_foe_cards_redrawn'] += int(count[2])
+            continue
         if event.startswith(('P0 Sightseer:', 'P1 Sightseer:')):
             stats[int(event[1])]['sightseer_stage1_drawn'] += int(event.split(' takes ',1)[1].split(' ',1)[0])
             continue
@@ -268,6 +277,20 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         if event.startswith(('P0 Chase Order: discards', 'P1 Chase Order: discards')):
             stats[int(event[1])]['chase_order_discards'] += 1
+            continue
+        trainer_activity = (
+            (' Mesagoza: finds ', 'mesagoza_searches'),
+            (' Elemental Switch: moves ', 'elemental_switch_moves'),
+            (' Electric Generator: heads', 'electric_generator_heads'),
+            (' Electric Generator: tails', 'electric_generator_tails'),
+            (' Red Card: P', 'red_card_uses'),
+            (' Giovanni: +10 damage', 'giovanni_boosts'),
+            (' Red: +20 damage', 'red_supporter_boosts'),
+        )
+        event_kind = next((key for marker, key in trainer_activity
+                           if event.startswith(('P0'+marker, 'P1'+marker))), None)
+        if event_kind:
+            stats[int(event[1])][event_kind] += 1
             continue
         if event.startswith(('P0 Fragrant Forest: puts ', 'P1 Fragrant Forest: puts ')):
             stats[int(event[1])]['fragrant_forest_searches'] += 1
@@ -372,6 +395,14 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         if event.startswith(('P0 Eevee Bag: ', 'P1 Eevee Bag: ')):
             stats[int(event[1])]['eevee_bag_boost_actions'] += 1
+            continue
+        if event.startswith(('P0 Order Pad:', 'P1 Order Pad:', 'P0 Arven:', 'P1 Arven:')):
+            side = int(event[1])
+            name = 'order_pad' if event[3:].startswith('Order Pad:') else 'arven'
+            stats[side][name + '_uses'] += 1
+            if '; found ' in event:
+                kind = event.split('; found ', 1)[1].split()[0]
+                stats[side][name + '_' + kind + '_found'] += 1
             continue
         if event.startswith(('P0 Pokémon Communication:', 'P1 Pokémon Communication:')):
             stats[int(event[1])]['pokemon_communication_uses'] += 1

@@ -105,6 +105,27 @@ def _is_one_of(source, *references):
 # Explicit reference transcriptions of the PocketDecks v5 English game text.
 # Multiple entries are accepted only where the wording is mechanically identical.
 TRAINER_EFFECTS = {
+    'Order Pad': ('order_pad', (
+        'Flip a coin. If heads, put a random Item card from your deck into your hand.',
+    )),
+    'Arven': ('arven', (
+        'Flip a coin. If heads, put a random Item card from your deck into your hand. If tails, put a random Pokémon Tool card from your deck into your hand.',
+    )),
+    'Electric Generator': ('electric_generator', (
+        'Flip a coin. If heads, take a [L] Energy from your Energy Zone and attach it to 1 of your Benched [L] Pokémon.',
+    )),
+    'Elemental Switch': ('elemental_switch', (
+        'Move a [R], [W], or [L] Energy from 1 of your Benched Pokémon to your Active Pokémon.',
+    )),
+    'Giovanni': ('giovanni', (
+        "During this turn, attacks used by your Pokémon do +10 damage to your opponent's Active Pokémon.",
+    )),
+    'Red': ('red_supporter', (
+        "During this turn, attacks used by your Pokémon do +20 damage to your opponent's Active Pokémon ex.",
+    )),
+    'Red Card': ('red_card', (
+        "Your opponent shuffles their hand into their deck and draws 3 cards.",
+    )),
     'Irida': ('irida', ('Heal 40 damage from each of your Pokémon that has any [W] Energy attached.',)),
     'Lyra': ('lyra', ('Switch your Active Pokémon that has damage on it with 1 of your Benched Pokémon.',)),
     'Professor Sada': ('professor_sada', (
@@ -155,14 +176,32 @@ TRAINER_EFFECTS = {
     "Professor's Research": ('research', (
         'Draw 2 cards.',
     )),
+    'Cabbie': ('cabbie_stadium_search', (
+        'Put a random Stadium card from your deck into your hand.',
+    )),
+    'Juliana': ('juliana_stage2_search', (
+        'Put a random Stage 2 Pokémon from your deck into your hand.',
+    )),
     'Poké Ball': ('pokeball', (
         'Put 1 random Basic Pokémon from your deck into your hand.',
     )),
     'Rare Candy': ('rare_candy', (
         "Choose 1 of your Basic Pokémon in play. If you have a Stage 2 card in your hand that evolves from that Pokémon, put that card on the Basic Pokémon to evolve it, skipping the Stage 1. You can't use this card during your first turn or on a Basic Pokémon that was put into play this turn.",
     )),
+    'Iono': ('iono', (
+        'Each player shuffles the cards in their hand into their deck, then draws that many cards.',
+    )),
+    'Traveling Merchant': ('traveling_merchant', (
+        'Look at the top 4 cards of your deck. Put all Pokémon Tool cards you find there into your hand. Shuffle the other cards back into your deck.',
+    )),
     'Copycat': ('copycat', (
         "Shuffle your hand into your deck. Draw a card for each card in your opponent's hand.",
+    )),
+    'Full Heal': ('full_heal', (
+        'Your Active Pokémon recovers from all Special Conditions.',
+    )),
+    'Potion': ('potion', (
+        'Heal 20 damage from 1 of your Pokémon.',
     )),
     'Erika': ('erika', (
         'Heal 50 damage from 1 of your [G] Pokémon.',
@@ -185,6 +224,12 @@ TRAINER_EFFECTS = {
     )),
     'Mars': ('mars', (
         "Your opponent shuffles their hand into their deck and draws a card for each of their remaining points needed to win.",
+    )),
+    'Guzma': ('guzma', (
+        "Discard all Pokémon Tool cards attached to each of your opponent's Pokémon.",
+    )),
+    'Silver': ('silver', (
+        "Your opponent reveals their hand. Choose a Supporter card you find there and shuffle it into your opponent's deck.",
     )),
     'X Speed': ('x_speed', (
         'During this turn, the Retreat Cost of your Active Pokémon is 1 less.',
@@ -226,6 +271,8 @@ TRAINER_EFFECTS = {
 def _recognize_trainer(r: dict):
     name = r['name']
     text = r.get('card_text')
+    if name in ("Iono", "Traveling Merchant") and str(r.get("subtype", "")).casefold() != "supporter":
+        raise UnsupportedEffect(f"{name}: subtipo deve ser Supporter")
     if name == 'Rare Candy':
         # PocketDecks' Rare Candy has two known generations of the same English
         # effect. Both must contain all three restrictions and the Stage 2 jump.
@@ -237,6 +284,12 @@ def _recognize_trainer(r: dict):
             and not ('except ' in t or 'unless ' in t)):
             return 'rare_candy'
         raise UnsupportedEffect(f'{name}: texto do Doce Raro divergente')
+    if name in ('Full Heal', 'Potion') and str(r.get('subtype', '')).casefold() != 'item':
+        raise UnsupportedEffect(f'{name}: categoria de Item divergente')
+    if name in ('Cabbie', 'Juliana') and str(r.get('subtype', '')).lower() != 'supporter':
+        raise UnsupportedEffect(f'{name}: tipo de treinador divergente')
+    if name in ('Giovanni', 'Red') and r.get('subtype') != 'Supporter':
+        raise UnsupportedEffect(f'{name}: subtipo deve ser Supporter')
     entry = TRAINER_EFFECTS.get(name)
     if entry is not None and _is_one_of(text, *entry[1]):
         return entry[0]
@@ -768,6 +821,9 @@ def compile_card(raw: dict) -> Card:
         else:
             raise UnsupportedEffect(f'{raw["name"]}: tipo {subtype} não implementado')
         if kind == 'stadium':
+            if raw['name'] == 'Mesagoza' and _same_text(raw.get('card_text'),
+                    "Once during each player's turn, that player may flip a coin. If heads, that player puts a random Pokémon from their deck into their hand."):
+                return Card(raw['id'], raw['name'], kind, effect='mesagoza')
             if raw['name'] == 'Peculiar Plaza' and _same_text(raw.get('card_text'),
                     "The Retreat Cost of each [P] Pokémon in play (both yours and your opponent's) is 2 less."):
                 return Card(raw['id'], raw['name'], kind, effect='peculiar_plaza')
@@ -848,7 +904,13 @@ def compile_card(raw: dict) -> Card:
                     'The Retreat Cost of the Basic Pokémon this card is attached to is 1 less.')):
                 return Card(raw['id'], raw['name'], kind, effect='small_balloon')
             raise UnsupportedEffect(f'{raw["name"]}: efeito de ferramenta ainda não implementado')
-        return Card(raw['id'], raw['name'], kind, effect=_recognize_trainer(raw))
+        effect = _recognize_trainer(raw)
+        expected_kind = {'order_pad': 'item', 'arven': 'supporter'}.get(effect)
+        if expected_kind and kind != expected_kind:
+            raise UnsupportedEffect(f'{raw["name"]}: categoria de treinador divergente')
+        if effect in ('guzma', 'silver') and kind != 'supporter':
+            raise UnsupportedEffect(f'{raw["name"]}: tipo deve ser Apoiador')
+        return Card(raw['id'], raw['name'], kind, effect=effect)
     if raw.get('type') != 'Pokémon':
         raise UnsupportedEffect(f'{raw["name"]}: categoria desconhecida')
     ability_handler = _recognize_ability(raw)
