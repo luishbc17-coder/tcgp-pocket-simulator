@@ -57,7 +57,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         keep_replay: bool = True,
                         left_payload: dict | None = None,
                         right_payload: dict | None = None,
-                        agent_mode: str = 'baseline') -> dict:
+                        agent_mode: str = 'baseline', *,
+                        round_offset: int = 0, collect_details: bool = True) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
@@ -68,6 +69,10 @@ def run_technical_batch(left: list[Card], right: list[Card],
         raise ValueError(f'games must be 1..{MAX_BATCH_GAMES}')
     if type(seed) is not int or seed < 0:
         raise ValueError('seed must be a nonnegative integer')
+    if type(round_offset) is not int or round_offset < 0:
+        raise ValueError('round_offset must be a nonnegative integer')
+    if not collect_details and keep_replay:
+        raise ValueError('A replay requires detailed round recording')
     if agent_mode not in MODE_AGENTS:
         raise ValueError('Política de simulação inválida (agent_mode)')
     verify_engine_compatibility()
@@ -91,8 +96,12 @@ def run_technical_batch(left: list[Card], right: list[Card],
     telemetry = new_telemetry()
     start_time = monotonic()
     for idx in range(games):
-        reverse = (idx // 2) % 2 == 1
-        left_goes_first = idx % 2 == 0
+        # Preserve seat and first-player sequence across chunks, including
+        # non-multiples of four. The offset also keeps each RNG seed unique.
+        round_index = idx + round_offset
+        round_seed = seed + round_index
+        reverse = (round_index // 2) % 2 == 1
+        left_goes_first = round_index % 2 == 0
         left_side = 1 if reverse else 0
         first_side = left_side if left_goes_first else 1 - left_side
         a, b = (right, left) if reverse else (left, right)
@@ -105,7 +114,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
             for seat, roster in enumerate((a, b)):
                 if hasattr(agents[seat], 'configure_own_deck'):
                     agents[seat].configure_own_deck(roster)
-            battle = AuditedBattle(a, b, ea, eb, seed=seed + idx,
+            battle = AuditedBattle(a, b, ea, eb, seed=round_seed,
                                    force_first=first_side,
                                    collect_trace=keep_replay and idx == 0)
             while not battle.finished:
@@ -119,19 +128,20 @@ def run_technical_batch(left: list[Card], right: list[Card],
             counts[outcome] += 1
             splits['left_first' if left_goes_first else 'right_first'][outcome] += 1
             seat_splits['left_as_p1' if reverse else 'left_as_p0'][outcome] += 1
-            rounds.append({
-                'round': idx + 1, 'seed': seed + idx,
-                'p0_deck': left_identity['signature'] if not reverse else right_identity['signature'],
-                'p1_deck': right_identity['signature'] if not reverse else left_identity['signature'],
-                'first_player': first_side, 'winner': battle.winner,
-                'outcome': outcome, 'half_turns': battle.turn,
-            })
+            if collect_details:
+                rounds.append({
+                    'round': round_index + 1, 'seed': round_seed,
+                    'p0_deck': left_identity['signature'] if not reverse else right_identity['signature'],
+                    'p1_deck': right_identity['signature'] if not reverse else left_identity['signature'],
+                    'first_player': first_side, 'winner': battle.winner,
+                    'outcome': outcome, 'half_turns': battle.turn,
+                })
+                merge_telemetry(telemetry, count_logged_actions(battle.log), reverse)
             total_actions += battle.checked_actions
             total_turns += battle.turn
-            merge_telemetry(telemetry, count_logged_actions(battle.log), reverse)
             if keep_replay and idx == 0:
                 replay = {
-                    'seed': seed, 'round': idx + 1, 'winner': battle.winner,
+                    'seed': round_seed, 'round': round_index + 1, 'winner': battle.winner,
                     'agent_mode': agent_mode,
                     'first_player': battle.first, 'turns': battle.turn,
                     'events': list(battle.log), 'snapshots': battle.trace,
@@ -142,7 +152,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                     'note': 'Technical prototype replay, not a certified real-game match.'
                 }
         except (RuleError, ValueError, IndexError, AssertionError, TypeError) as ex:
-            errors.append({'round': idx + 1, 'seed': seed + idx,
+            errors.append({'round': round_index + 1, 'seed': round_seed,
                            'type': type(ex).__name__, 'message': str(ex),
                            'p0_deck': left_identity['signature'] if not reverse else right_identity['signature'],
                            'p1_deck': right_identity['signature'] if not reverse else left_identity['signature'],
@@ -176,7 +186,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
             k:{o:seat_splits[k][o] for o in ('left','right','draw')}
             for k in ('left_as_p0','left_as_p1')},
         'average_half_turns': round(total_turns / valid, 3) if valid else None,
-        'checked_actions': total_actions,
+        'checked_actions': total_actions, 'total_half_turns': total_turns,
         'telemetry': serialize_telemetry(telemetry),
         'duration_distribution': duration_distribution(rounds),
         'seed': seed, 'errors': errors, 'sample_replay': replay,

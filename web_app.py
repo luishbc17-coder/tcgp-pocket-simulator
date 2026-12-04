@@ -1,6 +1,7 @@
 """TCG Pocket Lab: deck analysis and audited technical simulations."""
 import json
 from collections import defaultdict
+from time import monotonic
 import streamlit as st
 import requests
 from catalog_online import fetch_catalog, validate_selection, URL
@@ -15,7 +16,9 @@ from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
 from card_support import build_support_index, coverage_summary
-from meta_gauntlet import build_gauntlet_plan, run_meta_gauntlet, MAX_GAMES_PER_OPPONENT, MAX_TOTAL_GAMES
+from meta_gauntlet import (build_gauntlet_plan, run_meta_gauntlet, allocate_long_series,
+                            run_long_gauntlet, MAX_TOTAL_GAMES, MAX_LONG_SERIES_GAMES,
+                            LONG_SERIES_LOCK)
 from meta_matrix import build_matrix_plan, run_meta_matrix, MAX_GAMES_PER_PAIR, MAX_TOTAL_MATRIX_GAMES
 from matrix_insights import score_interval, interesting_rounds
 from matrix_replay import replay_matrix_round
@@ -1089,14 +1092,29 @@ if current_view == 'Contra vários':
         key='gauntlet_field_v093')
     include_mirror = st.checkbox('Incluir confronto espelhado (se houver)',
         value=False, key='gauntlet_mirror_v093')
-    gauntlet_games = st.select_slider('Partidas por adversário compatível',
-        options=gauntlet_sizes, value=initial_games, key='gauntlet_games_v093')
+    gauntlet_mode = st.radio('Como definir a série', ('Por adversário', 'Total da série'),
+                             horizontal=True, key='gauntlet_size_mode')
+    use_long_series = gauntlet_mode == 'Total da série'
+    if use_long_series:
+        total_requested = int(st.number_input('Total de partidas (até 100.000)', min_value=1,
+            max_value=MAX_LONG_SERIES_GAMES, value=MAX_LONG_SERIES_GAMES, step=1,
+            key='gauntlet_total_games'))
+        gauntlet_games = 0
+        st.caption('Divide o total entre os adversários compatíveis. A série longa pode levar alguns minutos. '
+                   'Mantenha a aba aberta e na mesma tela; se o servidor reiniciar, inicie uma nova série.')
+        if agent_mode == 'planning_v0915':
+            st.warning('A IA Planejadora leva bem mais tempo. Para uma série de 100 mil, prefira a Estratégica.')
+    else:
+        total_requested = 0
+        gauntlet_games = st.select_slider('Partidas por adversário compatível',
+            options=gauntlet_sizes, value=initial_games, key='gauntlet_games_v093')
     gauntlet_seed = st.number_input('Semente da série', min_value=0, max_value=2_000_000_000,
         value=20261116, step=1, key='gauntlet_seed_v093')
     gauntlet_player = payload()
     gauntlet_request = {
         'player': gauntlet_player, 'field': list(chosen_gauntlet),
         'mirror': bool(include_mirror), 'games': int(gauntlet_games),
+        'mode': gauntlet_mode, 'total': total_requested,
         'seed': int(gauntlet_seed), 'agent_mode': agent_mode,
     }
     gauntlet_data = None
@@ -1138,52 +1156,86 @@ if current_view == 'Contra vários':
             if gauntlet_plan['ready'] == 0:
                 st.warning('Nenhum dos adversários selecionados é simulável com seu deck. '
                            'Confira os motivos ou escolha outro confronto.')
-            st.caption(f"Execução prevista: {gauntlet_plan['ready'] * int(gauntlet_games)} partidas "
-                       f"auditadas em {gauntlet_plan['ready']} confronto(s).")
+            ready = gauntlet_plan['ready']
+            if use_long_series and ready and total_requested >= ready:
+                allocation = allocate_long_series(gauntlet_plan, total_requested)
+                low, high = min(allocation.values()), max(allocation.values())
+                interval = str(low) if low == high else f'{low}–{high}'
+                st.caption(f'Execução prevista: {total_requested:,} partidas auditadas em {ready} '
+                           f'confronto(s), {interval} por adversário.'.replace(',', '.'))
+            elif not use_long_series:
+                st.caption(f"Execução prevista: {ready * int(gauntlet_games)} partidas "
+                           f"auditadas em {ready} confronto(s).")
         except (requests.RequestException, ValueError, TypeError, KeyError, RuleError) as exc:
             st.error(f'Falha na verificação do meta: {exc}')
     else:
         st.info('Escolha pelo menos um deck adversário para montar a série.')
     gauntlet_ready = gauntlet_plan['ready'] if gauntlet_plan else 0
-    can_run_gauntlet = 0 < gauntlet_ready * int(gauntlet_games) <= MAX_TOTAL_GAMES
+    count = total_requested if use_long_series else gauntlet_ready * int(gauntlet_games)
+    can_run_gauntlet = ((0 < gauntlet_ready <= count <= MAX_LONG_SERIES_GAMES) if use_long_series
+                         else (0 < count <= MAX_TOTAL_GAMES))
     if gauntlet_ready:
         st.info(f'{gauntlet_plan["ready"]} confronto(s) disponível(is). Os decks pendentes serão ignorados, não contam como derrota.')
-    if gauntlet_ready * int(gauntlet_games) > MAX_TOTAL_GAMES:
+    if use_long_series and 0 < count < gauntlet_ready:
+        st.warning(f'Escolha pelo menos {gauntlet_ready} partidas para incluir todos os adversários compatíveis.')
+    if not use_long_series and count > MAX_TOTAL_GAMES:
         suggested = max((n for n in gauntlet_sizes if n * gauntlet_ready <= MAX_TOTAL_GAMES), default=None)
         detail = (f' Selecione {suggested} ou menos em Partidas por adversário compatível.'
                   if suggested else ' Selecione menos adversários.')
-        st.warning(f'Limite por rodada: {MAX_TOTAL_GAMES} partidas. '
-                   f'Esta configuração pede {gauntlet_ready * int(gauntlet_games)}.' + detail)
+        st.warning(f'Limite do modo por adversário: {MAX_TOTAL_GAMES} partidas. '
+                   f'Esta configuração pede {count}.' + detail + ' Ou escolha Total da série.')
     if st.button('▶ Simular apenas os confrontos compatíveis', use_container_width=True,
                  disabled=not can_run_gauntlet, key='run_gauntlet_v093'):
-        bar = st.progress(0, text='Preparando confrontos auditados…')
-        try:
-            count = gauntlet_plan['ready'] * int(gauntlet_games)
-            def update_gauntlet(done, expected):
-                if expected:
-                    bar.progress(min(1.0, done/expected),
-                                 text=f'{done}/{expected} partidas técnicas')
-            output = run_meta_gauntlet(
-                gauntlet_player, gauntlet_field, cards, gauntlet_data,
-                games_per_opponent=int(gauntlet_games), seed=int(gauntlet_seed),
-                agent_mode=agent_mode, include_mirror=bool(include_mirror),
-                progress=update_gauntlet)
-            st.session_state['gauntlet_report_v093'] = {
-                'request': gauntlet_request, 'report': output}
-            bar.progress(1.0, text=f'{output["completed"]}/{count} concluídas')
-        except (RuleError, UnsupportedEffect, ValueError, IndexError,
-                TypeError, KeyError, AttributeError, RuntimeError) as exc:
-            st.error(f'Não foi possível concluir a série: {type(exc).__name__}: {exc}')
-            st.session_state['gauntlet_failure_v0933'] = {
-                'kind': 'technical_gauntlet_failure',
-                'version': VERSION,
-                'agent_mode': agent_mode,
-                'request': gauntlet_request,
-                'error_type': type(exc).__name__,
-                'error_message': str(exc)[:500],
-            }
+        if use_long_series and not LONG_SERIES_LOCK.acquire(blocking=False):
+            st.info('Já tem uma série longa rodando neste servidor. Tente novamente quando ela terminar.')
         else:
-            st.session_state.pop('gauntlet_failure_v0933', None)
+            try:
+                st.session_state.pop('gauntlet_report_v093', None)
+                bar = st.progress(0, text='Preparando confrontos auditados…')
+                last_shown = [0]
+                series_started = monotonic()
+                def update_gauntlet(done, expected):
+                    if expected and (not use_long_series or done == expected or done-last_shown[0] >= 100):
+                        last_shown[0] = done
+                        msg = f'{done:,}/{expected:,} partidas processadas'.replace(',', '.')
+                        if use_long_series and 0 < done < expected and done >= 1000:
+                            left_seconds = round((monotonic()-series_started) * (expected-done)/done)
+                            if left_seconds >= 60:
+                                msg += f' · faltam cerca de {(left_seconds+30)//60} min'
+                            elif left_seconds > 0:
+                                msg += f' · faltam cerca de {left_seconds} s'
+                        bar.progress(min(1.0, done/expected), text=msg)
+                options = dict(seed=int(gauntlet_seed), agent_mode=agent_mode,
+                               include_mirror=bool(include_mirror), progress=update_gauntlet)
+                if use_long_series:
+                    output = run_long_gauntlet(
+                        gauntlet_player, gauntlet_field, cards, gauntlet_data,
+                        total_games=total_requested, **options)
+                else:
+                    output = run_meta_gauntlet(
+                        gauntlet_player, gauntlet_field, cards, gauntlet_data,
+                        games_per_opponent=int(gauntlet_games), **options)
+                st.session_state['gauntlet_report_v093'] = {
+                    'request': gauntlet_request, 'report': output}
+                completed_count = output['completed']
+                bar.progress(min(1.0, completed_count/count),
+                             text=f'{completed_count:,}/{count:,} concluídas'.replace(',', '.'))
+            except (RuleError, UnsupportedEffect, ValueError, IndexError,
+                    TypeError, KeyError, AttributeError, RuntimeError) as exc:
+                st.error(f'Não foi possível concluir a série: {type(exc).__name__}: {exc}')
+                st.session_state['gauntlet_failure_v0933'] = {
+                    'kind': 'technical_gauntlet_failure',
+                    'version': VERSION,
+                    'agent_mode': agent_mode,
+                    'request': gauntlet_request,
+                    'error_type': type(exc).__name__,
+                    'error_message': str(exc)[:500],
+                }
+            else:
+                st.session_state.pop('gauntlet_failure_v0933', None)
+            finally:
+                if use_long_series:
+                    LONG_SERIES_LOCK.release()
     last_failure = st.session_state.get('gauntlet_failure_v0933')
     if last_failure and last_failure['request'] == gauntlet_request:
         st.download_button('⬇️ Baixar diagnóstico de falha da simulação',
@@ -1204,7 +1256,8 @@ if current_view == 'Contra vários':
             'Derrotas': row['outcomes']['right'] if row['outcomes'] else None,
             'Empates': row['outcomes']['draw'] if row['outcomes'] else None,
             'Vitórias (%)': row['win_rate'],
-            'Partidas': row['completed'],
+            'Previstas': row.get('planned', gauntlet_report.get('games_per_opponent') if row['outcomes'] else 0),
+            'Concluídas': row['completed'],
         } for row in gauntlet_report['results']], use_container_width=True, hide_index=True)
         g1,g2 = st.columns(2, gap='small')
         g1.metric('Partidas técnicas concluídas', gauntlet_report['completed'])
@@ -1212,8 +1265,16 @@ if current_view == 'Contra vários':
         if gauntlet_report['overall_win_rate'] is not None:
             st.metric('Vitórias nos confrontos executados',
                       f'{gauntlet_report["overall_win_rate"]:.1f}%')
+        if gauntlet_report.get('format') == 'long_aggregate':
+            planned = gauntlet_report['configured']
+            remaining = gauntlet_report['not_attempted']
+            if remaining or gauntlet_report['failed']:
+                st.warning(f'Série parcial: {planned:,} previstas, {remaining:,} não executadas e '
+                           f'{gauntlet_report["failed"]:,} falhas.'.replace(',', '.'))
+            st.caption('O relatório da série longa guarda resultados, sementes e falhas por adversário, '
+                       'não o replay individual de cada partida.')
         st.caption(gauntlet_report['overall_rate_note'])
-        st.download_button('⬇️ Baixar relatório completo da série (JSON)',
+        st.download_button('⬇️ Baixar relatório da série (JSON)',
             data=json.dumps(gauntlet_report, ensure_ascii=False, indent=2),
             file_name='meu_deck_vs_meta_v093.json', mime='application/json',
             use_container_width=True, key='download_gauntlet_v093')
@@ -1567,7 +1628,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Treinadores finais + Fósseis · 46 efeitos de Treinador acrescentados.')
+    st.caption('Pacote Série 100 mil · Conserva os lotes de Fósseis e Treinadores finais.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')
