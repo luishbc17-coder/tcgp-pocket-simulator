@@ -1486,11 +1486,11 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote cumulativo: Mew ex, Mega Lopunny ex, Butterfree e Paldean Clodsire.')
+    st.caption('Pacote 51 decks: Zona de Energia multicolorida e nove novas listas.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
-    st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, energia de tipo único, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
+    st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')
-    st.warning('Ainda não são universais: ferramentas, estádios e ataques ainda não auditados; Zona com vários tipos; estratégia avançada e validação independente de fidelidade. Nocautes simultâneos de ataques agora são resolvidos em grupo e testados. Não trate os lotes técnicos como win rates reais.')
+    st.warning('Ainda não são universais: ferramentas, estádios e ataques ainda não auditados; estratégia avançada e validação independente de fidelidade. Nocautes simultâneos de ataques agora são resolvidos em grupo e testados. Não trate os lotes técnicos como win rates reais.')
     st.divider()
     st.subheader('Auditoria do catálogo')
     audit=audit_core_cards(cards)
@@ -1530,8 +1530,6 @@ if current_view == 'Diagnóstico':
         st.caption('Cada ID cadastrado conta separadamente. Cobertura técnica não mede fidelidade competitiva.')
         st.subheader('Compatibilidade do seu deck')
         compiled, blocked=compile_deck(st.session_state.counts,gp)
-        if len(st.session_state.energy) != 1:
-            blocked.append('Zona de energia multicolorida ainda não suportada')
         if not blocked:
             st.success('Todas as cartas selecionadas têm handlers cadastrados. Isso ainda não valida uma partida contra o meta.')
         else:

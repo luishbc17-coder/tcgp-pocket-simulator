@@ -105,8 +105,16 @@ def _is_one_of(source, *references):
 # Explicit reference transcriptions of the PocketDecks v5 English game text.
 # Multiple entries are accepted only where the wording is mechanically identical.
 TRAINER_EFFECTS = {
+    'Irida': ('irida', ('Heal 40 damage from each of your Pokémon that has any [W] Energy attached.',)),
+    'Lyra': ('lyra', ('Switch your Active Pokémon that has damage on it with 1 of your Benched Pokémon.',)),
+    'Professor Sada': ('professor_sada', (
+        'Attach 3 different types of Energy from your discard pile to your Ancient Pokémon in any way you like.',
+    )),
     'Will': ('will', (
         'The next time you flip any number of coins for the effect of an attack, Ability, or Trainer card after using this card on this turn, the first coin flip will definitely be heads.',
+    )),
+    'Sweet Honey': ('sweet_honey', (
+        'Choose 1 of your Pokémon, and then flip a coin until you get tails. For each heads, heal 20 damage from that Pokémon.',
     )),
     'Celestic Town Elder': ('celestic_town_elder', (
         'Put 1 random Basic Pokémon from your discard pile into your hand.',
@@ -119,6 +127,9 @@ TRAINER_EFFECTS = {
     )),
     'Dawn': ('dawn_move_energy', (
         'Move an Energy from 1 of your Benched Pokémon to your Active Pokémon.',
+    )),
+    'Diantha': ('diantha', (
+        'Heal 90 damage from 1 of your [P] Pokémon that has 2 or more [P] Energy attached. If you healed any damage in this way, discard 2 [P] Energy from that Pokémon.',
     )),
     'Rika': ('rika', (
         'Produce 2 [F] Energy from your Energy Zone, and attach it to 1 of your Whiscash or Paldean Clodsire.',
@@ -239,6 +250,34 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    if (r['name'] == 'Dratini' and name == 'Tail Strike' and cost == ('colorless',)
+            and damage == 10 and _same_text(effect,
+            'Flip a coin. If heads, this attack does 20 more damage.')):
+        return Attack(name, cost, damage, 'tail_strike')
+    if (r['name'] == 'Gouging Fire' and name == 'Scorching Interruption'
+            and cost == ('fire', 'lightning', 'colorless') and damage == 100
+            and _same_text(effect, "Discard 2 Energy from this Pokémon. During your opponent's next turn, this Pokémon takes −30 damage from attacks.")):
+        return Attack(name, cost, damage, 'scorching_interruption')
+    if (r['name'] == 'Mega Rayquaza ex' and name == 'Mega Burst'
+            and cost == ('fire', 'lightning') and damage == 50
+            and _same_text(effect, 'Discard all [R] and [L] Energy from this Pokémon, and this attack does 50 damage for each Energy you discarded in this way.')):
+        return Attack(name, cost, damage, 'mega_burst')
+    if (r['name'] == 'Exeggcute' and name == 'Growth Spurt' and cost == ('colorless',)
+            and damage in (None,0) and _same_text(effect,
+            'Take a [G] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return Attack(name, cost, 0, 'growth_spurt')
+    if (r['name'] == 'Alolan Exeggutor ex' and name == 'Long-Neck Hammering'
+            and cost == ('grass','grass','grass') and damage == 100 and _same_text(effect,
+            "1 of your opponent's Benched Pokémon is chosen at random. This attack also does 50 damage to it.")):
+        return Attack(name, cost, damage, 'long_neck_hammering')
+    if (r['name'] == 'Ivysaur' and name == 'Synthesis' and cost == ('grass',)
+            and damage in (None,0) and _same_text(effect,
+            'Take 2 [G] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return Attack(name, cost, 0, 'synthesis')
+    if (r['name'] == 'Mega Venusaur ex' and name == 'Critical Bloom'
+            and cost == ('grass','grass','colorless','colorless') and damage == 120 and _same_text(effect,
+            "Your opponent's Active Pokémon is now Poisoned and Asleep.")):
+        return Attack(name, cost, damage, 'poison_and_sleep')
     if (r['name'] == 'Riolu' and name == 'Fighting Fist' and cost == ('fighting',) and damage == 10
             and _same_text(effect, "If your opponent's Active Pokémon is a Pokémon ex, this attack does 30 more damage.")):
         return Attack(name, cost, damage, 'against_ex_plus_30')
@@ -270,6 +309,16 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage in (None, 0) and _same_text(effect,
             'Switch this Pokémon with 1 of your Benched Pokémon.')):
         return Attack(name, cost, 0, 'teleport')
+    if (r['name'] == 'Gible' and name == 'Take Down' and cost == ('colorless',)
+            and damage == 30 and _same_text(effect, 'This Pokémon also does 10 damage to itself.')):
+        return Attack(name, cost, damage, 'recoil_10')
+    if (r['name'] == 'Dratini' and name == 'Slam' and cost == ('colorless',)
+            and damage == 20 and _same_text(effect, 'Flip 2 coins. This attack does 20 damage for each heads.')):
+        return Attack(name, cost, damage, 'slam_20_twice')
+    if (r['name'] == 'Mega Garchomp ex' and name == 'Falling Edge'
+            and cost == ('water', 'fighting', 'colorless') and damage == 190
+            and _same_text(effect, 'Discard 2 random Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'falling_edge')
     if (r['name'] == 'Meltan' and name == 'Amass' and cost == ('metal',)
             and damage in (None, 0) and _same_text(effect,
             'Take 1 [M] Energy from your Energy Zone and attach it to this Pokémon.')):
@@ -293,6 +342,22 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and cost == ('darkness','darkness','colorless','colorless') and damage == 180
             and _same_text(effect, 'Discard the top 2 cards of your deck.')):
         return Attack(name, cost, damage, 'crushing_rampage')
+    if (r['name'] == 'Mega Skarmory ex' and name == 'Shredding Claw'
+            and cost == ('metal','metal','colorless') and damage == 90 and _same_text(effect,
+            'Flip a coin until you get tails. This attack does 50 more damage for each heads.')):
+        return Attack(name, cost, damage, 'shredding_claw')
+    if (r['name'] == 'Minior' and name == 'Cosmic Tackle' and cost == ('colorless',)
+            and damage == 10 and _same_text(effect,
+            "If your opponent's Active Pokémon has an Ability, this attack does 40 more damage.")):
+        return Attack(name, cost, damage, 'opponent_ability_plus_40')
+    if (r['name'] == 'Dedenne ex' and name == 'Dede-Circuit' and cost == ('lightning','lightning')
+            and damage == 40 and _same_text(effect,
+            'This attack does 40 damage for each Pokémon Tool attached to all of your Pokémon.')):
+        return Attack(name, cost, damage, 'own_tools_times_40')
+    if (r['name'] == 'Indeedee ex' and name == 'Psychic' and cost == ('psychic','psychic')
+            and damage == 30 and _same_text(effect,
+            "This attack does 30 more damage for each Energy attached to your opponent's Active Pokémon.")):
+        return Attack(name, cost, damage, 'opponent_energy_plus_30')
     if (r['name'] == 'Mega Lopunny ex' and name == 'Rapid Smashers'
             and cost == ('fighting','fighting') and damage == 90 and _same_text(effect,
             "Flip 2 coins. This attack does 90 damage for each heads. Your opponent's Active Pokémon is now Confused.")):
@@ -346,6 +411,14 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage in (None, 0) and _same_text(effect,
             'Choose 2 of your Benched Pokémon. For each of those Pokémon, take a [P] Energy from your Energy Zone and attach it to that Pokémon.')):
         return Attack(name, cost, 0, 'zone_psychic_to_two_bench')
+    if (r['name'] == 'Mega Gardevoir ex' and name == 'Fantasia Force'
+            and cost == ('psychic', 'psychic') and damage == 110
+            and _same_text(effect, 'Take 3 [P] Energy from your Energy Zone and attach it to your [P] Pokémon in any way you like.')):
+        return Attack(name, cost, damage, 'fantasia_force')
+    if ((r['name'], name, damage) in (('Ralts', 'Confuse Ray', None), ('Ralts', 'Confuse Ray', 0),
+                                      ('Kirlia', 'Psybeam', 20)) and cost == ('psychic',)
+            and _same_text(effect, "Your opponent's Active Pokémon is now Confused.")):
+        return Attack(name, cost, damage or 0, 'confuse_active')
     if (r['name'] == 'Mega Diancie ex' and name == 'Brilliant Storm' and cost == ('colorless',) * 3
             and damage == 40 and _same_text(effect,
             'This attack does 20 more damage for each [P] Energy attached to all of your Pokémon.')):
@@ -358,7 +431,19 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage in (None, 0) and _same_text(effect,
             'Flip 3 coins. Take an amount of [P] Energy from your Energy Zone equal to the number of heads and attach it to your Benched [P] Pokémon in any way you like.')):
         return Attack(name, cost, 0, 'secret_guidance')
-    if (r['name'] == 'Grovyle' and name == 'Slicing Snipe' and cost == ('grass','grass')
+    if (r['name'] == 'Giratina ex' and name == 'Dragon Impact' and damage == 140
+            and cost == ('grass', 'psychic', 'colorless')
+            and _same_text(effect, 'Discard 2 random Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_2_self_random')
+    if (r['name'] == 'Drampa' and name == 'Power Blast' and damage == 70
+            and cost == ('colorless',) * 2
+            and _same_text(effect, 'Discard a random Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_1_self_random')
+    if (r['name'] == 'Giratina ex' and name == 'Chaotic Impact' and damage == 130
+            and cost == ('psychic', 'psychic', 'psychic', 'colorless')
+            and _same_text(effect, 'This Pokémon also does 20 damage to itself.')):
+        return Attack(name, cost, damage, 'recoil_20')
+    if (r['name'] == 'Grovyle'  and name == 'Slicing Snipe' and cost == ('grass','grass')
             and damage in (None, 0) and _same_text(effect,
             "This attack does 50 damage to 1 of your opponent's Benched Pokémon.")):
         return Attack(name, cost, 0, 'bench_only_50')
@@ -533,6 +618,26 @@ def _recognize_ability(r: dict) -> str:
         return ''
     name = data.get('name')
     effect = data.get('effect')
+    if (r['name'] == 'Garchomp' and name == 'Reckless Shearing' and _same_text(effect,
+            'You must discard a card from your hand in order to use this Ability. Once during your turn, you may draw a card.')):
+        return 'reckless_shearing'
+    if (r['name'] == 'Goomy' and name == 'Sticky Membrane' and _same_text(effect,
+            "As long as this Pokémon is in the Active Spot, attacks used by your opponent's Active Pokémon cost 1 [C] more.")):
+        return 'sticky_membrane'
+    if (r['name'] == 'Indeedee ex' and name == 'Watch Over' and _same_text(effect,
+            'Once during your turn, you may heal 20 damage from your Active Pokémon.')):
+        return 'watch_over'
+    if (r['name'] == 'Ribombee' and name == 'Honey Gather' and _is_one_of(effect,
+            'Once during your turn, you may use this Ability. Put a Sweet Honey rental card into your hand.',
+            'Once during your turn, you may use this Ability. Put a rental card into your hand.')):
+        # The second text is the v5 scrape with inline Sweet Honey icon omitted.
+        return 'honey_gather'
+    if (r['name'] == 'Celebi' and name == 'Time Recall' and _same_text(effect,
+            'Each of your evolved Pokémon can use any attack from its previous Evolutions. (You still need the necessary Energy to use each attack.)')):
+        return 'time_recall'
+    if (r['name'] == 'Venusaur' and name == 'Sunny Heal' and _same_text(effect,
+            'Once during your turn, you may heal 30 damage from your Active Pokémon.')):
+        return 'sunny_heal'
     if (r['name'] == 'Lucario' and name == 'Fighting Coach' and _same_text(effect,
             "Attacks used by your [F] Pokémon do +20 damage to your opponent's Active Pokémon.")):
         return 'fighting_coach'
@@ -554,13 +659,25 @@ def _recognize_ability(r: dict) -> str:
     if (r['name'] == 'Melmetal' and name == 'Metal Scrum' and _same_text(effect,
             "As long as this Pokémon is in play, all of your [M] Pokémon take −20 damage from attacks from your opponent's Pokémon. This effect doesn't stack.")):
         return 'metal_scrum'
+    if (r['name'] == 'Meloetta' and name == 'Strange Singing'
+            and _same_text(effect, 'At the beginning of your turn, if this Pokémon is in the Active Spot, put a random [P] Pokémon from your deck into your hand.')):
+        return 'strange_singing'
+    if (r['name'] == 'Comfey' and name == 'Flower Shield'
+            and _same_text(effect, "Each of your Pokémon that has any [P] Energy attached recovers from all Special Conditions and can't be affected by any Special Conditions.")):
+        return 'flower_shield'
     if (r['name'] == 'Teal Mask Ogerpon ex' and name == 'Soothing Wind' and _same_text(effect,
             "Each of your Pokémon that has any Energy attached recovers from all Special Conditions and can't be affected by any Special Conditions.")):
         return 'soothing_wind'
     if (r['name'] == 'Shuckle ex' and name == 'Solid Shell'
             and _same_text(effect, 'This Pokémon takes −20 damage from attacks.')):
         return 'fur_coat'
-    if (r['name'] == 'Frogadier' and name == 'Sudden Duplication' and _same_text(effect,
+    if (r['name'] == 'Dragonair' and _same_text(name, "Dragon's Blessing") and _same_text(effect,
+            'Once during your turn, if this Pokémon is on your Bench, you may attach an Energy from your discard pile to your Active [N] Pokémon.')):
+        return 'dragon_blessing'
+    if (r['name'] == 'Giratina ex' and _same_text(name, 'Broken-Space Bellow') and _same_text(effect,
+            'Once during your turn, you may take a [P] Energy from your Energy Zone and attach it to this Pokémon. If you use this Ability, your turn ends.')):
+        return 'broken_space_bellow'
+    if (r['name'] == 'Frogadier' and name == 'Sudden Duplication'  and _same_text(effect,
             'Once during your turn, when you play this card from your hand to evolve 1 of your Pokémon, you may use this Ability. Put a random Frogadier from your deck onto your Bench.')):
         return 'sudden_duplication'
     if (r['name'] == 'Greninja ex' and name == 'Shifting Stream' and _same_text(effect,
@@ -678,6 +795,9 @@ def compile_card(raw: dict) -> Card:
             raise UnsupportedEffect(f"{raw['name']}: efeito de Stadium não reconhecido")
         if kind == 'tool':
             detail = raw.get('card_text')
+            if raw['name'] == 'Memory Light' and _same_text(detail,
+                    'The Pokémon this card is attached to can use any attack from its previous Evolutions. (You still need the necessary Energy to use each attack.)'):
+                return Card(raw['id'], raw['name'], kind, effect='memory_light')
             if (raw['name'] == 'Rocky Helmet' and _same_text(detail,
                     "If the Pokémon this card is attached to is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 20 damage to the Attacking Pokémon.")):
                 return Card(raw['id'], raw['name'], kind, effect='rocky_helmet')
@@ -693,9 +813,21 @@ def compile_card(raw: dict) -> Card:
             if (raw['name'] == 'Deceptive Needle' and _same_text(detail,
                 "at the end of your turn, if the [ d ] pokémon this card is attached to is in the active spot, do 10 damage to your opponent's active pokémon")):
                 return Card(raw['id'],raw['name'],kind,effect='deceptive_needle')
+            if raw['name'] == 'Ancient Booster Energy Capsule' and _same_text(detail,
+                    'The Ancient Pokémon this card is attached to gets +40 HP.'):
+                return Card(raw['id'], raw['name'], kind, effect='ancient_booster_capsule')
             if raw['name'] == 'Leaf Cape' and _same_text(detail,
                     'The [G] Pokémon this card is attached to gets +30 HP.'):
                 return Card(raw['id'], raw['name'], kind, effect='leaf_cape')
+            if raw['name'] == 'Steel Apron' and _same_text(detail,
+                    "The [M] Pokémon this card is attached to takes −10 damage from attacks from your opponent's Pokémon, recovers from all Special Conditions, and can't be affected by any Special Conditions."):
+                return Card(raw['id'], raw['name'], kind, effect='steel_apron')
+            if raw['name'] == 'Leftovers' and _same_text(detail,
+                    'At the end of your turn, if the Pokémon this card is attached to is in the Active Spot, heal 10 damage from that Pokémon.'):
+                return Card(raw['id'], raw['name'], kind, effect='leftovers')
+            if raw['name'] == 'Protective Poncho' and _same_text(detail,
+                    "As long as the Pokémon this card is attached to is on your Bench, prevent all damage done to that Pokémon by your opponent's attacks and Abilities."):
+                return Card(raw['id'], raw['name'], kind, effect='protective_poncho')
             if raw['name'] == 'Elegant Cape' and _same_text(detail,
                     'The Stage 1 Pokémon this card is attached to gets +30 HP.'):
                 return Card(raw['id'], raw['name'], kind, effect='elegant_cape')

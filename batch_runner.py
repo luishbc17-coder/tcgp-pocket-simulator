@@ -74,8 +74,6 @@ def run_technical_batch(left: list[Card], right: list[Card],
     left_e, right_e = tuple(energy_left), tuple(energy_right)
     validate_deck(left, left_e)
     validate_deck(right, right_e)
-    if len(left_e) != 1 or len(right_e) != 1:
-        raise UnsupportedEffect('Multicolor Energy Zone is unsupported')
 
     left_identity = describe_compiled(left, left_e, left_payload, fallback_name='Meu deck')
     right_identity = describe_compiled(right, right_e, right_payload, fallback_name='Adversário')

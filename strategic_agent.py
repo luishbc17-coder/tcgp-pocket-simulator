@@ -22,7 +22,7 @@ class StrategicAgent(TacticalAgent):
         unplayable typed attack never receives energy from the Energy Zone.
         """
         if len(player.energy_types) != 1:
-            return None
+            return self._mixed_energy_target(player)
         best = None
         for mon in player.all_in_play():
             if mon.damage >= mon.max_hp:
@@ -115,12 +115,12 @@ class StrategicAgent(TacticalAgent):
         # Use public attached energy and attacks; never assume a future hidden
         # attachment. Only current known incoming lethality is used.
         opp_utility = max((a.damage + (20 if foe.active.card.has_type(active.card.weakness) else 0)
-                           for a in foe.active.card.attacks
+                           for a in foe.active.available_attacks
                            if a.damage > 0 and battle.can_pay_energy(foe.active, a)), default=0)
         if opp_utility < active.max_hp - active.damage or active.card.points < 2:
             return None
         active_attack = max((self.attack_utility(active, foe.active, p.bench, a)
-                             for a in active.card.attacks if battle.can_pay_energy(active,a)),default=0)
+                             for a in active.available_attacks if battle.can_pay_energy(active,a)),default=0)
         # Never sacrifice an immediate KO to escape a hypothetical reprisal.
         if active_attack >= 190:
             return None
@@ -128,7 +128,7 @@ class StrategicAgent(TacticalAgent):
         for mon in p.bench:
             replacement_attack = max((self.attack_utility(mon,foe.active,
                         [x for x in p.bench if x is not mon]+[active],a)
-                        for a in mon.card.attacks if battle.can_pay_energy(mon,a)),default=0)
+                        for a in mon.available_attacks if battle.can_pay_energy(mon,a)),default=0)
             if replacement_attack >= max(10,active_attack - 22) and mon.max_hp-mon.damage >= 35:
                 options.append((replacement_attack,mon))
         return max(options,key=lambda x:x[0])[1] if options else None
@@ -173,6 +173,18 @@ class StrategicAgentV097(StrategicAgent):
         if attack.effect == 'continuous_steps':
             return Battle.continuous_steps_forecast(attacker, opponent, attack)[0]
         amount = float(attack.damage)
+        if attack.effect == 'mega_burst':
+            amount *= sum(e in ('fire', 'lightning') for e in attacker.energy)
+        if attack.effect == 'tail_strike':
+            amount += 10
+        if attack.effect == 'shredding_claw':
+            amount += 50
+        if attack.effect == 'opponent_ability_plus_40' and opponent.card.ability:
+            amount += 40
+        if attack.effect == 'own_tools_times_40':
+            amount = 40 * int(attacker.tool is not None)
+        if attack.effect == 'opponent_energy_plus_30':
+            amount += 30 * len(opponent.energy)
         if attack.effect == 'both_active_energy_5' and len(attacker.energy) + len(opponent.energy) >= 5:
             amount += 60
         if attack.effect == 'three_coins_20_each':
@@ -207,15 +219,19 @@ class StrategicAgentV097(StrategicAgent):
     @staticmethod
     def attack_utility(attacker: InPlay, opponent: InPlay, bench: list[InPlay],
                        attack: Attack) -> float:
+        if attack.effect == 'slam_20_twice':
+            damage, chance_ko = Battle.slam_forecast(attacker, opponent)
+            return 0.95 * damage + chance_ko * (195 + 65 * max(0, opponent.card.points - 1))
         if attack.effect in ('rabbit_jumping', 'continuous_steps'):
             damage, ko = (Battle.rabbit_jump_forecast(attacker, opponent, attack, [attacker, *bench])
                           if attack.effect == 'rabbit_jumping'
                           else Battle.continuous_steps_forecast(attacker, opponent, attack))
             return 0.95 * damage + ko * (195 + 65 * max(0, opponent.card.points - 1))
         if attack.effect == 'psychic_board_plus_20':
-            from dataclasses import replace
             power = sum(mon.energy.count('psychic') for mon in [attacker, *bench])
             attack = replace(attack, damage=attack.damage + 20 * power)
+        if attack.effect == 'own_tools_times_40':
+            attack = replace(attack, damage=40 * sum(m.tool is not None for m in (attacker, *bench)), effect='')
         damage = StrategicAgentV097.predicted_damage(attacker, opponent, attack, len(bench))
         remaining = opponent.max_hp - opponent.damage
         ko = damage >= remaining and damage > 0
@@ -223,8 +239,16 @@ class StrategicAgentV097(StrategicAgent):
         value = 0.95 * min(damage, remaining) + (195 + 65 * max(0, opponent.card.points - 1) if ko else 0)
         if attack.effect == 'teary_attack':
             value += 20
+        if attack.effect == 'confuse_active' and opponent.status != 'confused' and not ko:
+            value += 18
+        if attack.effect == 'fantasia_force' and not ko:
+            value += 36
         if attack.effect == 'search_rockruff_evolution':
             value += 24
+        if attack.effect == 'scorching_interruption':
+            value += 18 - 8
+        if attack.effect == 'mega_burst':
+            value -= 7 * sum(e in ('fire', 'lightning') for e in attacker.energy)
         if attack.effect == 'stiffen':
             value += 14
         if attack.effect == 'draw_1':
@@ -246,10 +270,14 @@ class StrategicAgentV097(StrategicAgent):
             value -= 14 * attacker.energy.count('water')
         if attack.effect == 'discard_all_self_energy':
             value -= 17 * len(attacker.energy)
+        if attack.effect in ('discard_1_self_random', 'discard_2_self_random'):
+            value -= 14 if attack.effect == 'discard_1_self_random' else 28
         if attack.effect == 'discard_2_global_random':
             value += 3
         if attack.effect == 'amass_metal_1':
             value += max(2, 34 - 10*len(attacker.energy))
+        if attack.effect in ('growth_spurt','synthesis'):
+            value += max(2, (56 if attack.effect == 'synthesis' else 36) - 11*len(attacker.energy))
         if attack.effect == 'amass_fighting_2':
             value += max(3, 50 - 10*len(attacker.energy))
         if attack.effect == 'crushing_rampage' and not ko:
@@ -287,7 +315,7 @@ class StrategicAgentV097(StrategicAgent):
 
     def select_energy_target(self, player: Player) -> InPlay | None:
         if len(player.energy_types) != 1:
-            return None
+            return self._mixed_energy_target(player)
         zone = player.energy_types[0]
         battle = self._context_battle
         opposing = battle.players[1 - battle.current].active if battle else None
@@ -331,7 +359,7 @@ class StrategicAgentV097(StrategicAgent):
                     next_in_hand = True
                 imminent = bool(opposing and any(battle.can_pay_energy(opposing, a)
                     and self.predicted_damage(opposing, mon, a, len(battle.players[1-battle.current].bench)) >= remaining_hp
-                    for a in opposing.card.attacks)) if battle else False
+                    for a in opposing.available_attacks)) if battle else False
                 if opposing is not None:
                     dmg += 20 * int(mon.card.has_type(opposing.card.weakness))
                     if opposing.tool and opposing.tool.effect=='eviolite' and opposing.card.stage==0:
@@ -418,7 +446,7 @@ class StrategicAgentV097(StrategicAgent):
                 [{'name': 'manter '+p.active.card.name, 'score': 0.0}]+[
                  {'name':x.card.name,'score':round(float(max((self.attack_utility(
                      x,battle.players[1-battle.current].active,p.bench,a)
-                     for a in x.card.attacks if battle.can_pay_energy(x,a)),default=0)),2)}
+                     for a in x.available_attacks if battle.can_pay_energy(x,a)),default=0)),2)}
                  for x in p.bench],
                 'Trocar apenas quando houver benefício ofensivo ou risco público de nocaute')
         return chosen

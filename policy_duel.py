@@ -45,8 +45,6 @@ def duel_policies(cards: list[Card], energy_types: tuple[str,...],
     effective_seed = seed + (10000000 if benchmark_split == 'holdout' else 0)
     energy_types=tuple(energy_types)
     validate_deck(cards,energy_types)
-    if len(energy_types)!=1:
-        raise UnsupportedEffect('Zona de Energia multicolorida ainda não implementada')
     verify_engine_compatibility()
     rounds=[];errors=[];wins=Counter();sides={'a_first':Counter(),'b_first':Counter()}
     seating={'a_p0':Counter(),'a_p1':Counter()}

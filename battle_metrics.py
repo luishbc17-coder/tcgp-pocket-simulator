@@ -46,6 +46,19 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             side = int(finish.group(1))
             stats[side]['tactical_verified_finishes' if 'vitória imediata' in event else 'tactical_point_trade_overrides'] += 1
             continue
+        observed = {
+            'Watch Over':'watch_over_heals',
+            'Leftovers':'leftovers_heals',
+            'Protective Poncho':'protective_poncho_preventions',
+            'Steel Apron':'steel_apron_condition_protections',
+            'Dede-Circuit':'dede_circuit_resolutions',
+            'Shredding Claw':'shredding_claw_resolutions',
+            'Cosmic Tackle':'cosmic_tackle_ability_bonuses',
+        }
+        detail = re.match(r'^P([01]) ([^:]+): ', event)
+        if detail and detail.group(2) in observed:
+            stats[int(detail.group(1))][observed[detail.group(2)]] += 1
+            continue
         match = TURN.match(event)
         if match:
             finish_turn()
@@ -90,6 +103,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
                 stats[int(side)]['manual_energy'] += 1
             else:
                 stats[int(side)]['effect_energy'] += 1
+                if source == 'Fantasia Force':
+                    stats[int(side)]['fantasia_force_attachments'] += 1
                 if source == 'Rika':
                     stats[int(side)]['rika_fighting_attached'] += 1
                 if source == 'Amass' and _energy in ('metal', 'fighting'):
@@ -201,6 +216,22 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             key = 'sunny_wind_healed_hp' if 'Sunny Wind:' in event else 'erika_healed_hp'
             stats[int(event[1])][key] += int(event.split(' heals ',1)[1].split(' ',1)[0])
             continue
+        if event.startswith(('P0 Honey Gather:', 'P1 Honey Gather:')):
+            stats[int(event[1])]['honey_gather_created'] += 1
+            continue
+        if event.startswith(('P0 Time Recall:', 'P1 Time Recall:')):
+            stats[int(event[1])]['time_recall_attacks'] += 1
+            continue
+        if event.startswith(('P0 Long-Neck Hammering:', 'P1 Long-Neck Hammering:')):
+            stats[int(event[1])]['long_neck_bench_damage'] += int(event.split(': ',1)[1].split(' ',1)[0])
+            continue
+        if event.startswith(('P0 Sunny Heal:', 'P1 Sunny Heal:', 'P0 Sweet Honey:', 'P1 Sweet Honey:')):
+            key = 'sunny_heal_hp' if 'Sunny Heal:' in event else 'sweet_honey_healed_hp'
+            stats[int(event[1])][key] += int(event.split(' heals ',1)[1].split(' ',1)[0])
+            continue
+        if event.startswith(('P0 Critical Bloom:', 'P1 Critical Bloom:')):
+            stats[int(event[1])]['critical_bloom_conditions'] += 1
+            continue
         if event.startswith(('P0 Crushing Rampage:', 'P1 Crushing Rampage:')):
             stats[int(event[1])]['crushing_rampage_cards_discarded'] += int(event.split(' discards ',1)[1].split(' ',1)[0])
             continue
@@ -243,6 +274,20 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         if event.startswith(('P0 Energized Leaves: +60', 'P1 Energized Leaves: +60')):
             stats[int(event[1])]['energized_leaves_bonuses'] += 1
+            continue
+        if event.startswith(('P0 Strange Singing:', 'P1 Strange Singing:')):
+            stats[int(event[1])]['strange_singing_searches'] += 1
+            continue
+        if event.startswith(('P0 Flower Shield:', 'P1 Flower Shield:')):
+            stats[int(event[1])]['flower_shield_actions'] += 1
+            continue
+        if event.startswith(('P0 Diantha:', 'P1 Diantha:')):
+            counts = stats[int(event[1])]
+            counts['diantha_healing'] += int(event.split(' heals ', 1)[1].split(' ', 1)[0])
+            counts['diantha_psychic_discarded'] += int(event.split('; discards ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Confuse Ray:', 'P1 Confuse Ray:', 'P0 Psybeam:', 'P1 Psybeam:')):
+            stats[int(event[1])]['confusion_applied'] += 1
             continue
         if event.startswith(('P0 Soothing Wind:', 'P1 Soothing Wind:')):
             stats[int(event[1])]['soothing_wind_actions'] += 1

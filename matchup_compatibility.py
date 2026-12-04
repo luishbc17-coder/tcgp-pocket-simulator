@@ -52,8 +52,6 @@ def inspect_deck(raw: dict, core: list[dict], gameplay: list[dict]) -> dict:
     card_count = sum(cards.values())
     if card_count != 20:
         blocks.append(f'Deck incompleto: {card_count}/20 cartas.')
-    if len(energy) != 1:
-        blocks.append('Zona de energia com vários tipos: ainda não implementada no motor.')
     if any(e not in VALID_ENERGIES for e in energy):
         blocks.append('Tipo de energia indisponível no motor: ' + ', '.join(e for e in energy if e not in VALID_ENERGIES))
 
@@ -113,6 +111,11 @@ def inspect_deck(raw: dict, core: list[dict], gameplay: list[dict]) -> dict:
         if meteor_notes:
             notes.append('Os Meteoros dependem de Energia gerada por efeitos além da anexação manual da Zona.')
             unpayable_attackers = [warning for warning in unpayable_attackers if warning not in meteor_notes]
+    if any(c.ability == 'broken_space_bellow' for c in compiled):
+        warning = 'Giratina ex: Chaotic Impact requer psychic'
+        if warning in unpayable_attackers:
+            unpayable_attackers.remove(warning)
+            notes.append('Giratina ex pode obter Energia Psíquica com Broken-Space Bellow, mesmo fora da Zona manual.')
     if unpayable_attackers:
         notes.append('A energia escolhida não permite pagar: ' + '; '.join(unpayable_attackers))
     supported = sum(r['quantity'] for r in rows if r['status']=='suportada pelo código')

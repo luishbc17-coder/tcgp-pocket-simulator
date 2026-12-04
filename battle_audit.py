@@ -39,6 +39,10 @@ def inspect_state(game: Battle) -> list[str]:
             issues.append(f'P{i} points negative')
         if player.turns_taken < 0:
             issues.append(f'P{i} turns_taken negative')
+        if len(player.energy_types) > 1 and any(t is not None and t not in player.energy_types
+               for t in (player.zone_energy, player.zone_next)):
+            issues.append(f'P{i} unconfigured Energy type in Zone')
+
         if player.active is None and not game.finished:
             issues.append(f'P{i} has no Active before game end')
         for pokemon in player.all_in_play():
@@ -60,6 +64,8 @@ def inspect_state(game: Battle) -> list[str]:
                 issues.append(f'P{i} invalid Poison state on {pokemon.card.name}')
             if type(pokemon.stiffened) is not bool or (pokemon.stiffened and pokemon is not player.active):
                 issues.append(f'P{i} invalid Stiffen shield on {pokemon.card.name}')
+            if type(pokemon.scorching_guard) is not bool or (pokemon.scorching_guard and pokemon is not player.active):
+                issues.append(f'P{i} invalid Scorching Interruption reduction on {pokemon.card.name}')
             if type(pokemon.burned) is not bool or (pokemon.burned and pokemon is not player.active):
                 issues.append(f'P{i} invalid Burn state on {pokemon.card.name}')
             if type(pokemon.retreat_locked) is not bool or (pokemon.retreat_locked and pokemon is not player.active):
@@ -106,6 +112,7 @@ def snapshot(game: Battle, action: str) -> dict:
             'tool': p.tool.name if p.tool else None,
             'mirror_shot_pending': p.mirror_shot_pending,
             'cursed_jewel_turn': p.cursed_jewel_turn, 'stiffened': p.stiffened,
+            'scorching_guard': p.scorching_guard,
             'entered_at': p.entered_at, 'evolved_at': p.evolved_at,
             'entered_active_at': p.entered_active_at, 'starting_plains': p.starting_plains,
         }
@@ -119,6 +126,7 @@ def snapshot(game: Battle, action: str) -> dict:
             'trainer_locked': p.trainer_locked, 'korrina_boost': p.korrina_boost,
             'hand_count': len(p.hand), 'deck_count': len(p.deck),
             'discarded_energy': dict(p.energy_discard),
+            'zone_energy': p.zone_energy, 'zone_next': p.zone_next,
             'discarded_tools': [card.name for card in p.discarded_tools],
             'active': pokemon_state(p.active),
             'bench': [pokemon_state(c) for c in p.bench],

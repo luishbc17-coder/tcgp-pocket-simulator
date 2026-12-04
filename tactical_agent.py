@@ -27,13 +27,14 @@ class TacticalAgent(RuleAgent):
         def compatible(attack):
             if self._compatible(attack, energy):
                 return True
-            if attack.effect not in ('draco_meteor', 'draconic_meteor'):
+            if attack.effect not in ('draco_meteor', 'draconic_meteor', 'recoil_20', 'discard_2_self_random'):
                 return False
-            # Typed energy may already be attached by a printed effect. Never
-            # treat that as permission to generate the missing type manually.
-            return all(kind in (energy, 'colorless') or kind in target.energy
-                       for kind in attack.cost)
-        candidates = [(attack, 0) for attack in target.card.attacks if compatible(attack)]
+            # The allowed off-type Energy must already be physically attached
+            # by a printed effect. Its existence does not change the Zone.
+            return all(target.energy.count(kind) >= attack.cost.count(kind)
+                       for kind in set(attack.cost) - {energy, 'colorless'})
+        candidates = [(attack, 0) for attack in Battle.available_attacks(target, player.all_in_play())
+                      if compatible(attack)]
         name = target.card.name.casefold()
         for card in player.hand + player.deck:
             if card.kind != 'pokemon':
@@ -56,6 +57,8 @@ class TacticalAgent(RuleAgent):
         The 0.8.x baseline sometimes placed Psychic energy on Froakie despite
         Greninja's Water attack. 0.9 considers what Swablu can evolve into.
         """
+        if len(player.energy_types) != 1:
+            return self._mixed_energy_target(player)
         options = []
         for mon in player.all_in_play():
             if mon.damage >= mon.max_hp:
@@ -127,14 +130,14 @@ class TacticalAgent(RuleAgent):
         if not owner.active or not opp.active:
             return None
         current = max((self.attack_utility(owner.active, opp.active, owner.bench, a)
-                       for a in owner.active.card.attacks if battle.can_pay_energy(owner.active, a)),
+                       for a in owner.active.available_attacks if battle.can_pay_energy(owner.active, a)),
                       default=0)
         viable = []
         for target in opp.bench:
             if target.damage <= 0:
                 continue
             value = max((self.attack_utility(owner.active, target, owner.bench, a)
-                         for a in owner.active.card.attacks if battle.can_pay_energy(owner.active, a)),
+                         for a in owner.active.available_attacks if battle.can_pay_energy(owner.active, a)),
                         default=0)
             # A switch is useful if it exposes a KO or a significantly better target.
             if value > current + 25:
@@ -151,12 +154,12 @@ class TacticalAgent(RuleAgent):
         if not foe:
             return None
         old = max((self.attack_utility(p.active, foe, p.bench, a)
-                   for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)
+                   for a in p.active.available_attacks if battle.can_pay_energy(p.active, a)
                    and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)), default=-30)
         targets = []
         for mon in p.bench:
             new = max((self.attack_utility(mon, foe, [x for x in p.bench if x is not mon] + [p.active], a)
-                       for a in mon.card.attacks if battle.can_pay_energy(mon, a)), default=-30)
+                       for a in mon.available_attacks if battle.can_pay_energy(mon, a)), default=-30)
             # Don't retreat just for tiny benefits or lose huge invested energy.
             if new > old + 25 and (new > 20 or old < 0):
                 targets.append((new - old, mon))
@@ -173,7 +176,7 @@ class TacticalAgent(RuleAgent):
             return
         budget = sum(mon.energy.count('water') for mon in p.bench)
         for _ in range(budget):
-            if any(battle.can_pay_energy(p.active, atk) for atk in p.active.card.attacks):
+            if any(battle.can_pay_energy(p.active, atk) for atk in p.active.available_attacks):
                 break
             donors = [mon for mon in p.bench if mon.card.has_type('water') and 'water' in mon.energy]
             if not donors:
@@ -198,6 +201,9 @@ class TacticalAgent(RuleAgent):
         for card in list(p.playable_hand()):
             if card.effect == 'field_blower' and not p.item_locked and any(x.tool for x in foe.all_in_play()):
                 battle.play_trainer(card)
+                if battle.finished:
+                    battle.end_turn()
+                    return
 
         for card in list(p.playable_hand()):
             if card.kind == 'stadium' and not p.stadium_used and (not battle.stadium or battle.stadium.name != card.name):
@@ -230,6 +236,17 @@ class TacticalAgent(RuleAgent):
                 else:
                     target = next((x for x in p.bench if not x.tool and
                                    (card.effect != 'eviolite' or x.card.stage == 0)), None)
+            elif card.effect == 'ancient_booster_capsule':
+                target = max((m for m in p.all_in_play() if not m.tool and 'ancient' in m.card.tags),
+                             key=lambda m: (m is p.active, len(m.energy)), default=None)
+            elif card.effect == 'steel_apron':
+                target = max((m for m in p.all_in_play() if not m.tool and m.card.has_type('metal')),
+                             key=lambda m: (m.has_special_condition, m is p.active, m.card.points), default=None)
+            elif card.effect == 'protective_poncho':
+                target = max((m for m in p.bench if m.tool is None),
+                             key=lambda m: (m.card.points, m.damage), default=None)
+            elif card.effect == 'leftovers':
+                target = next((m for m in p.all_in_play() if m.tool is None), None)
             elif card.effect == 'leaf_cape':
                 target = max((m for m in p.all_in_play() if not m.tool and m.card.has_type('grass')),
                              key=lambda m: (m is p.active, m.card.points, len(m.energy)), default=None)
@@ -286,6 +303,7 @@ class TacticalAgent(RuleAgent):
                     and p.active.card.has_type('fire') and p.energy_discard['fire'] > 0):
                 battle.play_trainer(card)
         self._water_transfer_when_useful(battle)
+        self._dragon_blessing_when_useful(battle)
         ability_hook = getattr(self, '_execute_planned_abilities', None)
         if ability_hook is not None:
             ability_hook(battle)
@@ -297,22 +315,24 @@ class TacticalAgent(RuleAgent):
                 if mon.ability_used_turn == battle.turn:
                     continue
                 if mon.card.ability == 'water_shuriken':
-                    choices = foe.all_in_play()
+                    choices = [m for m in foe.all_in_play() if not Battle.poncho_on_bench(foe, m)]
                     if choices:
                         victim = min(choices, key=lambda x: (x.max_hp-x.damage, x.card.points))
                         battle.use_ability(mon, victim)
                         if battle.finished:
                             battle.end_turn()
                             return
-                elif mon.card.ability == 'volt_charge' and p.energy_types == ('lightning',):
+                elif mon.card.ability == 'reckless_shearing':
+                    self._shear_when_useful(battle, mon)
+                elif mon.card.ability == 'volt_charge' and 'lightning' in p.energy_types:
                     battle.use_ability(mon)
-                elif (mon.card.ability == 'electrocreation' and p.energy_types == ('lightning',)
+                elif (mon.card.ability == 'electrocreation' and 'lightning' in p.energy_types
                       and p.active and p.active.card.has_type('lightning')):
                     battle.use_ability(mon)
-                elif (mon.card.ability == 'ice_maker' and p.energy_types == ('water',)
+                elif (mon.card.ability == 'ice_maker' and 'water' in p.energy_types
                       and p.active and p.active.card.has_type('water')):
                     battle.use_ability(mon)
-                elif (mon.card.ability == 'roar_in_unison' and p.energy_types == ('darkness',)
+                elif (mon.card.ability == 'roar_in_unison' and 'darkness' in p.energy_types
                       and mon.damage + 30 < mon.max_hp):
                     battle.use_ability(mon)
 
@@ -322,10 +342,10 @@ class TacticalAgent(RuleAgent):
             misty=next((c for c in p.playable_hand() if c.effect=='misty'),None)
             water=[mon for mon in p.all_in_play() if mon.card.has_type('water')]
             targets=[mon for mon in water if not any(battle.can_pay_energy(mon,a)
-                      for a in mon.card.attacks)]
+                      for a in mon.available_attacks)]
             if misty and targets:
                 target=max(targets,key=lambda mon:(mon is p.active,
-                    max((a.damage for a in mon.card.attacks),default=0),-len(mon.energy)))
+                    max((a.damage for a in mon.available_attacks),default=0),-len(mon.energy)))
                 battle.play_trainer(misty,target=target)
 
         # Draw support first if the hand is shallow; a preserved Cyrus can turn
@@ -353,6 +373,7 @@ class TacticalAgent(RuleAgent):
         for card in list(p.playable_hand()):
             if card.kind == 'pokemon' and card.stage == 0 and len(p.bench) < 3:
                 battle.bench_basic(card, trigger_bench_ability=(card.ability == 'legendary_drive' and sum(len(x.energy) for x in p.all_in_play()) >= 2))
+        self._rainbow_when_useful(battle)
         if not p.energy_used and not (battle.turn == 0 and battle.first == i):
             target = self.select_energy_target(p)
             if target is not None:
@@ -361,7 +382,9 @@ class TacticalAgent(RuleAgent):
                     battle.end_turn()
                     return
 
+        self._diantha_when_useful(battle)
         self._rika_when_useful(battle)
+        self._sada_when_useful(battle)
         # A damaged opponent on Bench can be pulled into the Active spot if it
         # improves attack utility. No switching solely because Cyrus is in hand.
         for card in list(p.playable_hand()):
@@ -376,7 +399,7 @@ class TacticalAgent(RuleAgent):
                 target = min(foe.bench,key=lambda x:(x.max_hp-x.damage,x.card.points))
                 if p.active and any(battle.can_pay_energy(p.active,a) and
                     self.attack_utility(p.active,target,p.bench,a) >
-                    self.attack_utility(p.active,foe.active,p.bench,a) + 15 for a in p.active.card.attacks):
+                    self.attack_utility(p.active,foe.active,p.bench,a) + 15 for a in p.active.available_attacks):
                     battle.play_trainer(card,target=target)
                     break
         for card in list(p.playable_hand()):
@@ -411,6 +434,7 @@ class TacticalAgent(RuleAgent):
                 if len(foe.hand) >= len(p.hand) + 2:
                     battle.play_trainer(card)
                     break
+        self._grass_healing_when_useful(battle)
         self._erika_when_useful(battle)
         for card in list(p.playable_hand()):
             if card.effect == 'lillie' and not p.supporter_used:
@@ -463,20 +487,28 @@ class TacticalAgent(RuleAgent):
                 if sum(min(20,mon.damage) for mon in line)>=20:
                     battle.play_trainer(bag,option='heal')
                 elif (p.active in line and p.active.can_attack and
-                        any(battle.can_pay_energy(p.active,a) for a in p.active.card.attacks)):
+                        any(battle.can_pay_energy(p.active,a) for a in p.active.available_attacks)):
                     battle.play_trainer(bag,option='boost')
 
+        self._dragon_supporters_when_useful(battle)
+        self._dragon_blessing_when_useful(battle)
+        for tool in [c for c in list(p.playable_hand()) if c.effect == 'memory_light']:
+            target = next((m for m in p.all_in_play() if m.pre_evolutions and not m.tool), None)
+            if target:
+                battle.equip_tool(tool, target)
         self._korrina_when_useful(battle)
         self._dawn_when_useful(battle)
         self._dark_chase_when_useful(battle)
+        self._watch_over_when_useful(battle)
         self._clemonts_backpack_when_useful(battle)
         if p.active and p.active.can_attack:
-            viable = [a for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)
+            viable = [a for a in battle.available_attacks(p.active, p.all_in_play()) if battle.can_pay_energy(p.active, a, foe.active)
                       and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)]
             if viable:
                 self._execute_attack(battle, viable)
                 return
-        battle.end_turn()
+        if not self._broken_bellow_before_pass(battle):
+            battle.end_turn()
 
     def _execute_attack(self, battle: Battle, viable: list[Attack]):
         self._execute_selected(battle, self._choose_attack(battle, viable))

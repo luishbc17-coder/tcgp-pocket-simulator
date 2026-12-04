@@ -18,7 +18,7 @@ _TARGETED = frozenset({
 _SAFE = _TARGETED | frozenset({
     '', 'heal_self_30', 'bench_plus_30', 'recoil_10', 'recoil_20', 'recoil_50',
     'item_lock_next_turn', 'sleep_active', 'both_benches_times_20',
-    'fire_extra_2_plus_60', 'lightning_each_plus_20', 'basic_plus_50',
+    'mega_burst', 'scorching_interruption', 'fire_extra_2_plus_60', 'lightning_each_plus_20', 'basic_plus_50',
     'discard_all_self_energy', 'cursed_jewel', 'discard_2_lightning',
     'lightning_board_4_plus_70', 'evolution_plus_80', 'poison_and_sleep',
     'trainer_lock_next_turn', 'stiffen', 'discard_fire_1_burn',
@@ -55,6 +55,7 @@ class _AttackPreview(Battle):
                 deck=[], energy_types=p.energy_types if own else (),
                 active=board[0] if board else None, bench=board[1:], points=p.points,
                 energy_used=p.energy_used if own else False, retreated=p.retreated if own else False,
+                zone_energy=getattr(p,'zone_energy',None) if own else None,
                 retreat_discount=p.retreat_discount if own else 0,
                 eevee_attack_bonus=getattr(p,'eevee_attack_bonus',0) if own else 0,
                 korrina_boost=getattr(p,'korrina_boost',False) if own else False,
@@ -143,7 +144,7 @@ class TacticalFinishAgent(PlanningAgentV0914):
         if mon is None:
             return False
         return any(p.result=='win' for p in _choices(
-            battle,mon.card.attacks,retreat=retreat,attach=attach))
+            battle,battle.available_attacks(mon, player.all_in_play()),retreat=retreat,attach=attach))
 
     def select_energy_target(self, player):
         b = self._context_battle
