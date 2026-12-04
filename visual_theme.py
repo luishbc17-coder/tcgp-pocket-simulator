@@ -149,7 +149,7 @@ CSS = r"""
 @media(max-width:700px) {
   .lab-masthead {gap:7px;padding:10px 12px;}
   [class*='st-key-lab_navigation_v0933'] [role='radiogroup'] {
-    display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
   }
   [class*='st-key-lab_navigation_v0933'] [data-testid='stRadioOption'] {
     min-width:0;padding:3px 2px;display:flex;align-items:center;justify-content:center;

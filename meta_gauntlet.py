@@ -12,7 +12,7 @@ from typing import Callable
 from battle_engine import RuleError, UnsupportedEffect
 from matchup_compatibility import inspect_deck, load_compiled_deck
 from deck_identity import describe_selection, compare_decks
-from batch_runner import MAX_BATCH_GAMES, MODE_AGENTS, run_technical_batch
+from batch_runner import ComparisonMetrics, MAX_BATCH_GAMES, MODE_AGENTS, run_technical_batch
 from gameplay_catalog import evolution_line_map
 from limitless_meta import evaluate_reference_coverage
 
@@ -23,6 +23,22 @@ LONG_BLOCK_SIZE = 400
 # Shared by Streamlit sessions in one server process, never holds deck data.
 LONG_SERIES_LOCK = Lock()
 OUTCOMES = ('left', 'right', 'draw')
+
+
+def _combined_match_stats(rows: list[dict]) -> dict:
+    metrics = ComparisonMetrics()
+    order = {key: Counter() for key in ('left_first', 'right_first')}
+    seating = {key: Counter() for key in ('left_as_p0', 'left_as_p1')}
+    for row in rows:
+        metrics.merge(row.get('comparison_metrics'))
+        for key, values in row.get('first_player_splits', {}).items():
+            order[key].update(values)
+        for key, values in row.get('seating_splits', {}).items():
+            seating[key].update(values)
+    shaped = lambda counts: {k: counts[k] for k in OUTCOMES}
+    return {'comparison_metrics': metrics.report(),
+            'first_player_splits': {name: shaped(counts) for name, counts in order.items()},
+            'seating_splits': {name: shaped(counts) for name, counts in seating.items()}}
 
 
 def build_gauntlet_plan(player_payload: dict, opponents: dict[str, dict],
@@ -95,8 +111,8 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
     line_map = evolution_line_map(gameplay) if runnable else {}
     for position, row in enumerate(plan['opponents']):
         if row['status'] != 'ready':
-            result.append({**row, 'completed': 0, 'failed': 0,
-                           'outcomes': None, 'win_rate': None})
+            result.append({**row, 'planned': 0, 'attempted': 0, 'completed': 0, 'failed': 0,
+                           'not_attempted': 0, 'outcomes': None, 'win_rate': None})
             continue
         deck = opponents[row['slug']]
         # Stable seeds tied to the index in the *full* field, even when
@@ -120,7 +136,9 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                 state = 'completed'
             totals.update(report['outcomes'])
             result.append({**row, 'status': state,
-                           'seed': pair_seed, 'completed': completed,
+                           'seed': pair_seed, 'planned': games_per_opponent, 'attempted': report['attempted'],
+                           'not_attempted': report['not_attempted'], 'completed': completed,
+                           'comparison_metrics': report['comparison_metrics'],
                            'failed': report['failed'], 'errors': report['errors'],
                            'outcomes': report['outcomes'],
                            'win_rate': round(100 * report['outcomes']['left'] / completed, 2)
@@ -131,8 +149,9 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                            'checked_actions': report['checked_actions'],
                            'rounds': report['rounds']})
         except (RuleError, UnsupportedEffect, ValueError, TypeError, IndexError) as exc:
-            result.append({**row, 'status': 'error', 'completed': 0,
-                           'failed': 1, 'outcomes': None, 'win_rate': None,
+            result.append({**row, 'status': 'error', 'planned': games_per_opponent, 'attempted': 0,
+                           'not_attempted': games_per_opponent, 'completed': 0,
+                           'failed': 0, 'outcomes': None, 'win_rate': None,
                            'errors': [{'type': type(exc).__name__, 'message': str(exc)}]})
         rounds_done += games_per_opponent
         if progress:
@@ -147,8 +166,11 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
         'player': player_payload, 'agent_mode': agent_mode,
         'seed': seed, 'games_per_opponent': games_per_opponent,
         'plan': plan, 'results': result,
-        'completed': completed,
+        'configured': total, 'attempted': sum(row['attempted'] for row in result),
+        'not_attempted': sum(row['not_attempted'] for row in result), 'completed': completed,
+        'engine_error_pairs': sum(row['status'] == 'error' for row in result),
         'failed': sum(row.get('failed', 0) for row in result),
+        **_combined_match_stats(result),
         'ready_pairs': len(runnable),
         'outcomes': {key: totals[key] for key in ('left','right','draw')},
         'overall_win_rate': round(100 * totals['left']/completed, 2) if completed else None,
@@ -177,6 +199,7 @@ def _compact_pair(left, right, left_payload, right_payload, line_map, *, target_
     seats = {key: Counter() for key in ('left_as_p0','left_as_p1')}
     completed = attempted = failed = actions = half_turns = 0
     errors = []
+    metrics = ComparisonMetrics()
     block_size = min(LONG_BLOCK_SIZE, MAX_BATCH_GAMES)
     for start in range(0, target_games, block_size):
         size = min(target_games - start, block_size)
@@ -191,6 +214,7 @@ def _compact_pair(left, right, left_payload, right_payload, line_map, *, target_
             orders[key].update(values)
         for key, values in report['seating_splits'].items():
             seats[key].update(values)
+        metrics.merge(report['comparison_metrics'])
         attempted += report['attempted']
         completed += report['completed']
         failed += report['failed']
@@ -210,7 +234,7 @@ def _compact_pair(left, right, left_payload, right_payload, line_map, *, target_
         'first_player_splits': {k: shaped(v) for k, v in orders.items()},
         'seating_splits': {k: shaped(v) for k, v in seats.items()},
         'average_half_turns': round(half_turns/completed, 3) if completed else None,
-        'checked_actions': actions,
+        'checked_actions': actions, 'comparison_metrics': metrics.report(),
     }
 
 
@@ -267,7 +291,8 @@ def run_long_gauntlet(player_payload: dict, opponents: dict[str, dict],
         'format': 'long_aggregate', 'round_detail_saved': False,
         'player': player_payload, 'agent_mode': agent_mode, 'seed': seed,
         'plan': plan, 'results': result, 'ready_pairs': len(allocations),
-        'configured': total_games, 'completed': completed, 'failed': failed,
+        'configured': total_games, 'attempted': completed + failed, 'completed': completed, 'failed': failed,
+        **_combined_match_stats(result),
         'not_attempted': total_games - completed - failed,
         'engine_error_pairs': sum(row['status']=='error' for row in result),
         'outcomes': {key: totals[key] for key in OUTCOMES},

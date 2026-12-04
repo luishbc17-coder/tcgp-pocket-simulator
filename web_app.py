@@ -19,11 +19,15 @@ from card_support import build_support_index, coverage_summary
 from meta_gauntlet import (build_gauntlet_plan, run_meta_gauntlet, allocate_long_series,
                             run_long_gauntlet, MAX_TOTAL_GAMES, MAX_LONG_SERIES_GAMES,
                             LONG_SERIES_LOCK)
-from meta_matrix import build_matrix_plan, run_meta_matrix, MAX_GAMES_PER_PAIR, MAX_TOTAL_MATRIX_GAMES
+from meta_matrix import (build_matrix_plan, run_meta_matrix, MAX_GAMES_PER_PAIR,
+                         MAX_TOTAL_MATRIX_GAMES, MAX_COMPACT_MATRIX_GAMES)
+from comparison_fields import resolve_comparison_field
+from comparison_report_ui import render_comparison_metrics, series_rows
 from matrix_insights import score_interval, interesting_rounds
 from matrix_replay import replay_matrix_round
 from deck_transfer import stage_transfer, apply_pending_transfer
-from batch_runner import run_technical_batch, MAX_BATCH_GAMES, MODE_AGENTS, verify_engine_compatibility
+from batch_runner import (run_technical_batch, MAX_BATCH_GAMES, MODE_AGENTS, verify_engine_compatibility,
+                          ComparisonMetrics)
 from policy_duel import duel_policies
 from deck_identity import describe_compiled, describe_selection, compare_decks
 from visual_theme import (CSS, VERSION, section, is_pokemon, card_caption,
@@ -41,7 +45,9 @@ for key, default in {'counts':{},'deck_name':'Meu deck','energy':['water'],'save
 # cleans unrendered widget keys; that would make a saved report appear stale
 # just because the user opened their deck to inspect it.
 for widget_key in ('opponent_mode', 'preset_opponent', 'technical_seed', 'batch_n_v09', 'batch_seed_v09',
-                   'gauntlet_field_v093', 'gauntlet_mirror_v093', 'gauntlet_games_v093', 'gauntlet_seed_v093'):
+                   'gauntlet_field_v093', 'gauntlet_mirror_v093', 'gauntlet_games_v093', 'gauntlet_seed_v093',
+                   'gauntlet_size_mode', 'gauntlet_total_games', 'series_scope_mode', 'matrix_scope_mode',
+                   'matrix_selected_v094', 'deck_lab_name', 'deck_lab_energy'):
     if widget_key in st.session_state:
         st.session_state[widget_key] = st.session_state[widget_key]
 if 'preset_opponent' not in st.session_state:
@@ -120,9 +126,9 @@ if _imported_deck is not None:
     st.session_state.pop('deck_name_editor_v0933', None)
     st.session_state.pop('energy_editor_v0933', None)
 
-# Five visible destinations. Native radios retain one route across reruns,
+# Six visible destinations. Native radios retain one route across reruns,
 # and sub-navigation only renders the active tool (no hidden simulations).
-NAV_ITEMS = ('Meu deck', 'Cartas', 'Duelo', 'Comparar', 'Mais')
+NAV_ITEMS = ('Meu deck', 'Montador', 'Cartas', 'Duelo', 'Comparar', 'Mais')
 COMPARE_ITEMS = ('Contra vários', 'Matriz entre decks')
 TOOLS_ITEMS = ('Testar ideias', 'Diagnóstico', 'Sobre')
 
@@ -213,6 +219,12 @@ def card_tile(card, location, support=None):
     plus.button(f'+ {n}', key=f'{location}_plus_{card["id"]}',
                 disabled=not can_add(card), on_click=add, args=(card['id'],),
                 use_container_width=True)
+
+
+if current_view == 'Montador':
+    from montador_ui import render_montador
+    render_montador(core=cards,by_id=by_id,energies=ENERGIES,get_gameplay=fetch_gameplay_catalog,
+        active_payload=payload(),load_payload=load_payload,go_to=go_to,presets=DECKS,get_preset=get_preset)
 
 
 if current_view == 'Cartas':
@@ -425,6 +437,35 @@ def available_policy(key, modes, default):
     if key in st.session_state and st.session_state[key] not in modes:
         st.session_state[key] = default
 
+FIELD_CHOICES={'all':'Todos os decks da biblioteca', 'manual':'Escolher decks',
+               'top50':'Top 50 do meta'}
+
+
+def comparison_scope(mode):
+    config=resolve_comparison_field(mode,DECKS)
+    if mode=='top50':
+        ranked=config.get('ranked_count',0)
+        used=len(config['slugs'])
+        source=config.get('source_url')
+        observed=config.get('source_date') or 'data não informada'
+        caption=f'Top {ranked} do ranking publicado; {used} listas disponíveis na biblioteca. Recorte: {observed}.'
+        st.caption(caption+ (f' [Fonte do ranking]({source})' if source else ''))
+        unmatched=len(config.get('unmatched',()))
+        repeated=len(config.get('duplicate_ranks',()))
+        if unmatched or repeated:
+            st.info(f'{unmatched} sem lista correspondente; {repeated} repetem arquétipos já representados. '
+                    'Nenhuma posição foi substituída por um deck de fora do ranking.')
+        if config.get('entries'):
+            with st.expander('Ver posições e cobertura do Top 50'):
+                st.dataframe([{'Posição':r['rank'],'Arquétipo publicado':r['archetype'],
+                    'Inscrições':r['count'],'Participação (%)':r['share_pct'],
+                    'Lista do app':r['name'] if r.get('slug') else None,
+                    'Estado':{'registered':'Cadastrado','blocked':'Bloqueado','unmatched':'Sem lista',
+                              'duplicate':'Repetido'}.get(r['status'],r['status']),'Motivo':r.get('reason')}
+                    for r in config['entries']],width='stretch',hide_index=True)
+    return list(config['slugs'])
+
+
 if current_view == 'Matriz entre decks':
     st.markdown(section('Matriz entre decks',
         'Compare cada deck com todos os outros e identifique tendências do simulador.',
@@ -432,35 +473,48 @@ if current_view == 'Matriz entre decks':
     st.caption('Resultados técnicos com IA heurística, não probabilidades reais do meta. '
                'O ranking atribui 1 ponto por vitória e meio ponto por empate, '
                'com o mesmo número de partidas por adversário.')
-    st.caption(f'{len(DECKS)} listas na biblioteca. A matriz aceita até 16 por vez; '
-               'os atalhos selecionam grupos menores para caber no limite de partidas.')
-    shortcuts = st.columns(4, gap='small', wrap=True) + st.columns(4, gap='small', wrap=True)
-    groups = (
-        ('Selecionar os 15 do torneio', 'matrix_select_torneio15', TOURNAMENT_BATCH_SLUGS),
-        ('Selecionar Lote A', 'matrix_select_dupla_A', DOUBLE_BATCH_SLUGS['A']),
-        ('Selecionar Lote B', 'matrix_select_dupla_B', DOUBLE_BATCH_SLUGS['B']),
-        ('Treinadores 20', 'matrix_select_tr20', TRAINER20_BATCH_SLUGS),
-        ('15 do Treinadores 40', 'matrix_select_tr40', NEW_TRAINER_SLUGS[:15]),
-        ('Mega Mewtwo Y', 'matrix_select_mmy', MEWTWO_Y_DECK_SLUGS[:15]),
-        ('Fósseis', 'matrix_select_fossils', FOSSIL_DECK_SLUGS[:15]),
-        ('Treinadores finais', 'matrix_select_trainers_final', FINAL_TRAINER_SLUGS[:15]),
-    )
-    for col, (label, shortcut_key, slugs) in zip(shortcuts, groups):
-        col.button(label, key=shortcut_key, on_click=lambda selection=slugs: st.session_state.update(
-            {'matrix_selected_v094': list(selection)}), use_container_width=True, disabled=not slugs)
-    selected_matrix = st.multiselect('Decks participantes', options=list(DECKS),
-        default=list(DECKS)[:7], format_func=lambda slug: DECKS[slug]['name'],
-        max_selections=16, key='matrix_selected_v094')
-    matrix_games = st.select_slider('Partidas por confronto',
-        options=[20,40,100], value=20, key='matrix_games_v094')
+    matrix_scope = st.radio('Campo da matriz', tuple(FIELD_CHOICES), index=1,
+        format_func=FIELD_CHOICES.__getitem__, horizontal=True, key='matrix_scope_mode')
+    if matrix_scope=='manual':
+        shortcuts = st.columns(4, gap='small', wrap=True) + st.columns(4, gap='small', wrap=True)
+        groups = (
+            ('Selecionar os 15 do torneio', 'matrix_select_torneio15', TOURNAMENT_BATCH_SLUGS),
+            ('Selecionar Lote A', 'matrix_select_dupla_A', DOUBLE_BATCH_SLUGS['A']),
+            ('Selecionar Lote B', 'matrix_select_dupla_B', DOUBLE_BATCH_SLUGS['B']),
+            ('Treinadores 20', 'matrix_select_tr20', TRAINER20_BATCH_SLUGS),
+            ('15 do Treinadores 40', 'matrix_select_tr40', NEW_TRAINER_SLUGS[:15]),
+            ('Mega Mewtwo Y', 'matrix_select_mmy', MEWTWO_Y_DECK_SLUGS[:15]),
+            ('Fósseis', 'matrix_select_fossils', FOSSIL_DECK_SLUGS[:15]),
+            ('Treinadores finais', 'matrix_select_trainers_final', FINAL_TRAINER_SLUGS[:15]),
+        )
+        for col, (label, shortcut_key, slugs) in zip(shortcuts, groups):
+            col.button(label, key=shortcut_key, on_click=lambda selection=slugs: st.session_state.update(
+                {'matrix_selected_v094': list(selection)}), use_container_width=True, disabled=not slugs)
+        selected_matrix=st.multiselect('Decks participantes', options=list(DECKS),
+            default=list(DECKS)[:7],format_func=lambda slug:DECKS[slug]['name'],key='matrix_selected_v094')
+    else:
+        selected_matrix=comparison_scope(matrix_scope)
+        st.caption(f'{len(selected_matrix)} decks selecionados para a matriz.')
+    compact_matrix=len(selected_matrix)>16
+    matrix_cap=MAX_COMPACT_MATRIX_GAMES if compact_matrix else MAX_TOTAL_MATRIX_GAMES
+    if compact_matrix:
+        st.caption('Matriz grande: mínimo de 2 partidas por par, alternando quem começa. '
+                   'Serve para triagem, não para concluir quem é melhor com uma amostra tão pequena por par.')
+        matrix_games=st.select_slider('Partidas por confronto', options=[2,4,8,10,20,40,100],value=2,
+                                      key='matrix_games_compact')
+    else:
+        matrix_games=st.select_slider('Partidas por confronto',options=[20,40,100],value=20,
+                                      key='matrix_games_v094')
     available_policy('matrix_policy_v094', SIMULATION_MODES, 'strategic')
     matrix_policy = st.selectbox('Política usada pelos dois jogadores',
         SIMULATION_MODES, format_func=POLICY_LABELS.__getitem__,
         key='matrix_policy_v094')
+    if compact_matrix and matrix_policy=='planning_v0915':
+        st.warning('Em um campo grande, a Planejadora demora mais. Prefira a Estratégica para triagem.')
     matrix_seed = st.number_input('Semente da matriz', min_value=0, max_value=2_000_000_000,
         step=1, value=20261116, key='matrix_seed_v094')
     matrix_request = {'decks':list(selected_matrix), 'games_per_pair':int(matrix_games),
-                      'agent_mode':matrix_policy, 'seed':int(matrix_seed)}
+                      'agent_mode':matrix_policy, 'seed':int(matrix_seed), 'compact':compact_matrix, 'scope':matrix_scope}
     matrix_data = None
     matrix_field = None
     matrix_plan = None
@@ -479,11 +533,13 @@ if current_view == 'Matriz entre decks':
                 st.warning(f'{matrix_plan["blocked_pairs"]} par(es) pendente(s). '
                            'Eles aparecerão sem pontuação e não entrarão no ranking.')
                 with st.expander('Ver os efeitos e os confrontos pendentes'):
-                    for pair in matrix_plan['pairs']:
-                        if pair['status']=='blocked':
-                            st.markdown(f'**{pair["left_name"]} × {pair["right_name"]}**')
-                            for reason in pair['reasons'][:4]:
-                                st.caption(reason)
+                    blocked=[pair for pair in matrix_plan['pairs'] if pair['status']=='blocked']
+                    for pair in blocked[:30]:
+                        st.markdown(f'**{pair["left_name"]} × {pair["right_name"]}**')
+                        for reason in pair['reasons'][:4]:
+                            st.caption(reason)
+                    if len(blocked)>30:
+                        st.caption('Mostrando os primeiros 30. O relatório inclui todos os pares.')
         except (requests.RequestException, ValueError, KeyError,
                 TypeError, RuleError, UnsupportedEffect) as exc:
             st.error(f'Não foi possível verificar os decks: {type(exc).__name__}: {exc}')
@@ -491,35 +547,43 @@ if current_view == 'Matriz entre decks':
         st.info('Selecione pelo menos dois decks para montar a matriz.')
     matrix_requested_games = (matrix_plan['ready_pairs'] * int(matrix_games)
                               if matrix_plan else 0)
-    if matrix_requested_games > MAX_TOTAL_MATRIX_GAMES:
-        st.warning(f'Esta seleção exigiria {matrix_requested_games} partidas. '
-                   f'O limite por execução é {MAX_TOTAL_MATRIX_GAMES}. '
-                   'Reduza o número de decks ou de partidas por confronto.')
+    if matrix_requested_games > matrix_cap:
+        st.warning((f'Esta seleção exigiria {matrix_requested_games:,} partidas. '
+                    f'O limite por execução é {matrix_cap:,}. '
+                    'Reduza o número de decks ou de partidas por confronto.').replace(',', '.'))
     can_run_matrix = bool(matrix_plan and matrix_plan['ready_pairs'] > 0
-                          and matrix_requested_games <= MAX_TOTAL_MATRIX_GAMES)
+                          and matrix_requested_games <= matrix_cap)
     if st.button('▶ Executar matriz de confrontos', key='run_matrix_v094',
                  use_container_width=True, disabled=not can_run_matrix):
-        bar = st.progress(0, text='Preparando matriz auditada…')
-        try:
-            def update_matrix(done, expected):
-                if expected:
-                    bar.progress(min(1.0,done/expected),
-                                 text=f'{done}/{expected} partidas técnicas')
-            matrix_result = run_meta_matrix(matrix_field, cards, matrix_data,
-                games_per_pair=int(matrix_games),seed=int(matrix_seed),
-                agent_mode=matrix_policy,progress=update_matrix)
-            st.session_state['matrix_report_v094'] = {
-                'request':matrix_request,'report':matrix_result}
-            bar.progress(1.0,text=f'{matrix_result["completed"]} partidas concluídas')
-            st.session_state.pop('matrix_error_v094',None)
-        except (RuleError, UnsupportedEffect, ValueError, IndexError,
-                TypeError, KeyError, AttributeError, RuntimeError) as exc:
-            st.session_state.pop('matrix_report_v094',None)
-            st.error(f'A matriz não pôde ser concluída: {type(exc).__name__}: {exc}')
-            st.session_state['matrix_error_v094'] = {
-                'kind':'technical_meta_matrix_failure', 'version':VERSION,
-                'request':matrix_request, 'type':type(exc).__name__,
-                'message':str(exc)[:500]}
+        if compact_matrix and not LONG_SERIES_LOCK.acquire(blocking=False):
+            st.info('Já tem uma simulação longa neste servidor. Tente novamente quando ela terminar.')
+        else:
+            try:
+                bar = st.progress(0, text='Preparando matriz auditada…')
+                last=[0]
+                def update_matrix(done, expected):
+                    if expected and (not compact_matrix or done==expected or done-last[0]>=100):
+                        last[0]=done
+                        bar.progress(min(1.0,done/expected),
+                                     text=f'{done}/{expected} partidas técnicas')
+                matrix_result = run_meta_matrix(matrix_field, cards, matrix_data,
+                    games_per_pair=int(matrix_games),seed=int(matrix_seed),
+                    agent_mode=matrix_policy,progress=update_matrix,compact=compact_matrix)
+                st.session_state['matrix_report_v094'] = {
+                    'request':matrix_request,'report':matrix_result}
+                bar.progress(1.0,text=f'{matrix_result["completed"]} partidas concluídas')
+                st.session_state.pop('matrix_error_v094',None)
+            except (RuleError, UnsupportedEffect, ValueError, IndexError,
+                    TypeError, KeyError, AttributeError, RuntimeError) as exc:
+                st.session_state.pop('matrix_report_v094',None)
+                st.error(f'A matriz não pôde ser concluída: {type(exc).__name__}: {exc}')
+                st.session_state['matrix_error_v094'] = {
+                    'kind':'technical_meta_matrix_failure', 'version':VERSION,
+                    'request':matrix_request, 'type':type(exc).__name__,
+                    'message':str(exc)[:500]}
+            finally:
+                if compact_matrix:
+                    LONG_SERIES_LOCK.release()
     last_matrix_error = st.session_state.get('matrix_error_v094')
     if last_matrix_error and last_matrix_error['request']==matrix_request:
         st.download_button('⬇️ Diagnóstico da falha (JSON)',
@@ -545,7 +609,15 @@ if current_view == 'Matriz entre decks':
             interval = score_interval(rank_row['wins'],rank_row['losses'],rank_row['draws'])
             enriched_rank.append({**rank_row,
                 'ci_lower':interval['lower_pct'],'ci_upper':interval['upper_pct']})
-        st.markdown(matrix_rank_cards(enriched_rank), unsafe_allow_html=True)
+        if compact_matrix:
+            st.dataframe([{'Posição':r['rank'],'Deck':r['name'],'Pontuação (%)':r['score_pct'],
+                           'Vitórias':r['wins'],'Derrotas':r['losses'],'Empates':r['draws'],
+                           'Partidas':r['games'],'Pares válidos':r['played_pairs'],
+                           'Faixa amostral de 95%':None if r['ci_lower'] is None else
+                             f'{r["ci_lower"]:.1f}%–{r["ci_upper"]:.1f}%'}
+                          for r in enriched_rank],width='stretch',hide_index=True)
+        else:
+            st.markdown(matrix_rank_cards(enriched_rank), unsafe_allow_html=True)
         st.caption('IC de 95% aproximado pelo método de Wilson (empate vale meia vitória). '
                    'Reflete apenas variação amostral do simulador, não erros da IA ou do motor.')
         st.markdown('### 🔄 Quem começa leva vantagem?')
@@ -561,7 +633,11 @@ if current_view == 'Matriz entre decks':
         st.markdown('### 🧩 Matriz de resultados')
         st.caption('Em cada célula: pontuação percentual do deck da linha contra '
                    'o deck da coluna; empate vale meio ponto. Deslize lateralmente no celular.')
-        st.markdown(matrix_heatmap(matrix_report),unsafe_allow_html=True)
+        if compact_matrix:
+            st.info('No modo grande, baixe a tabela completa ou filtre por deck abaixo. '
+                    'A matriz de cores e o replay individual ficam no modo de até 16 decks.')
+        else:
+            st.markdown(matrix_heatmap(matrix_report),unsafe_allow_html=True)
         completed_with_ci=[]
         for pair in matrix_report['pairs']:
             if pair['status']=='completed':
@@ -582,17 +658,20 @@ if current_view == 'Matriz entre decks':
             visible_pairs=[p for p in matrix_report['pairs'] if focus=='Todos' or
                            focus in (p['left_slug'],p['right_slug'])]
             st.caption(f'{len(visible_pairs)} confronto(s) nesta seleção.')
-            st.markdown(matrix_pair_cards(visible_pairs),unsafe_allow_html=True)
-        st.markdown('### 🔍 Reproduzir uma partida por semente')
-        st.caption('Escolha uma rodada do relatório para reconstruir as jogadas e os estados do campo. '
-                   'O replay é comparado com o resultado original; divergências ficam explícitas.')
-        shortest=interesting_rounds(matrix_report,5)
+            if compact_matrix and len(visible_pairs)>80:
+                st.caption('Mostrando os primeiros 80. Use o filtro por deck ou baixe o CSV completo.')
+            st.markdown(matrix_pair_cards(visible_pairs[:80] if compact_matrix else visible_pairs),unsafe_allow_html=True)
+        if not compact_matrix:
+            st.markdown('### 🔍 Reproduzir uma partida por semente')
+            st.caption('Escolha uma rodada do relatório para reconstruir as jogadas e os estados do campo. '
+                       'O replay é comparado com o resultado original; divergências ficam explícitas.')
+        shortest=[] if compact_matrix else interesting_rounds(matrix_report,5)
         if shortest:
             st.caption('Rodadas mais rápidas: '+ ' · '.join(
                 f'{x["left_name"]} × {x["right_name"]}: '
                 f'rodada {x["round"]} ({x["half_turns"]} meios-turnos)'
                 for x in shortest[:3]))
-        completed_pairs=[p for p in matrix_report['pairs'] if p['status']=='completed']
+        completed_pairs=[] if compact_matrix else [p for p in matrix_report['pairs'] if p['status']=='completed']
         if completed_pairs:
             pair_idx=st.selectbox('Confronto para investigar',
                 options=list(range(len(completed_pairs))),
@@ -635,17 +714,19 @@ if current_view == 'Matriz entre decks':
                     data=json.dumps(replay,ensure_ascii=False,indent=2),
                     file_name='replay_matriz_v095.json',mime='application/json',
                     key='download_matrix_replay_v095',use_container_width=True)
-        st.download_button('⬇️ Baixar matriz completa em JSON',
-            data=json.dumps(matrix_report,ensure_ascii=False,indent=2),
-            file_name='matriz_meta_v099.json',mime='application/json',
-            key='download_matrix_json_v094',use_container_width=True)
+        if not compact_matrix:
+            st.download_button('⬇️ Baixar matriz completa em JSON',
+                data=json.dumps(matrix_report,ensure_ascii=False,indent=2),
+                file_name='matriz_meta_v099.json',mime='application/json',
+                key='download_matrix_json_v094',use_container_width=True)
         # A compact export is easier to inspect in a spreadsheet on a phone.
         import csv
         import io
         buffer=io.StringIO()
         writer=csv.writer(buffer)
         writer.writerow(['Deck A','Deck B','Estado','Partidas','Vitorias A',
-                         'Vitorias B','Empates','Pontuacao A (%)','Pontuacao B (%)'])
+                         'Vitorias B','Empates','Pontuacao A (%)','Pontuacao B (%)',
+                         'Semente','Duração média (meios-turnos)','Falhas','Motivos'])
         for item in matrix_report['pairs']:
             outcome=item.get('outcomes') or {}
             writer.writerow([item['left_name'],item['right_name'],item['status'],
@@ -1087,9 +1168,15 @@ if current_view == 'Contra vários':
     initial_field = list(DECKS)[:MAX_TOTAL_GAMES // min(gauntlet_sizes)]
     initial_games = max(n for n in gauntlet_sizes
                         if n <= 25 and max(1, len(initial_field)) * n <= MAX_TOTAL_GAMES)
-    chosen_gauntlet = st.multiselect('Decks do meta a enfrentar', options=list(DECKS),
-        default=initial_field, format_func=lambda slug: DECKS[slug]['name'],
-        key='gauntlet_field_v093')
+    series_scope=st.radio('Adversários da série',tuple(FIELD_CHOICES),
+        format_func=FIELD_CHOICES.__getitem__, horizontal=True, key='series_scope_mode')
+    if series_scope=='manual':
+        chosen_gauntlet=st.multiselect('Decks do meta a enfrentar',options=list(DECKS),
+            default=[slug for slug in ('hoopa_mega_absol','mega_altaria_greninja') if slug in DECKS],
+            format_func=lambda slug:DECKS[slug]['name'],key='gauntlet_field_v093')
+    else:
+        chosen_gauntlet=comparison_scope(series_scope)
+        st.caption(f'{len(chosen_gauntlet)} decks selecionados para a série.')
     include_mirror = st.checkbox('Incluir confronto espelhado (se houver)',
         value=False, key='gauntlet_mirror_v093')
     gauntlet_mode = st.radio('Como definir a série', ('Por adversário', 'Total da série'),
@@ -1114,7 +1201,7 @@ if current_view == 'Contra vários':
     gauntlet_request = {
         'player': gauntlet_player, 'field': list(chosen_gauntlet),
         'mirror': bool(include_mirror), 'games': int(gauntlet_games),
-        'mode': gauntlet_mode, 'total': total_requested,
+        'mode': gauntlet_mode, 'total': total_requested, 'scope': series_scope,
         'seed': int(gauntlet_seed), 'agent_mode': agent_mode,
     }
     gauntlet_data = None
@@ -1247,21 +1334,15 @@ if current_view == 'Contra vários':
     if saved_gauntlet and saved_gauntlet['request'] == gauntlet_request:
         gauntlet_report = saved_gauntlet['report']
         st.markdown('#### Resultado por adversário')
-        st.dataframe([{
-            'Adversário': row['name'],
-            'Estado': {'completed':'✅ Concluído','partial':'⚠️ Parcial',
-                       'blocked':'🛠️ Bloqueado','mirror':'🔁 Espelhado',
-                       'error':'❌ Erro'}.get(row['status'], row['status']),
-            'Vitórias': row['outcomes']['left'] if row['outcomes'] else None,
-            'Derrotas': row['outcomes']['right'] if row['outcomes'] else None,
-            'Empates': row['outcomes']['draw'] if row['outcomes'] else None,
-            'Vitórias (%)': row['win_rate'],
-            'Previstas': row.get('planned', gauntlet_report.get('games_per_opponent') if row['outcomes'] else 0),
-            'Concluídas': row['completed'],
-        } for row in gauntlet_report['results']], use_container_width=True, hide_index=True)
+        st.dataframe(series_rows(gauntlet_report),width='stretch',hide_index=True)
         g1,g2 = st.columns(2, gap='small')
         g1.metric('Partidas técnicas concluídas', gauntlet_report['completed'])
         g2.metric('Falhas', gauntlet_report['failed'])
+        k1,k2=st.columns(2,gap='small')
+        k1.metric('Partidas tentadas',gauntlet_report.get('attempted',gauntlet_report['completed']))
+        k2.metric('Previstas e não executadas',gauntlet_report.get('not_attempted',0))
+        if gauntlet_report.get('engine_error_pairs'):
+            st.warning(f'{gauntlet_report["engine_error_pairs"]} confronto(s) não puderam iniciar por erro do motor.')
         if gauntlet_report['overall_win_rate'] is not None:
             st.metric('Vitórias nos confrontos executados',
                       f'{gauntlet_report["overall_win_rate"]:.1f}%')
@@ -1274,6 +1355,13 @@ if current_view == 'Contra vários':
             st.caption('O relatório da série longa guarda resultados, sementes e falhas por adversário, '
                        'não o replay individual de cada partida.')
         st.caption(gauntlet_report['overall_rate_note'])
+        render_comparison_metrics(gauntlet_report,heading='📊 Ritmo da série, quem começou e uso de cartas',expanded=True)
+        valid_rows={row['slug']:row for row in gauntlet_report['results'] if row.get('completed',0)}
+        if valid_rows:
+            selected_stats=st.selectbox('Detalhar confronto',list(valid_rows),
+                format_func=lambda slug:valid_rows[slug]['name'],key='gauntlet_matchup_detail')
+            render_comparison_metrics(valid_rows[selected_stats],heading='Indicadores deste adversário')
+
         st.download_button('⬇️ Baixar relatório da série (JSON)',
             data=json.dumps(gauntlet_report, ensure_ascii=False, indent=2),
             file_name='meu_deck_vs_meta_v093.json', mime='application/json',
@@ -1448,7 +1536,7 @@ if current_view == 'Duelo':
                             'first_player':demo.first,
                             'energy_left':list(player_payload['energy_types']),
                             'energy_right':list(opponent_payload['energy_types']),
-                            'events':demo.log,
+                            'events':demo.log, 'points':[p.points for p in demo.players],
                             'left':player_payload,'right':opponent_payload}
                     except (RuleError, UnsupportedEffect, ValueError, IndexError) as exc:
                         st.error(f'Partida técnica interrompida: {exc}')
@@ -1457,6 +1545,17 @@ if current_view == 'Duelo':
                         and trace.get('agent_mode')==agent_mode and trace['seed']==int(technical_seed)):
                     st.info(f'Depuração concluída: {trace["turns"]} meios-turnos; '
                             'veja o histórico abaixo. O resultado não estima competitividade.')
+                    if trace.get('points') is not None:
+                        p0,p1=trace['points']
+                        winner_label='Empate' if trace['winner'] is None else ('Meu deck' if trace['winner']==0 else 'Adversário')
+                        a,b,c=st.columns(3)
+                        a.metric('Resultado',winner_label)
+                        b.metric('Pontos (meu deck × rival)',f'{p0} × {p1}')
+                        c.metric('Meios-turnos',trace['turns'])
+                        one=ComparisonMetrics()
+                        one.record(trace['events'],trace['turns'],False)
+                        render_comparison_metrics({'completed':1,'comparison_metrics':one.report()},
+                                                  heading='Ritmo e cartas usadas nesta partida')
                     with st.expander('Histórico da partida',expanded=True):
                         st.caption(f'P0 (Meu deck): {", ".join(trace.get("energy_left", []))} · '
                                    f'P1 (Adversário): {", ".join(trace.get("energy_right", []))} · '
@@ -1547,6 +1646,7 @@ if current_view == 'Duelo':
                             report_right['recognized_name'] or report_right['name'],
                             result['outcomes'], result['completed']),
                             unsafe_allow_html=True)
+                    render_comparison_metrics(result,heading='Ritmo das partidas do duelo')
                     telemetry = result.get('telemetry', {})
                     if telemetry:
                         with st.expander('📊 Decisões e uso de cartas por deck', expanded=True):
@@ -1628,7 +1728,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Série 100 mil · Conserva os lotes de Fósseis e Treinadores finais.')
+    st.caption('Pacote Montador e Comparações · Situações de abertura, seleção de campo e relatórios ampliados.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

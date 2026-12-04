@@ -17,12 +17,111 @@ from tactical_agent import TacticalAgent
 from strategic_agent import StrategicAgentV097
 from planning_agent import PlanningAgentV0914
 from tactical_finish import TacticalFinishAgent
-from battle_metrics import count_logged_actions, merge_telemetry, new_telemetry, serialize_telemetry, duration_distribution
+from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry, new_telemetry, serialize_telemetry
 
 MAX_BATCH_GAMES = 1_000
 MODE_AGENTS = {'baseline': RuleAgent, 'tactical': TacticalAgent,
                'strategic': StrategicAgentV097, 'planning': PlanningAgentV0914,
                'planning_v0915': TacticalFinishAgent}
+
+
+COMPARISON_SIDES = ('left', 'right')
+_DURATION_BINS = ('1–5', '6–10', '11–15', '16–20', '21+')
+
+
+class ComparisonMetrics:
+    """Compact game counters, independent of replay or per-round retention."""
+    def __init__(self):
+        self.duration = Counter()
+        self.first_attack = Counter()
+        self.with_attack = Counter()
+        self.attacks = {side: Counter() for side in COMPARISON_SIDES}
+        self.trainers = {side: Counter() for side in COMPARISON_SIDES}
+
+    def record(self, events, half_turns: int, reverse: bool) -> None:
+        own_order = ('right', 'left') if reverse else COMPARISON_SIDES
+        first = 'none'
+        seen = set()
+        for event in events:
+            if len(event) < 4 or event[0] != 'P' or event[1] not in '01' or event[2] != ' ':
+                continue
+            if event.startswith(('P0 plays ', 'P1 plays ')):
+                side = own_order[int(event[1])]
+                self.trainers[side][event[9:]] += 1
+            elif event.startswith(('P0 stadium: ', 'P1 stadium: ')):
+                side = own_order[int(event[1])]
+                self.trainers[side][event[12:].split(' (replaces ', 1)[0]] += 1
+            elif event.startswith(('P0 attaches ', 'P1 attaches ')):
+                side = own_order[int(event[1])]
+                name, sep, _recipient = event[12:].partition(' to ')
+                if sep:
+                    self.trainers[side][name] += 1
+            elif event.startswith(('P0 Rare Candy: ', 'P1 Rare Candy: ')):
+                self.trainers[own_order[int(event[1])]]['Rare Candy'] += 1
+            elif (' uses ' in event and ' damage' in event) or ' Diving Icicles: discards' in event:
+                match = ATTACK.match(event)
+                if match:
+                    name = match.group(3)
+                elif DIVING.match(event):
+                    name = 'Diving Icicles'
+                else:
+                    continue
+                side = own_order[int(event[1])]
+                self.attacks[side][name] += 1
+                if first == 'none':
+                    first = side
+                seen.add(side)
+
+        self.duration[half_turns] += 1
+        self.first_attack[first] += 1
+        self.with_attack.update(seen)
+
+    def merge(self, metrics: dict | None) -> None:
+        if not metrics:
+            return
+        self.duration.update({int(key): count for key, count in
+                              metrics['duration']['half_turn_histogram'].items()})
+        self.first_attack.update(metrics['first_attack'])
+        for side in COMPARISON_SIDES:
+            self.with_attack[side] += metrics['attack_presence'][side]['games_with_attack']
+            self.attacks[side].update(metrics['attack_counts'][side])
+            self.trainers[side].update(metrics['trainer_counts'][side])
+
+    def report(self) -> dict:
+        durations = sorted(self.duration.items())
+        completed = sum(self.duration.values())
+        buckets = dict.fromkeys(_DURATION_BINS, 0)
+        indexes = ((completed - 1) // 2, completed // 2)
+        median_terms = []
+        accumulated = 0
+        for half_turns, count in durations:
+            bucket = min(4, max(0, (half_turns - 1) // 5))
+            buckets[_DURATION_BINS[bucket]] += count
+            for idx in indexes:
+                if accumulated <= idx < accumulated + count:
+                    median_terms.append(half_turns)
+            accumulated += count
+        def ordered_counts(counters):
+            return {side: dict(sorted(counters[side].items(), key=lambda kv: (-kv[1], kv[0])))
+                    for side in COMPARISON_SIDES}
+        return {
+            'completed_games': completed,
+            'duration': {
+                'median_half_turns': sum(median_terms)/2 if completed else None,
+                'min_half_turns': durations[0][0] if completed else None,
+                'max_half_turns': durations[-1][0] if completed else None,
+                'buckets': buckets,
+                'half_turn_histogram': {str(key): count for key, count in durations},
+            },
+            'first_attack': {key: self.first_attack[key] for key in ('left', 'right', 'none')},
+            'attack_presence': {
+                side: {'games_with_attack': self.with_attack[side],
+                       'games_without_attack': completed - self.with_attack[side]}
+                for side in COMPARISON_SIDES
+            },
+            'attack_counts': ordered_counts(self.attacks),
+            'trainer_counts': ordered_counts(self.trainers),
+        }
 
 
 def verify_engine_compatibility() -> None:
@@ -94,6 +193,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
     replay = None
     agent_type = MODE_AGENTS[agent_mode]
     telemetry = new_telemetry()
+    comparison = ComparisonMetrics()
     start_time = monotonic()
     for idx in range(games):
         # Preserve seat and first-player sequence across chunks, including
@@ -137,6 +237,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                     'outcome': outcome, 'half_turns': battle.turn,
                 })
                 merge_telemetry(telemetry, count_logged_actions(battle.log), reverse)
+            comparison.record(battle.log, battle.turn, reverse)
             total_actions += battle.checked_actions
             total_turns += battle.turn
             if keep_replay and idx == 0:
@@ -166,6 +267,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
             progress(idx + 1, games)
     valid = sum(counts.values())
     attempted = valid + len(errors)
+    comparison_report = comparison.report()
     return {
         'kind': 'technical_prototype_batch',
         'version': '0.9.0',
@@ -177,7 +279,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
         'disclaimer': ('Contagens de um agente heurístico em motor parcial. '
                        'NÃO são probabilidades reais de vitória do metagame.'),
         'configured': games, 'attempted': attempted, 'completed': valid,
-        'failed': len(errors), 'aborted_early': attempted < games,
+        'failed': len(errors), 'not_attempted': games - attempted, 'aborted_early': attempted < games,
         'outcomes': {k:counts[k] for k in ('left','right','draw')},
         'first_player_splits': {
             k:{o:splits[k][o] for o in ('left','right','draw')}
@@ -188,7 +290,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
         'average_half_turns': round(total_turns / valid, 3) if valid else None,
         'checked_actions': total_actions, 'total_half_turns': total_turns,
         'telemetry': serialize_telemetry(telemetry),
-        'duration_distribution': duration_distribution(rounds),
+        'duration_distribution': comparison_report['duration']['buckets'],
+        'comparison_metrics': comparison_report,
         'seed': seed, 'errors': errors, 'sample_replay': replay,
         'elapsed_seconds': round(monotonic()-start_time, 3),
     }
@@ -224,6 +327,9 @@ def compare_policies(left: list[Card], right: list[Card],
                 'completed': r['completed'], 'failed': r['failed'],
                 'outcomes': r['outcomes'], 'average_half_turns': r['average_half_turns'],
                 'telemetry': r['telemetry'], 'duration_distribution':r['duration_distribution'],
+                'comparison_metrics': r['comparison_metrics'],
+                'first_player_splits': r['first_player_splits'], 'seating_splits': r['seating_splits'],
+                'configured': r['configured'], 'attempted': r['attempted'], 'not_attempted': r['not_attempted'],
                 'errors':r['errors'],
             } for mode,r in [('baseline',baseline),('tactical',tactical)]
         },
