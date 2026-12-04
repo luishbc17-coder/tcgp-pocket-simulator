@@ -8,6 +8,7 @@ import streamlit as st
 
 from battle_engine import RuleError, UnsupportedEffect
 from deck_lab import composition_report, completion_options, SCREEN_RIVALS
+from deck_plans import PLAN_NAMES, role_plan_options
 from matchup_compatibility import inspect_deck
 from meta_gauntlet import run_meta_gauntlet
 from visual_theme import section
@@ -163,12 +164,25 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     analysis_focus = effective_focus if effective_focus is not None else automatic
     st.caption('O foco é medido separadamente de outros Pokémon. Sem seleção, o Montador prioriza as evoluções do rascunho ao sugerir.')
     screen_rivals = [k for k in SCREEN_RIVALS if k in presets]
-    spec=(current,int(trials),seed,effective_focus)
+    strategy, rival_control = st.columns(2)
+    mode = strategy.radio('Tipo de sugestão',('Planos distintos','Variações e trocas'),key='deck_lab_plan_mode',
+                          horizontal=True)
+    eligible = [k for k,p in presets.items() if p.get('release_stage')!='catalog_only'
+                and not p.get('simulation_blocked_reason')]
+    choices = [None,*eligible]
+    priority = rival_control.selectbox('Priorizar confronto', choices,
+        index=choices.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
+        format_func=lambda k:presets[k]['name'] if k else 'Nenhum (geral)',key='deck_lab_priority',
+        disabled=mode!='Planos distintos')
+    spec=(current,int(trials),seed,effective_focus,mode,priority)
     diagnose, suggest=st.columns(2)
     do_report=diagnose.button('Diagnosticar rascunho', key='deck_lab_diagnose',
                               disabled=not (draft and energy), width='stretch')
     do_options=suggest.button('Sugerir até 3 formas de completar', key='deck_lab_suggest',
-                              disabled=not (draft and energy and n_cards<20), width='stretch')
+                              disabled=not (draft and energy and n_cards<20 and (pokemon or mode=='Variações e trocas')),
+                              width='stretch')
+    if mode=='Planos distintos' and not pokemon and n_cards<20:
+        st.caption('Adicione pelo menos um Pokémon para montar os planos ao redor dele.')
     if n_cards<20:
         st.caption('O rascunho incompleto recebe um diagnóstico de estrutura. Nas sugestões com 20 cartas, '
                    'o Montador testa se o plano funciona na abertura e tria os finalistas em partidas completas '
@@ -184,10 +198,17 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     if not do_report:
                         st.session_state['deck_lab_report']=(spec,composition_report(
                             draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
-                    options=completion_options(draft,energy,core,gameplay,
-                        candidate_decks=tuple(get_preset(slug) for slug in presets),
-                        screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
-                        trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus)
+                    if mode=='Planos distintos':
+                        picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
+                        options=role_plan_options(draft,energy,core,gameplay,
+                            screen_opponents=tuple(get_preset(slug) for slug in picked),
+                            priority=presets[priority]['name'] if priority else None,
+                            trials=int(trials),seed=seed,focus_ids=effective_focus)
+                    else:
+                        options=completion_options(draft,energy,core,gameplay,
+                            candidate_decks=tuple(get_preset(slug) for slug in presets),
+                            screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
+                            trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus)
                     st.session_state['deck_lab_options']=(spec,options)
         except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
             st.error(f'Não foi possível analisar: {exc}')
@@ -201,9 +222,27 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         if not options_state[1]:
             st.warning('Nenhuma opção compatível preservou todas as escolhas. '
                        'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
+        if mode=='Planos distintos' and options_state[1]:
+            offered={o.get('plan_key') for o in options_state[1]}
+            missing=[label for k,label in PLAN_NAMES.items() if k not in offered]
+            if missing:
+                st.info('Sem proposta que demonstrasse o plano no teste de abertura: '+', '.join(missing)+'.')
         for i, option in enumerate(options_state[1],1):
             with st.expander(f'Opção {i}: {option["name"]}', expanded=i==1):
                 st.write(option['rationale'])
+                e=option.get('plan_evidence')
+                if e:
+                    key=option['plan_key']
+                    label2,label3,m2,m3={
+                        'consistency':('Foco em jogo até o turno 2','Foco em jogo até o turno 3','in_play2','in_play3'),
+                        'tempo':('Atacante secundário causou dano até o turno 2','Atacante secundário causou dano até o turno 3','damage2','damage3'),
+                        'energy':('Acelerador anexou Energia ao foco ou à linha até o turno 2',
+                                  'Acelerador anexou Energia ao foco ou à linha até o turno 3','extra2','extra3'),
+                    }[key]
+                    c2,c3=st.columns(2)
+                    c2.metric(label2,_rate(e[m2]))
+                    c3.metric(label3,_rate(e[m3]))
+                    st.caption(f'{e["valid"]} aberturas sem pressão, em turnos próprios. Os resultados contra rivais vêm das partidas completas.')
                 for role in option.get('roles',()):
                     st.write('• '+role)
                 st.dataframe([{'Adicionar':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q}
@@ -212,7 +251,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 if screen:
                     st.metric('Vitórias na triagem', f'{screen["wins"]}/{screen["games"]}')
                     st.dataframe([{'Rival':row['name'],'Vitórias':row['wins'],'Derrotas':row['losses'],
-                                  'Empates':row['draws']} for row in screen['rivals']],
+                                  'Empates':row['draws'],
+                                  'Vitórias começando':f'{row["first_wins"]}/{row["played"]//2}',
+                                  'Vitórias em segundo':f'{row["second_wins"]}/{row["played"]//2}'}
+                                  for row in screen['rivals']],
                                  width='stretch', hide_index=True)
                 else:
                     st.caption('Sem resultado comparável na triagem por adversários.')
@@ -232,6 +274,11 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                f'O filtro exige pelo menos {swaps["margin"]} vitórias a mais nesta amostra para trocar. '
                                'Não é prova de superioridade; confira com outra semente.')
                 _show_report(option['diagnosis'])
+                if option.get('plan_key'):
+                    payload = {'name':f'{current["name"]} · {option["name"]}',
+                               'cards':option['cards'],'energy_types':option['energy_types']}
+                    st.download_button('Baixar deck desta opção',json.dumps(payload,ensure_ascii=False),
+                        f'deck_{option["plan_key"]}.json','application/json',key=f'deck_lab_export_option_{i}')
                 if st.button('Aplicar ao rascunho',key=f'deck_lab_apply_{i}'):
                     proposed=dict(option['cards'])
                     if sum(proposed.values())==20 and all(proposed.get(cid,0)>=qty for cid,qty in draft.items()):
@@ -244,7 +291,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         st.divider()
         st.subheader('Validação em partidas completas')
         st.caption('Aqui há um adversário real do simulador. A abertura rápida acima não substitui este teste.')
-        default_rivals=screen_rivals
+        default_rivals=list(dict.fromkeys(([priority] if priority and mode=='Planos distintos' else [])+screen_rivals))[:5]
         chosen=st.multiselect('Adversários do teste', list(presets), default=default_rivals,
                               max_selections=5, format_func=lambda slug:presets[slug]['name'],
                               key='deck_lab_rivals')

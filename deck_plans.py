@@ -1,0 +1,343 @@
+"""Generate distinct, bounded game plans around the user's unchanged draft."""
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import replace
+
+from battle_engine import RuleAgent
+from gameplay_catalog import evolution_line_map
+from deck_lab import (
+    _COMMON, _HANDLERS, _OpeningBattle, _TRAINING_DECK, _can_pay, _check_trials,
+    _compatible_reference, _compiler, _describe_additions, _energy_tuple, _fill,
+    _indexes, _line_requirements, _quality, _report, _screen, _shape, _static, _structure,
+)
+
+PLAN_NAMES = {
+    'consistency': 'Consistência da linha principal',
+    'tempo': 'Tempo com atacante secundário',
+    'energy': 'Aceleração de Energia',
+}
+_PLAN_SAMPLE = 48
+_MATCHUP_SAMPLE = 48
+_MATCHUP_SHORTLIST = 8
+_ATTACK_GIFTS = {
+    'zone_water_to_two_bench', 'psy_turbo_one_psychic',
+    'energizer_wheel', 'fantasia_force',
+}
+_ENERGY_ABILITIES = {
+    'ice_maker', 'electrocreation', 'aqua_charge', 'thunderclap_flash',
+    'legendary_drive', 'flame_aura', 'roar_in_unison', 'volt_charge',
+}
+_ENERGY_TRAINERS = {'misty', 'electric_generator', 'wally', 'professor_sada', 'flame_patch'}
+
+# Trainer priorities for an Eevee-based Water line. The Pokémon roles are
+# supplied independently; these are candidate packages, not a hard-coded winner.
+_WATER_PACKAGES = (
+    ('a2-146','b3b-065','b3b-065','a2a-072','a2a-072','a2-150','pa-002'),
+    ('a2-146','b2-147','b2-147','b3b-065','b3-147','a2-150','a2a-072'),
+    ('a2-146','a2-147','b2-145','b2-145','a2a-072','a2-150','pa-002'),
+    ('a2-146','b3b-065','b2-145','b2-145','a2a-072','a2-150','pa-002'),
+    ('a2-146','b2-145','b2-145','a2a-072','a2a-072','a2-150','pa-002'),
+    ('a2-146','a2-146','b2-150','b2-145','b3b-065','a2-150','a2a-072'),
+    ('a2-146','b2-147','b2-147','a2a-072','a2a-072','b2-145','a2-150'),
+)
+
+
+def _ready_hit(card, energy):
+    return max((max(a.damage, 40 if a.effect == 'both_benches_times_20' else 0)
+                for a in card.attacks if len(a.cost)<=2 and set(a.cost)<={*energy,'colorless'}),default=0)
+
+
+def _model_role(deck, energy, line, seed, first, role_ids, energy_targets, destination_types, sources):
+    """Record only actual effects; moving existing Energy is not acceleration."""
+    class PlanBattle(_OpeningBattle):
+        extra_turn = None
+        def _zone_attach(self, i, target, kind, source):
+            super()._zone_attach(i,target,kind,source)
+            if (i == 0 and source != 'manual energy' and self.extra_turn is None
+                    and (target.card.id in energy_targets or target.card.name.casefold() in energy_targets)
+                    and kind in destination_types and (not sources or source in sources
+                                                         or source.split(' — ',1)[0] in sources)):
+                self.extra_turn = self.players[0].turns_taken
+    game = PlanBattle(deck,list(_TRAINING_DECK),energy,('water',),seed=seed,
+                      force_first=0 if first else 1,focus=role_ids)
+    policy = RuleAgent(line)
+    while not game.finished and game.players[0].turns_taken < 3:
+        if game.current == 1:
+            game.begin_turn()
+            game.end_turn()
+        else:
+            policy.play_turn(game)
+    return (game.focus_damage is not None and game.focus_damage <= 2,
+            game.focus_damage is not None and game.focus_damage <= 3,
+            game.extra_turn is not None and game.extra_turn <= 2,
+            game.extra_turn is not None and game.extra_turn <= 3,
+            game.focus_play is not None and game.focus_play <= 2,
+            game.focus_play is not None and game.focus_play <= 3,
+            game.focus_attack is not None and game.focus_attack <= 3)
+
+
+def _evidence(cards, energy, line, focus, secondary, key, get, seed, samples):
+    deck = [get(cid)[0] for cid,n in sorted(cards.items()) for _ in range(n)]
+    tracked = secondary if key=='tempo' else focus
+    focus_counts = {cid:cards[cid] for cid in focus}
+    targets = {*focus, *_line_requirements(focus_counts,get,line)}
+    cost_types = {e for cid in focus for a in get(cid)[0].attacks for e in a.cost}
+    if 'colorless' in cost_types:
+        cost_types.update(energy)
+    sources = set()
+    if key=='energy':
+        abilities={
+            'ice_maker':'Baxcalibur — Ice Maker', 'electrocreation':'Electrocreation',
+            'aqua_charge':'Aqua Charge', 'thunderclap_flash':'Thunderclap Flash',
+            'roar_in_unison':'Hydreigon — Roar in Unison', 'volt_charge':'Magneton — Volt Charge',
+        }
+        for cid in secondary:
+            c=get(cid)[0]
+            if c.kind!='pokemon':
+                sources.add(c.name)
+            sources.update(a.name for a in c.attacks if a.effect in _ATTACK_GIFTS)
+            if c.ability in abilities:
+                sources.add(abilities[c.ability])
+        if not sources:
+            return dict(damage2=0,damage3=0,extra2=0,extra3=0,in_play2=0,in_play3=0,attack3=0,valid=0,failed=0)
+    rows,failed=[],0
+    for i in range(samples):
+        try:
+            rows.append(_model_role(deck,energy,line,seed+i,i%2==0,tracked,targets,cost_types,sources))
+        except _HANDLERS:
+            failed+=1
+    keys=('damage2','damage3','extra2','extra3','in_play2','in_play3','attack3')
+    return {**{k:sum(r[j] for r in rows)/len(rows) if rows else 0 for j,k in enumerate(keys)},
+            'valid':len(rows),'failed':failed}
+
+
+def _role_score(key, e):
+    if key=='tempo':
+        return .70*e['damage2']+.30*e['damage3']
+    if key=='energy':
+        return .6*e['extra2']+.23*e['extra3']+.17*e['attack3']
+    return .52*e['in_play2']+.28*e['in_play3']+.20*e['attack3']
+
+
+def _matchup_rank(screen, role, priority):
+    if not screen:
+        return role
+    targets = [row for row in screen['rivals'] if row['name']==priority]
+    if not targets:
+        return .50*screen['rate']+.50*role
+    match=targets[0]
+    # Favor both total wins and holding up when starting. This is an explicit
+    # tradeoff, not an estimate of real-world metagame win probability.
+    first=2*match['first_wins']/match['played']
+    return .57*match['wins']/match['played']+.23*first+.12*screen['rate']+.08*role
+
+
+def _forced(pinned, cards, get, energy):
+    requested=dict(pinned)
+    for cid,n in cards.items():
+        if not get(cid)[0]:
+            return None
+        requested[cid]=max(requested.get(cid,0),n)
+    if sum(requested.values())>20:
+        return None
+    names=defaultdict(int)
+    for cid,n in requested.items():
+        names[get(cid)[0].name.casefold()]+=n
+    return requested if max(names.values(),default=0)<=2 else None
+
+
+def _water_seeds(fixed, key, get, energy, focus):
+    if set(energy)!={'water'} or not any(get(cid)[0].ability=='snowy_terrain' for cid in focus):
+        return
+    roles={
+        'consistency': [({},())],
+        'tempo': [({cid:1},(cid,)) for cid in ('a4a-020','b2a-037','b4-048','a2-047')],
+        'energy': [({'a2-050':1},('a2-050',)),
+                   ({'a2-050':1,'a4a-020':1},('a2-050',)),
+                   ({'a2-050':1,'b2a-037':1},('a2-050',)),
+                   ({'a1a-019':1},('a1-220',))],
+    }
+    for added,role in roles[key]:
+        for eevee in ('c1-107','a3b-055','b1-184'):
+            for pack in _WATER_PACKAGES:
+                base = _forced(fixed,{eevee:2,**added},get,energy)
+                if base is None:
+                    continue
+                # Seed curated support; each list still gets scored on engine
+                # outcomes and retains all already chosen cards verbatim.
+                from collections import Counter
+                slots = Counter(('pa-005','pa-005','pa-007','pa-007','a3b-066','a3b-066',
+                                 'a1-220','a1-220','b1-225',*pack))
+                draft=dict(base)
+                for cid,n in slots.items():
+                    if not get(cid)[0]:
+                        continue
+                    while draft.get(cid,0)<n and sum(draft.values())<20:
+                        name=get(cid)[0].name.casefold()
+                        if sum(q for k,q in draft.items() if get(k)[0].name.casefold()==name)>=2:
+                            break
+                        draft[cid]=draft.get(cid,0)+1
+                yield draft,role
+
+
+def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
+                      priority=None,trials=256,seed=42,focus_ids=None):
+    """Return at most one measured candidate per plan, never substitute a decoy."""
+    _check_trials(trials,seed)
+    fixed=_shape(counts)
+    energy=_energy_tuple(energy_types)
+    catalog,raw=_indexes(core,gameplay)
+    get=_compiler(catalog,raw)
+    _,hard,status=_static(fixed,energy,get,catalog)
+    if hard or status['cards_total']>=20:
+        return []
+    selected=[get(cid)[0] for cid in fixed if get(cid)[0].kind=='pokemon']
+    if not selected:
+        return []
+    if focus_ids is None:
+        derived=[c for c in selected if c.stage>0]
+        focused=derived or selected
+    else:
+        focused=[c for c in selected if c.id in focus_ids] or selected
+    focus=tuple(c.id for c in focused)
+    line=evolution_line_map(list(raw.values()))
+    linked=set(_line_requirements({cid:fixed[cid] for cid in focus},get,line))
+    linked.update(c.name.casefold() for c in focused)
+    known=[c for cid in sorted(catalog) for c in [get(cid)[0]] if c]
+    species=defaultdict(list)
+    seen=set()
+    for c in sorted(known,key=lambda c:(-(_quality(c,energy)+3*(c.ability=='boosted_evolution')
+            +2*any(a.effect=='search_eevee_evolution' for a in c.attacks)),c.id)):
+        key=replace(c,id='')
+        if key not in seen:
+            seen.add(key)
+            species[c.name.casefold()].append(c.id)
+    basics=[get(ids[0])[0] for ids in species.values()
+            if get(ids[0])[0].kind=='pokemon' and get(ids[0])[0].stage==0 and _can_pay(get(ids[0])[0],energy)]
+    basics.sort(key=lambda c:(-(_ready_hit(c,energy)+c.hp/10-1.5*c.retreat+14*(c.ability=='legendary_pulse')),c.id))
+    trainers=[get(ids[0])[0] for ids in species.values() if get(ids[0])[0].kind in ('item','tool','supporter','stadium')]
+    rivals=[]
+    for entry in screen_opponents:
+        ready=_compatible_reference(entry,get)
+        if ready and len(rivals)<3:
+            rivals.append((str(entry.get('name','Adversário')),ready,_energy_tuple(entry.get('energy_types'))))
+    common={**_COMMON,'copycat':6.,'may':5.,'sightseer':5.,'protective_poncho':3.,
+            'elegant_cape':4.,'lucky_ice_pop':5.,'center_lady':4.}
+    weights={
+        'consistency': {**common,'research':13,'pokeball':12,'pokemon_communication':10,'rare_candy':13},
+        'tempo': {**common,'research':13,'pokeball':12,'rare_candy':12,'x_speed':7,'leaf':6,'lucky_ice_pop':8},
+        'energy': {**common,'research':12,'pokeball':12,'rare_candy':12,'misty':11,'electric_generator':10},
+    }
+    reserved=set()
+    options=[]
+    for key,title in PLAN_NAMES.items():
+        raw_candidates=[]
+        themed=list(_water_seeds(fixed,key,get,energy,focus))
+        raw_candidates.extend(themed)
+        support = []
+        if key=='consistency':
+            support=[({},())]
+        elif key=='tempo':
+            alts=[c for c in basics if c.name.casefold() not in linked and _ready_hit(c,energy)>=25]
+            support=[({c.id:1},(c.id,)) for c in alts[:8]]
+        else:
+            gifts=[c for c in known if c.kind=='pokemon' and c.name.casefold() not in linked
+                   and (any(a.effect in _ATTACK_GIFTS and set(a.cost)<={*energy,'colorless'} for a in c.attacks)
+                        or c.ability in _ENERGY_ABILITIES and (c.element in energy or c.second_type in energy))]
+            dedup={}
+            for c in sorted(gifts,key=lambda c:(c.stage,-c.hp,c.id)):
+                dedup.setdefault(c.name.casefold(),c)
+            if not themed:
+                support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:5]]
+                if 'water' in energy and any(c.has_type('water') for c in focused):
+                    support.append(({'a1-220':2},('a1-220',)))
+                if 'lightning' in energy and any(c.has_type('lightning') for c in focused):
+                    tech=next((c.id for c in trainers if c.effect=='electric_generator'),None)
+                    if tech:
+                        support.append(({tech:2},(tech,)))
+                intrinsic=tuple(c.id for c in focused if c.ability in _ENERGY_ABILITIES)
+                if intrinsic:
+                    support.append(({},intrinsic))
+        for package,role in support:
+            pins=_forced(fixed,package,get,energy)
+            if pins is None:
+                continue
+            w=weights[key].copy()
+            if not any(c.stage==1 for c in focused):
+                w.pop('elegant_cape',None)
+            if not any(c.stage>0 for c in focused):
+                w.pop('sightseer',None)
+            for i in range(3):
+                cards=_fill(pins,energy,get,species,line,basics,trainers,w,i)
+                if cards:
+                    raw_candidates.append((cards,role))
+        ranked=[]
+        signatures=set()
+        for cards,role in raw_candidates:
+            sig=tuple(sorted(cards.items()))
+            if sig in signatures or sig in reserved or not _structure(cards,energy,get,line,fixed):
+                continue
+            signatures.add(sig)
+            e=_evidence(cards,energy,line,focus,role,key,get,seed,min(trials,_PLAN_SAMPLE))
+            if e['failed'] or not e['valid']:
+                continue
+            if (key=='tempo' and e['damage3']<.08) or (key=='energy' and e['extra3']<.08):
+                continue
+            ranked.append((_role_score(key,e),sig,cards,role,e))
+        ranked.sort(key=lambda r:(-r[0],r[1]))
+        # Keep different attackers/energizers in the shortlist where possible.
+        shortlist=[]
+        seen_roles=set()
+        if themed and key=='tempo':
+            # Keep the Water pivot + recovery package in the race: Suicune's
+            # attack depends on both benches, so a passive opponent with
+            # no bench systematically underrates it.
+            shortlist.extend([row for row in ranked if row[3]==('a4a-020',)
+                              and row[2].get('c1-107',0)==2
+                              and row[2].get('b2-145',0)==2])
+            seen_roles.update(row[3] for row in shortlist)
+        if key!='consistency':
+            for row in ranked:
+                if row[3] not in seen_roles:
+                    shortlist.append(row)
+                    seen_roles.add(row[3])
+                if len(shortlist)>=5:
+                    break
+        shortlist.extend([x for x in ranked if x not in shortlist][:_MATCHUP_SHORTLIST-len(shortlist)])
+        finals=[]
+        for score,sig,cards,role,e in shortlist:
+            try:
+                screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE) if rivals else None
+            except _HANDLERS:
+                screen=None
+            finals.append((screen is not None,_matchup_rank(screen,score,priority),score,sig,cards,role,screen))
+        if not finals:
+            continue
+        _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(row[0],row[1],row[2]))
+        diag=_report(cards,energy,catalog,get,raw,trials,seed,line,focus)
+        if diag['metrics'].get('failed') or not diag['metrics'].get('completed'):
+            continue
+        evidence=_evidence(cards,energy,line,focus,role,key,get,seed,trials)
+        if evidence['failed'] or not evidence['valid']:
+            continue
+        reserved.add(sig)
+        added={cid:n-fixed.get(cid,0) for cid,n in sorted(cards.items()) if n>fixed.get(cid,0)}
+        names=', '.join(dict.fromkeys(get(cid)[0].name for cid in role))
+        rationale={
+            'consistency':'Prioriza colocar a linha principal em jogo sem lotar o baralho de atacantes.',
+            'tempo':f'{names} pode atacar enquanto a linha principal ainda está se preparando.',
+            'energy':f'{names} faz parte do pacote de Energia. O ensaio conta anexações extras à linha principal, não simples transferências.',
+        }[key]
+        if key=='energy' and any(get(cid)[0].ability=='wash_out' for cid in cards):
+            rationale += ' Vaporeon pode mover Água já anexada, mas essa movimentação não conta como aceleração.'
+        if key=='energy' and any(get(cid)[0].effect=='misty' for cid in role):
+            rationale += ' Misty depende de moeda; não garante anexação.'
+        if screen:
+            row=next((r for r in screen['rivals'] if r['name']==priority),None)
+            if row and row['wins']/row['played']<.5:
+                diag['advice'].insert(0,f'O confronto prioritário ainda foi desfavorável: {row["wins"]}/{row["played"]} vitórias nesta amostra.')
+        options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
+                            screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
+                            plan_key=key,plan_evidence=evidence,plan_cards=list(role)))
+    return options

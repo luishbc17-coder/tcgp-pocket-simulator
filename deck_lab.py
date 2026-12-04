@@ -551,7 +551,7 @@ def _compatible_reference(rec, get, energy=None):
         return None
 
 
-def _screen(cards, energy, rivals, line, get, seed, *, order=None):
+def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES):
     from batch_runner import run_technical_batch
     if order is None:
         order = [cid for cid,n in sorted(cards.items()) for _ in range(n)]
@@ -564,17 +564,19 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None):
             # No mirror scores: skip this candidate's whole comparable screen.
             return None
         right = [get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)]
-        report = run_technical_batch(deck,right,energy,zone,line_map=line,games=_SCREEN_GAMES,
+        report = run_technical_batch(deck,right,energy,zone,line_map=line,games=games_per_rival,
             seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False)
-        if report['completed']!=_SCREEN_GAMES or report['failed']:
+        if report['completed']!=games_per_rival or report['failed']:
             return None
         rows.append(dict(name=label,wins=report['outcomes']['left'],losses=report['outcomes']['right'],
-                         draws=report['outcomes']['draw'],played=_SCREEN_GAMES))
+                         draws=report['outcomes']['draw'],played=games_per_rival,
+                         first_wins=report['first_player_splits']['left_first']['left'],
+                         second_wins=report['first_player_splits']['right_first']['left']))
     if not rows:
         return None
-    games = _SCREEN_GAMES*len(rows)
+    games = games_per_rival*len(rows)
     wins = sum(r['wins'] for r in rows)
-    return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':_SCREEN_GAMES}
+    return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':games_per_rival}
 
 
 def _swap_variants(cards, fixed, get, known):
