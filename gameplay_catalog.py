@@ -105,6 +105,31 @@ def _is_one_of(source, *references):
 # Explicit reference transcriptions of the PocketDecks v5 English game text.
 # Multiple entries are accepted only where the wording is mechanically identical.
 TRAINER_EFFECTS = {
+    'Lusamine': ('lusamine', (
+        'You can use this card only if your opponent has gotten at least 1 point. Choose 1 of your Ultra Beasts. Attach 2 random Energy from your discard pile to that Pokémon.',
+    )),
+    'Volkner': ('volkner', (
+        'Choose 1 of your Electivire or Luxray. Attach 2 [L] Energy from your discard pile to that Pokémon.',
+    )),
+    'Lt. Surge': ('lt_surge', (
+        'Move all [L] Energy from your Benched Pokémon to your Raichu, Electrode, or Electabuzz in the Active Spot.',
+    )),
+    'Wallace': ('wallace', (
+        'Choose 1 of your [W] Pokémon in play with a maximum HP of 50 or less. Put a random [W] Pokémon from your deck that evolves from that Pokémon onto that Pokémon to evolve it.',
+    )),
+
+    "Team Rocket's Researcher": ('rocket_researcher', (
+        'Flip a coin until you get tails. For each heads, put a random Pokémon that has “Team Rocket” in its name from your deck into your hand.',
+    )),
+    'Puppy-Loving Girl': ('puppy_loving_girl', (
+        'Look at the top 4 cards of your deck. Put all Pokémon you find there that have the Puppy Pile attack into your hand. Shuffle the other cards back into your deck.',
+    )),
+    'Rotom Dex': ('rotom_dex', (
+        'Look at the top card of your deck. Then, you may shuffle your deck.',
+    )),
+    'Pokédex': ('pokedex', (
+        'Look at the top 3 cards of your deck.',
+    )),
     'Skyla': ('skyla', (
         'Switch your Active Stage 1 Pokémon with 1 of your Benched Pokémon.',
     )),
@@ -147,6 +172,18 @@ TRAINER_EFFECTS = {
     )),
     'Elemental Switch': ('elemental_switch', (
         'Move a [R], [W], or [L] Energy from 1 of your Benched Pokémon to your Active Pokémon.',
+    )),
+    'Nemona': ('nemona', (
+        "During this turn, attacks used by your Pawmot do +80 damage to your opponent's Active Pokémon ex.",
+    )),
+    'Koga': ('koga', (
+        'Put your Muk or Weezing in the Active Spot into your hand.',
+    )),
+    'Acerola': ('acerola', (
+        "Choose 1 of your Palossand or Mimikyu that has damage on it, and move 40 of its damage to your opponent's Active Pokémon.",
+    )),
+    'Ilima': ('ilima', (
+        'Put 1 of your [C] Pokémon that has damage on it into your hand.',
     )),
     'Blaine': ('blaine', (
         "During this turn, attacks used by your Ninetales, Rapidash, or Magmar do +30 damage to your opponent's Active Pokémon.",
@@ -277,6 +314,8 @@ TRAINER_EFFECTS = {
     'Cyrus': ('cyrus', (
         "Switch in 1 of your opponent's Benched Pokémon that has damage on it to the Active Spot.",
     )),
+    'Hand Scope': ('hand_scope', ('Your opponent reveals their hand.',)),
+    'Nasty Notice': ('nasty_notice', ('Your opponent discards cards from their hand until they have 4 cards in their hand.',)),
     'Mars': ('mars', (
         "Your opponent shuffles their hand into their deck and draws a card for each of their remaining points needed to win.",
     )),
@@ -355,6 +394,12 @@ def _recognize_trainer(r: dict):
         expected = 'supporter' if name in ('Skyla', 'Gladion') else 'item'
         if str(r.get('subtype', '')).casefold() != expected:
             raise UnsupportedEffect(f'{name}: categoria de treinador divergente')
+    if name in ('Lusamine', 'Volkner', 'Lt. Surge', 'Wallace') and str(r.get('subtype', '')).casefold() != 'supporter':
+        raise UnsupportedEffect(f'{name}: subtype must be Supporter')
+    if name in ("Team Rocket's Researcher", 'Puppy-Loving Girl', 'Rotom Dex', 'Pokédex'):
+        expected = 'item' if name in ('Rotom Dex', 'Pokédex') else 'supporter'
+        if str(r.get('subtype', '')).casefold() != expected:
+            raise UnsupportedEffect(f'{name}: categoria de treinador divergente')
     entry = TRAINER_EFFECTS.get(name)
     if entry is not None and _is_one_of(text, *entry[1]):
         return entry[0]
@@ -368,6 +413,9 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    if (name == 'Puppy Pile' and cost == ('colorless', 'colorless') and damage == 20
+            and _same_text(effect, 'Reveal all of your Pokémon in play and in your hand that have the Puppy Pile attack, and this attack does 20 damage for each Pokémon you revealed in this way.')):
+        return Attack(name, cost, damage, 'puppy_pile')
     if (r['name'] == 'Incineroar ex' and name == 'Fire Fang' and cost == ('fire',)
             and damage == 30 and _same_text(effect, "Your opponent's Active Pokémon is now Burned.")):
         return Attack(name, cost, damage, 'fire_fang_incineroar')
@@ -410,6 +458,32 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if (r['name'] == 'Crabominable ex' and name == 'Insatiable Striking' and cost == ('water',)
             and damage == 40 and _same_text(effect, "During your next turn, this Pokémon's Insatiable Striking attack does +40 damage.")):
         return Attack(name, cost, damage, 'insatiable_striking')
+    if (r['name'] == 'Electabuzz' and name == 'Charge' and cost == ('lightning',)
+            and damage in (None, 0) and _same_text(effect,
+             'Take a [L] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return Attack(name, cost, 0, 'zone_lightning_to_self')
+    if (r['name'] == 'Electivire' and name == 'Exciting Voltage'
+            and cost == ('lightning', 'lightning') and damage == 40 and _same_text(effect,
+             'If this Pokémon has at least 2 extra [L] Energy attached, this attack does 80 more damage.')):
+        return Attack(name, cost, damage, 'exciting_voltage')
+    if (r['name'] == 'Mimikyu' and name == 'Dress Up' and cost == ('psychic',) and damage == 20
+            and _same_text(effect, 'If this Pokémon has a Pokémon Tool attached, this attack does 30 more damage.')):
+        return Attack(name, cost, damage, 'enhanced_blade')
+    if (r['name'] == 'Whiscash' and name == 'Power Press' and cost == ('fighting',) and damage == 40
+            and _same_text(effect, 'If this Pokémon has at least 3 extra [F] Energy attached, this attack does 60 more damage.')):
+        return Attack(name, cost, damage, 'power_press_fighting')
+    if (r['name'] == 'Wigglytuff' and name == 'Do the Wave' and cost == ('psychic', 'psychic') and damage in (None, 0, 30)
+            and _same_text(effect, 'This attack does 30 damage for each of your Benched Pokémon.')):
+        return Attack(name, cost, 0, 'bench_plus_30')
+    if (r['name'] == 'Exeggcute' and name == 'Nap' and cost == ('colorless',) and damage in (None, 0)
+            and _same_text(effect, 'Heal 20 damage from this Pokémon.')):
+        return Attack(name, cost, 0, 'sunny_wind')
+    if (r['name'] == 'Eevee' and name == 'Signs of Evolution' and cost == ('colorless',) and damage in (None, 0)
+            and _same_text(effect, 'Put a random card that evolves from Eevee from your deck into your hand.')):
+        return Attack(name, cost, 0, 'search_eevee_evolution')
+    if (r['name'] == 'Vespiquen' and name == 'Honey Rush' and cost == ('grass', 'grass') and damage in (None, 0, 50)
+            and _same_text(effect, 'Reveal all of the Sweet Honey in your hand, and this attack does 50 damage for each card you revealed in this way.')):
+        return Attack(name, cost, 0, 'honey_rush')
     if (r['name'] == 'Type: Null' and name == 'Quick Blow' and cost == ('colorless',)
             and damage == 20 and _same_text(effect,'Flip a coin. If heads, this attack does 20 more damage.')):
         return Attack(name, cost, damage, 'tail_strike')
@@ -988,6 +1062,17 @@ def compile_card(raw: dict) -> Card:
         else:
             raise UnsupportedEffect(f'{raw["name"]}: tipo {subtype} não implementado')
         if kind == 'stadium':
+            draw_stadiums = {
+                'Abandoned Station': ('abandoned_station',
+                    "Once during each player's turn, that player may use this effect. Flip a coin. If heads, draw a card."),
+                'Arcade': ('arcade',
+                    "Once during each player's turn, that player may flip 3 coins. If all of them are heads, that player draws cards until they have 7 cards in their hand."),
+                'Area Zero': ('area_zero',
+                    "Once during each player's turn, that player may shuffle a Basic Pokémon from their hand into their deck. If they do, they draw a card."),
+            }
+            reference = draw_stadiums.get(raw['name'])
+            if reference and _same_text(raw.get('card_text'), reference[1]):
+                return Card(raw['id'], raw['name'], kind, effect=reference[0])
             if raw['name'] == 'Bounded Field' and _same_text(raw.get('card_text'),
                     "When applying the opponent's Active Pokémon's Weakness to damage from attacks used by Pokémon in play (both yours and your opponent's) that aren't Mega Evolution Pokémon ex, apply Weakness as ×2."):
                 return Card(raw['id'], raw['name'], kind, effect='bounded_field')
@@ -1039,6 +1124,15 @@ def compile_card(raw: dict) -> Card:
             if (raw['name'] == 'Light Ball' and _same_text(detail,
                     "Attacks used by the Pikachu ex this card is attached to do +30 damage to your opponent's Active Pokémon.")):
                 return Card(raw['id'], raw['name'], kind, effect='light_ball')
+            if raw['name'] == 'Poison Barb' and _same_text(detail,
+                    "If the Pokémon this card is attached to is your Active Pokémon and is damaged by an attack from your opponent's Pokémon, the Attacking Pokémon is now Poisoned."):
+                return Card(raw['id'],raw['name'],kind,effect='poison_barb')
+            if raw['name'] == 'Rescue Scarf' and _same_text(detail,
+                    "If the Pokémon this card is attached to is Knocked Out by damage from an attack from your opponent's Pokémon, put it into your hand instead of the discard pile."):
+                return Card(raw['id'],raw['name'],kind,effect='rescue_scarf')
+            if raw['name'] == 'Big Air Balloon' and _same_text(detail,
+                    'The Stage 2 Pokémon this card is attached to has no Retreat Cost.'):
+                return Card(raw['id'],raw['name'],kind,effect='big_air_balloon')
             if (raw['name'] == 'Lucky Egg' and _same_text(detail,
                 "if the pokémon this card is attached to is knocked out by damage from an attack from your opponent's pokémon, draw cards until you have 5 cards in your hand")):
                 return Card(raw['id'],raw['name'],kind,effect='lucky_egg')
@@ -1089,12 +1183,12 @@ def compile_card(raw: dict) -> Card:
         effect = _recognize_trainer(raw)
         expected_kind = {'order_pad': 'item', 'arven': 'supporter', 'pokemon_flute': 'item',
                          'poke_mart_guy': 'supporter', 'big_malasada': 'item', 'super_potion': 'item'}.get(effect)
-        expected_kind = expected_kind or {'goozooka': 'item', 'squirt_bottle': 'item',
+        expected_kind = expected_kind or {'goozooka': 'item', 'squirt_bottle': 'item', 'hand_scope': 'item', 'nasty_notice': 'item',
                                            'hitting_hammer': 'item', 'team_rocket_grunt': 'supporter'}.get(effect)
         if expected_kind and kind != expected_kind:
             raise UnsupportedEffect(f'{raw["name"]}: categoria de treinador divergente')
         if effect in ('guzma', 'silver', 'team_rockets_boss', 'budding_expeditioner', 'leaf',
-                      'blaine', 'cynthia', 'barry', 'hau') and kind != 'supporter':
+                      'blaine', 'cynthia', 'barry', 'hau', 'nemona', 'koga', 'acerola', 'ilima') and kind != 'supporter':
             raise UnsupportedEffect(f'{raw["name"]}: tipo deve ser Apoiador')
         if effect == 'max_repel' and kind != 'item':
             raise UnsupportedEffect(f'{raw["name"]}: tipo deve ser Item')

@@ -22,7 +22,7 @@ _SAFE = _TARGETED | frozenset({
     'discard_all_self_energy', 'cursed_jewel', 'discard_2_lightning', *TYPED_SELF_DISCARD,
     'lightning_board_4_plus_70', 'evolution_plus_80', 'poison_and_sleep',
     'trainer_lock_next_turn', 'stiffen', 'discard_fire_1_burn',
-    'brick_break', 'stompy_jammer', 'severe_gas', 'fire_fang_incineroar', 'scar_charged_smash', 'brave_buddies', 'gold_breaker', 'feisty_flames', 'enhanced_blade',
+    'brick_break', 'stompy_jammer', 'severe_gas', 'fire_fang_incineroar', 'scar_charged_smash', 'brave_buddies', 'gold_breaker', 'feisty_flames', 'enhanced_blade', 'power_press_fighting', 'exciting_voltage',
     'burn_if_stadium', 'lock_retreat', 'discard_grass_1_poison',
     'snipe_all_bench_10', 'own_point_bonus_30', 'against_ex_plus_30',
     'extra_fighting_plus_50', 'teary_attack', 'psychic_board_plus_20', 'hexing_flight', 'both_active_energy_5', 'stadium_plus_40',

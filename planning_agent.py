@@ -134,13 +134,7 @@ class PlanningAgentV098(StrategicAgentV097):
             # must not be assumed available.
             if idx != active_idx and not enemy_ko:
                 prior_active=own[active_idx]
-                discount=int(bool(prior_active.tool and
-                    prior_active.tool.effect=='inflatable_boat' and
-                    prior_active.card.has_type('water')))
-                discount += int(bool(prior_active.tool and
-                    prior_active.tool.effect=='small_balloon' and
-                    prior_active.card.stage==0))
-                cost=max(0,prior_active.card.retreat-discount)
+                cost=Battle.retreat_cost(prior_active, [])
                 if len(prior_active.energy)<cost:
                     continue
             access = 1.0 if idx == active_idx else (0.78 if enemy_ko else 0.53)
@@ -188,9 +182,7 @@ class PlanningAgentV098(StrategicAgentV097):
         if active_idx:
             if p.retreated or not p.active.can_retreat:
                 return {'score':-1e6,'current':'recuo ilegal','next':'—','risk':0}
-            discount = int(bool(p.active.tool and p.active.tool.effect == 'inflatable_boat' and p.active.card.has_type('water')))
-            discount += int(bool(p.active.tool and p.active.tool.effect == 'small_balloon' and p.active.card.stage==0))
-            cost=max(0,p.active.card.retreat-p.retreat_discount-discount)
+            cost=Battle.retreat_cost(p.active, [], discount=p.retreat_discount)
             if len(own[0].energy)<cost:
                 return {'score':-1e6,'current':'recuo sem energia','next':'—','risk':0}
             own[0].energy=own[0].energy[cost:]
@@ -336,9 +328,7 @@ class PlanningAgentV099(PlanningAgentV098):
 
     @staticmethod
     def _retreat_cost(mon: InPlay, discount: int = 0) -> int:
-        boat = bool(mon.tool and mon.tool.effect == 'inflatable_boat' and mon.card.has_type('water'))
-        balloon = bool(mon.tool and mon.tool.effect == 'small_balloon' and mon.card.stage == 0)
-        return max(0, mon.card.retreat - discount - int(boat) - int(balloon))
+        return Battle.retreat_cost(mon, [], discount=discount)
 
     def _note(self, decision, chosen, alternatives, reason):
         """Counterfactual *scores*, not claims about observed alternate games."""
@@ -1186,6 +1176,11 @@ class PlanningAgentV0912(PlanningAgentV0911):
         return threat
 
     def _score_board_attack(self, board, foe, attack, foe_bench=()):
+        if attack.effect == 'puppy_pile':
+            player = (self._context_battle.players[self._context_battle.current]
+                      if self._context_battle is not None else None)
+            known = [*(m.card for m in board), *(player.hand if player is not None else ())]
+            attack = replace(attack, damage=20 * sum(Battle.has_puppy_pile(c) for c in known))
         # Read the actual public board for bonuses, not the opponent's hidden cards.
         if attack.effect == 'rabbit_jumping':
             stadium = getattr(self._context_battle, 'stadium', None)

@@ -10,7 +10,7 @@ from gameplay_catalog import GAMEPLAY_URL, audit_core_cards, audit_gameplay_reco
 from engine_diagnostics import run_smoke_checks
 from matchup_compatibility import parse_payload, inspect_matchup, inspect_deck, load_compiled_deck
 from battle_engine import play_fixture_match, RuleError, UnsupportedEffect
-from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, get_preset, verify_presets
+from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, get_preset, verify_presets
 from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
@@ -322,7 +322,18 @@ if current_view == 'Meu deck':
     with st.expander(f'📚 Biblioteca de decks — {len(DECKS)} listas de 20 cartas', expanded=(total()==0)):
         st.caption('Comece com uma lista pronta ou ajuste uma lista que já usa. '
                    'Decks novos são liberados somente após a verificação completa de seus efeitos.')
-        my_preset_slug = st.selectbox('Escolha o deck para importar', list(DECKS),
+        folders = {
+            'Todos': tuple(DECKS),
+            'Treinadores 40': NEW_TRAINER_SLUGS,
+            'Arquivo Treinadores 20': ARCHIVED_TRAINER_SLUGS,
+            'Biblioteca anterior': tuple(slug for slug in DECKS
+                if slug not in NEW_TRAINER_SLUGS and slug not in ARCHIVED_TRAINER_SLUGS),
+        }
+        folder = st.selectbox('Grupo de decks', tuple(folders), key='preset_deck_folder_tr40')
+        available_my_presets = folders[folder] or folders['Todos']
+        if st.session_state.get('preset_player_v092') not in available_my_presets:
+            st.session_state.pop('preset_player_v092', None)
+        my_preset_slug = st.selectbox('Escolha o deck para importar', available_my_presets,
                                      format_func=lambda slug: DECKS[slug]['name'],
                                      key='preset_player_v092')
         my_preset = get_preset(my_preset_slug)
@@ -409,21 +420,22 @@ if current_view == 'Matriz entre decks':
     st.caption('Resultados técnicos com IA heurística, não probabilidades reais do meta. '
                'O ranking atribui 1 ponto por vitória e meio ponto por empate, '
                'com o mesmo número de partidas por adversário.')
-    st.caption(f'{len(DECKS)} listas na biblioteca. Compare cada lote em separado '
-               'para ficar dentro do limite de partidas.')
-    shortcuts = st.columns(4, gap='small', wrap=True)
+    st.caption(f'{len(DECKS)} listas na biblioteca. A matriz aceita até 16 por vez; '
+               'os atalhos selecionam grupos menores para caber no limite de partidas.')
+    shortcuts = st.columns(5, gap='small', wrap=True)
     groups = (
         ('Selecionar os 15 do torneio', 'matrix_select_torneio15', TOURNAMENT_BATCH_SLUGS),
         ('Selecionar Lote A', 'matrix_select_dupla_A', DOUBLE_BATCH_SLUGS['A']),
         ('Selecionar Lote B', 'matrix_select_dupla_B', DOUBLE_BATCH_SLUGS['B']),
         ('Treinadores 20', 'matrix_select_tr20', TRAINER20_BATCH_SLUGS),
+        ('15 novos do lote', 'matrix_select_tr40', NEW_TRAINER_SLUGS[:15]),
     )
     for col, (label, shortcut_key, slugs) in zip(shortcuts, groups):
         col.button(label, key=shortcut_key, on_click=lambda selection=slugs: st.session_state.update(
             {'matrix_selected_v094': list(selection)}), use_container_width=True)
     selected_matrix = st.multiselect('Decks participantes', options=list(DECKS),
         default=list(DECKS)[:7], format_func=lambda slug: DECKS[slug]['name'],
-        key='matrix_selected_v094')
+        max_selections=16, key='matrix_selected_v094')
     matrix_games = st.select_slider('Partidas por confronto',
         options=[20,40,100], value=20, key='matrix_games_v094')
     available_policy('matrix_policy_v094', SIMULATION_MODES, 'strategic')
@@ -1056,14 +1068,17 @@ if current_view == 'Contra vários':
             st.rerun()
         st.caption('A exportação diagnóstica abaixo contém somente textos públicos ' 
                    'de cartas dos decks cadastrados; não inclui dados pessoais.')
+    gauntlet_sizes = (5, 10, 25, 50, 100, 250)
+    initial_field = list(DECKS)[:MAX_TOTAL_GAMES // min(gauntlet_sizes)]
+    initial_games = max(n for n in gauntlet_sizes
+                        if n <= 25 and max(1, len(initial_field)) * n <= MAX_TOTAL_GAMES)
     chosen_gauntlet = st.multiselect('Decks do meta a enfrentar', options=list(DECKS),
-        default=list(DECKS), format_func=lambda slug: DECKS[slug]['name'],
+        default=initial_field, format_func=lambda slug: DECKS[slug]['name'],
         key='gauntlet_field_v093')
     include_mirror = st.checkbox('Incluir confronto espelhado (se houver)',
         value=False, key='gauntlet_mirror_v093')
-    gauntlet_sizes = (25, 50, 100, 250)
     gauntlet_games = st.select_slider('Partidas por adversário compatível',
-        options=gauntlet_sizes, value=25, key='gauntlet_games_v093')
+        options=gauntlet_sizes, value=initial_games, key='gauntlet_games_v093')
     gauntlet_seed = st.number_input('Semente da série', min_value=0, max_value=2_000_000_000,
         value=20261116, step=1, key='gauntlet_seed_v093')
     gauntlet_player = payload()
@@ -1540,7 +1555,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Treinadores 20 · inclui as atualizações anteriores.')
+    st.caption('Pacote Treinadores 40 · inclui as 25 listas arquivadas e todos os novos decks aptos do recorte.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

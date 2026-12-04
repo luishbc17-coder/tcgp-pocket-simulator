@@ -53,6 +53,9 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             'Steel Apron':'steel_apron_condition_protections',
             'Disguise':'disguise_activations',
             'Lum Berry':'lum_berry_cures',
+            'Poison Barb':'poison_barb_poisonings',
+            'Rescue Scarf':'rescue_scarf_resolutions',
+            'Big Air Balloon':'big_air_balloon_retreats',
             'Sitrus Berry':'sitrus_berry_heals',
             'Big Malasada':'big_malasada_resolutions',
             'Super Potion':'super_potion_heals',
@@ -303,6 +306,10 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[int(event[1])]['piercing_spin_bench_hits'] += 1
             continue
         trainer_activity = (
+            (' Lusamine: recovers ', 'lusamine_plays'),
+            (' Volkner: recovers ', 'volkner_plays'),
+            (' Lt. Surge: moves ', 'lt_surge_moves'),
+            (' Wallace: ', 'wallace_evolutions'),
             (' Bounded Field: Weakness ×2', 'bounded_field_doubles'),
             (' Dark Pendant: P', 'dark_pendant_shuffles'),
             (' Mesagoza: finds ', 'mesagoza_searches'),
@@ -312,6 +319,10 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             (' Red Card: P', 'red_card_uses'),
             (' Giovanni: +10 damage', 'giovanni_boosts'),
             (' Blaine: +30 damage', 'blaine_boosts'),
+            (' Nemona: +80 damage', 'nemona_boosts'),
+            (' Koga returns ', 'koga_returns'),
+            (' Ilima returns ', 'ilima_returns'),
+            (' Acerola: transfers ', 'acerola_transfers'),
             (' Cynthia: +50 damage', 'cynthia_boosts'),
             (' Hau: +30 damage', 'hau_boosts'),
             (' Barry: saves ', 'barry_discounts'),

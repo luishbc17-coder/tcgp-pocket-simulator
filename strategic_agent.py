@@ -209,6 +209,10 @@ class StrategicAgentV097(StrategicAgent):
             amount += 70
         if attack.effect == 'enhanced_blade' and attacker.tool is not None:
             amount += 30
+        if attack.effect == 'exciting_voltage' and attacker.energy.count('lightning') >= 4:
+            amount += 80
+        if attack.effect == 'power_press_fighting' and attacker.energy.count('fighting') >= 4:
+            amount += 60
         if attack.effect == 'scar_charged_smash' and attacker.damage > 0:
             amount += 60
         if attack.effect == 'gold_breaker' and opponent.card.is_ex:
@@ -440,6 +444,9 @@ class StrategicAgentV097(StrategicAgent):
                                   'target_slot':'active' if target is foe.active else 'bench'})
             else:
                 effective = attack
+                if attack.effect == 'puppy_pile':
+                    known = [*(mon.card for mon in p.all_in_play()), *p.hand]
+                    effective = replace(attack, damage=20 * sum(Battle.has_puppy_pile(c) for c in known))
                 if attack.damage > 0:
                     bonus = sum(value for _, value in battle.fighting_attack_bonuses(p.active, foe.active, p))
                     if bonus:

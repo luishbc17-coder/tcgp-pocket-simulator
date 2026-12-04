@@ -134,7 +134,7 @@ def snapshot(game: Battle, action: str) -> dict:
         'players': [{
             'points': p.points, 'turns_taken': p.turns_taken,
             'trainer_locked': p.trainer_locked, 'korrina_boost': p.korrina_boost,
-            'hand_count': len(p.hand), 'deck_count': len(p.deck), 'kids_room_used': p.kids_room_used,
+            'hand_count': len(p.hand), 'deck_count': len(p.deck), 'kids_room_used': p.kids_room_used, 'draw_stadiums_used': sorted(p.draw_stadiums_used),
             'discarded_energy': dict(p.energy_discard),
             'zone_energy': p.zone_energy, 'zone_next': p.zone_next,
             'discarded_tools': [card.name for card in p.discarded_tools],

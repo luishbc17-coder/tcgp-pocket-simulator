@@ -194,6 +194,8 @@ class TacticalAgent(RuleAgent):
             return
         self._celestic_town_elder_when_useful(battle)
         self._four_trainer_items_when_useful(battle)
+        self._researcher_and_puppies_when_useful(battle)
+        self._deck_view_items_when_useful(battle)
         self._gladion_when_useful(battle)
         self._random_trainer_search_when_useful(battle)
 
@@ -223,6 +225,7 @@ class TacticalAgent(RuleAgent):
                 break
         self._fragrant_forest_when_useful(battle)
         self._mesagoza_when_useful(battle)
+        self._draw_stadium_when_useful(battle)
         self._kids_room_when_useful(battle)
         # Trade a hand Pokémon with a random deck Pokémon via the exact
         # Pokémon Communication rule, not a selective hidden-deck peek.
@@ -259,6 +262,8 @@ class TacticalAgent(RuleAgent):
                              key=lambda m: (m.card.points, m.damage), default=None)
             elif card.effect == 'leftovers':
                 target = next((m for m in p.all_in_play() if m.tool is None), None)
+            elif card.effect in ('poison_barb','rescue_scarf','big_air_balloon'):
+                target = self._new_tool_target(battle, card.effect)
             elif card.effect in ('lum_berry','sitrus_berry'):
                 target = self._berry_target(battle, card.effect)
             elif card.effect == 'leaf_cape':
@@ -309,6 +314,7 @@ class TacticalAgent(RuleAgent):
                         break
 
         self._quick_grow_when_useful(battle)
+        self._wallace_when_useful(battle)
         if battle.finished:
             battle.end_turn()
             return
@@ -372,6 +378,10 @@ class TacticalAgent(RuleAgent):
             if wally and stage2:
                 target = max(stage2, key=lambda mon:(mon is p.active, -len(mon.energy)))
                 battle.play_trainer(wally, target=target)
+        self._team_supporters_when_useful(battle, urgent_only=True)
+        if battle.finished:
+            battle.end_turn()
+            return
         self._budding_expeditioner_when_useful(battle)
         self._leaf_retreat_when_useful(battle)
         # Turo recycles a badly damaged Future Pokémon (no points awarded).
@@ -406,6 +416,7 @@ class TacticalAgent(RuleAgent):
         self._diantha_when_useful(battle)
         self._rika_when_useful(battle)
         self._sada_when_useful(battle)
+        self._recovery_supporters_when_useful(battle)
         # A damaged opponent on Bench can be pulled into the Active spot if it
         # improves attack utility. No switching solely because Cyrus is in hand.
         for card in list(p.playable_hand()):
@@ -533,9 +544,14 @@ class TacticalAgent(RuleAgent):
         self._max_repel_when_useful(battle)
         self._pokemon_flute_when_useful(battle)
         self._rocket_boss_when_useful(battle)
+        self._hand_items_when_useful(battle)
         self._red_card_when_useful(battle)
         self._silver_when_useful(battle)
         self._dark_chase_when_useful(battle)
+        self._team_supporters_when_useful(battle)
+        if battle.finished:
+            battle.end_turn()
+            return
         self._disruption_when_useful(battle)
         self._kids_room_when_useful(battle)
         self._energy_plunder_when_useful(battle)
@@ -545,6 +561,7 @@ class TacticalAgent(RuleAgent):
         self._potion_when_useful(battle)
         self._super_potion_when_useful(battle)
         self._draw_refresh_when_useful(battle)
+        self._draw_stadium_when_useful(battle)
         if p.active and p.active.can_attack:
             viable = [a for a in battle.available_attacks(p.active, p.all_in_play())
                       if battle.can_pay_energy(p.active, a, foe.active, attack_supporter=p.active_damage_supporter)
