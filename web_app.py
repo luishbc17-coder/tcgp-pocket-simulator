@@ -26,7 +26,7 @@ from comparison_report_ui import render_comparison_metrics, series_rows
 from matrix_insights import score_interval, interesting_rounds
 from matrix_replay import replay_matrix_round
 from deck_transfer import stage_transfer, apply_pending_transfer
-from batch_runner import (run_technical_batch, MAX_BATCH_GAMES, MODE_AGENTS, verify_engine_compatibility,
+from batch_runner import (compare_tempo_pilot, run_technical_batch, MAX_BATCH_GAMES, MODE_AGENTS, verify_engine_compatibility,
                           ComparisonMetrics)
 from policy_duel import duel_policies
 from deck_identity import describe_compiled, describe_selection, compare_decks
@@ -424,13 +424,30 @@ if current_view == 'Meu deck':
 
 
 # Keep internal IDs stable so the engine and historical replays stay compatible.
-SIMULATION_MODES = ('strategic', 'planning_v0915')
+SIMULATION_MODES = ('strategic', 'planning_v0915', 'tempo_pilot')
 POLICY_LABELS = {
+    'tempo_pilot': 'Piloto de Ritmo (experimental)',
     'strategic': 'Estratégica v0.9.7',
     'planning_v0915': 'Planejadora v0.9.15',
     'planning': 'Planejadora v0.9.14 (referência)',
 }
-AB_MODES = ('planning_v0915', 'planning', 'strategic')
+AB_MODES = ('planning_v0915', 'planning', 'strategic', 'tempo_pilot')
+
+def render_pilot_notes(trace):
+    decisions = trace.get('pilot_decisions') or []
+    if not decisions:
+        return
+    with st.expander('Por que a IA anexou ou recuou?', expanded=True):
+        st.caption('São estimativas da IA naquele estado, sem ver a mão rival. A ação executada vem do histórico do motor.')
+        st.dataframe([{'Meio-turno':d['turn']+1,'Lado':f'P{d["player"]}',
+                       'Decisão':{'energy':'Anexação','retreat':'Recuo'}.get(d['decision'],d['decision']),
+                       'Escolha avaliada':d.get('chosen') or 'Rotina específica',
+                       'O que aconteceu':d.get('executed') or 'Nenhuma ação deste tipo',
+                       'Motivo':d.get('reason')}
+                      for d in decisions],width='stretch',hide_index=True)
+        st.json([{'turno':d['turn']+1,'lado':d['player'],'tipo':d['decision'],
+                  'alternativas':d.get('alternatives',[])} for d in decisions],expanded=False)
+
 
 def available_policy(key, modes, default):
     # Migrate stale Streamlit choices after policies are hidden in the UI.
@@ -921,6 +938,7 @@ if current_view == 'Matriz entre decks':
                                    'somente uma amostra limitada de decisões.')
                     st.json(report['decision_audit'], expanded=False)
             if report.get('sample_replay'):
+                render_pilot_notes(report['sample_replay'])
                 with st.expander('🎞️ Replay auditado da primeira partida', expanded=False):
                     st.code('\n'.join(report['sample_replay'].get('events',[])),language='text')
                     st.json(report['sample_replay'].get('snapshots',[]),expanded=False)
@@ -1537,6 +1555,7 @@ if current_view == 'Duelo':
                             'energy_left':list(player_payload['energy_types']),
                             'energy_right':list(opponent_payload['energy_types']),
                             'events':demo.log, 'points':[p.points for p in demo.players],
+                            'pilot_decisions':getattr(demo,'pilot_notes',[]),
                             'left':player_payload,'right':opponent_payload}
                     except (RuleError, UnsupportedEffect, ValueError, IndexError) as exc:
                         st.error(f'Partida técnica interrompida: {exc}')
@@ -1556,6 +1575,7 @@ if current_view == 'Duelo':
                         one.record(trace['events'],trace['turns'],False)
                         render_comparison_metrics({'completed':1,'comparison_metrics':one.report()},
                                                   heading='Ritmo e cartas usadas nesta partida')
+                    render_pilot_notes(trace)
                     with st.expander('Histórico da partida',expanded=True):
                         st.caption(f'P0 (Meu deck): {", ".join(trace.get("energy_left", []))} · '
                                    f'P1 (Adversário): {", ".join(trace.get("energy_right", []))} · '
@@ -1566,6 +1586,37 @@ if current_view == 'Duelo':
                                        file_name='duelo_debug.json',mime='application/json')
                 elif trace:
                     st.info('A lista rival, seu deck, a IA ou a semente mudou. Rode uma nova partida para ver o replay da seleção atual.')
+                st.divider()
+                with st.expander('Comparar Piloto de Ritmo com a Estratégica'):
+                    st.caption('Só muda quem pilota Meu deck. As listas, o piloto rival, as sementes e a ordem inicial são iguais.')
+                    pilot_runs=st.select_slider('Partidas por piloto',options=[32,64,128,256],value=128,key='pilot_ab_count')
+                    pilot_spec=(player_payload,opponent_payload,int(technical_seed),int(pilot_runs))
+                    if st.button('Rodar teste A/B do piloto',key='pilot_ab_run'):
+                        try:
+                            with st.spinner('Testando as duas políticas nas mesmas sementes…'):
+                                report=compare_tempo_pilot(
+                                    load_compiled_deck(player_payload,game_cards),load_compiled_deck(opponent_payload,game_cards),
+                                    energy_left=tuple(player_payload['energy_types']),energy_right=tuple(opponent_payload['energy_types']),
+                                    line_map=evolution_line_map(game_cards),games=int(pilot_runs),seed=int(technical_seed),
+                                    left_payload=player_payload,right_payload=opponent_payload)
+                                st.session_state['pilot_ab_result']=(pilot_spec,report)
+                        except (RuleError,UnsupportedEffect,ValueError,IndexError,TypeError) as exc:
+                            st.error(f'Teste A/B interrompido: {exc}')
+                    saved_pilot=st.session_state.get('pilot_ab_result')
+                    if saved_pilot and saved_pilot[0]==pilot_spec:
+                        result_ab=saved_pilot[1]
+                        st.dataframe([{'IA':title,'Concluídas':part['completed'],'Vitórias':part['outcomes']['left'],
+                                       'Empates':part['outcomes']['draw'],'Falhas':part['failed'],
+                                       'Vitórias começando':part['first_player_splits']['left_first']['left'],
+                                       'Vitórias em segundo':part['first_player_splits']['right_first']['left']}
+                                  for title,part in [('Estratégica',result_ab['control']),('Piloto de Ritmo',result_ab['pilot'])]],
+                                     width='stretch',hide_index=True)
+                        st.caption(f'{result_ab["paired"]} sementes válidas nos dois testes: '
+                                   f'{result_ab["better"]} melhoraram, {result_ab["worse"]} pioraram e '
+                                   f'{result_ab["equal"]} tiveram o mesmo resultado. O simulador não mede jogadas humanas.')
+                        # Display without a nested expander for older versions of Streamlit.
+                        st.download_button('Baixar A/B e replay (JSON)',json.dumps(result_ab,ensure_ascii=False),
+                                           'piloto_ab.json',mime='application/json',key='pilot_ab_export')
                 st.divider()
                 st.subheader('🧪 Lotes auditados · v0.9')
                 st.warning('Estes resultados medem o comportamento de uma IA experimental num '
@@ -1700,6 +1751,7 @@ if current_view == 'Duelo':
                             'Meios-turnos':r['half_turns'],
                         } for r in result['rounds']], use_container_width=True, hide_index=True)
                     if result.get('sample_replay'):
+                        render_pilot_notes(result['sample_replay'])
                         with st.expander('Replay auditado — primeira partida'):
                             st.caption('Contém estados após cada ação: HP, dano, energias, Banco e pontos.')
                             sample = result['sample_replay']
@@ -1728,7 +1780,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Montador: Planos e Confrontos · Consistência, atacante de apoio e Energia.')
+    st.caption('Pacote Piloto de Ritmo · Anexação e recuo no replay; Montador com Planos e Confrontos preservado.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

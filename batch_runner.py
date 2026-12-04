@@ -15,6 +15,7 @@ from battle_audit import AuditedBattle, StateInvariantError, snapshot
 from deck_identity import describe_compiled, compare_decks
 from tactical_agent import TacticalAgent
 from strategic_agent import StrategicAgentV097
+from pilot_agent import TempoPilot
 from planning_agent import PlanningAgentV0914
 from tactical_finish import TacticalFinishAgent
 from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry, new_telemetry, serialize_telemetry
@@ -22,7 +23,7 @@ from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry
 MAX_BATCH_GAMES = 1_000
 MODE_AGENTS = {'baseline': RuleAgent, 'tactical': TacticalAgent,
                'strategic': StrategicAgentV097, 'planning': PlanningAgentV0914,
-               'planning_v0915': TacticalFinishAgent}
+               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot}
 
 
 COMPARISON_SIDES = ('left', 'right')
@@ -157,7 +158,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         left_payload: dict | None = None,
                         right_payload: dict | None = None,
                         agent_mode: str = 'baseline', *,
-                        round_offset: int = 0, collect_details: bool = True) -> dict:
+                        round_offset: int = 0, collect_details: bool = True,
+                        agent_modes: tuple[str,str] | None = None) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
@@ -172,8 +174,9 @@ def run_technical_batch(left: list[Card], right: list[Card],
         raise ValueError('round_offset must be a nonnegative integer')
     if not collect_details and keep_replay:
         raise ValueError('A replay requires detailed round recording')
-    if agent_mode not in MODE_AGENTS:
-        raise ValueError('Política de simulação inválida (agent_mode)')
+    modes = (agent_mode,agent_mode) if agent_modes is None else agent_modes
+    if len(modes)!=2 or any(mode not in MODE_AGENTS for mode in modes):
+        raise ValueError('Política de simulação inválida (agent_mode ou agent_modes)')
     verify_engine_compatibility()
     left_e, right_e = tuple(energy_left), tuple(energy_right)
     validate_deck(left, left_e)
@@ -191,7 +194,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
     total_actions = 0
     total_turns = 0
     replay = None
-    agent_type = MODE_AGENTS[agent_mode]
+    agent_types = tuple(MODE_AGENTS[mode] for mode in modes)
     telemetry = new_telemetry()
     comparison = ComparisonMetrics()
     start_time = monotonic()
@@ -210,7 +213,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
         try:
             # Independent agents per player AND per game: no hidden policy state
             # can leak between simulated opponents or consecutive matches.
-            agents = (agent_type(line_map or {}), agent_type(line_map or {}))
+            agents = tuple(agent_type(line_map or {}) for agent_type in (agent_types[::-1] if reverse else agent_types))
             for seat, roster in enumerate((a, b)):
                 if hasattr(agents[seat], 'configure_own_deck'):
                     agents[seat].configure_own_deck(roster)
@@ -243,9 +246,10 @@ def run_technical_batch(left: list[Card], right: list[Card],
             if keep_replay and idx == 0:
                 replay = {
                     'seed': round_seed, 'round': round_index + 1, 'winner': battle.winner,
-                    'agent_mode': agent_mode,
+                    'agent_mode': agent_mode, 'agent_modes': list(modes),
                     'first_player': battle.first, 'turns': battle.turn,
                     'events': list(battle.log), 'snapshots': battle.trace,
+                    'pilot_decisions': getattr(battle,'pilot_notes',[]), 'agent_modes': list(modes),
                     'energy_p0': list(ea), 'energy_p1': list(eb),
                     'p0_deck': left_identity if not reverse else right_identity,
                     'p1_deck': right_identity if not reverse else left_identity,
@@ -271,7 +275,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
     return {
         'kind': 'technical_prototype_batch',
         'version': '0.9.0',
-        'agent_mode': agent_mode,
+        'agent_mode': agent_mode, 'agent_modes': list(modes),
         'decks': {'left': left_identity, 'right': right_identity},
         'matchup': matchup,
         'rounds': rounds,
@@ -334,3 +338,23 @@ def compare_policies(left: list[Card], right: list[Card],
             } for mode,r in [('baseline',baseline),('tactical',tactical)]
         },
     }
+
+
+def compare_tempo_pilot(left, right, *, energy_left, energy_right, line_map=None,
+                        games=128, seed=20261116, left_payload=None, right_payload=None):
+    """Change the pilot on the left only, pairing by exact seed and seat."""
+    if type(games) is not int or games not in (32,64,128,256):
+        raise ValueError('Escolha 32, 64, 128 ou 256 partidas por piloto.')
+    common=dict(energy_left=energy_left,energy_right=energy_right,line_map=line_map,games=games,
+                seed=seed,left_payload=left_payload,right_payload=right_payload)
+    control=run_technical_batch(left,right,keep_replay=False,
+                                agent_modes=('strategic','strategic'),**common)
+    pilot=run_technical_batch(left,right,keep_replay=True,
+                              agent_modes=('tempo_pilot','strategic'),**common)
+    old={r['seed']:r['outcome'] for r in control['rounds']}
+    new={r['seed']:r['outcome'] for r in pilot['rounds']}
+    common_seeds=old.keys() & new.keys()
+    score={'left':2,'draw':1,'right':0}
+    movements=Counter((score[new[s]]>score[old[s]])-(score[new[s]]<score[old[s]]) for s in common_seeds)
+    return {'control':control,'pilot':pilot,'paired':len(common_seeds),
+            'better':movements[1],'worse':movements[-1],'equal':movements[0]}
