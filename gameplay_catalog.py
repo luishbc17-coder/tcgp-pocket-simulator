@@ -105,6 +105,9 @@ def _is_one_of(source, *references):
 # Explicit reference transcriptions of the PocketDecks v5 English game text.
 # Multiple entries are accepted only where the wording is mechanically identical.
 TRAINER_EFFECTS = {
+    "Clemont's Backpack": ('clemonts_backpack', (
+        "During this turn, attacks used by your Magneton or Heliolisk do +20 damage to your opponent's Pokémon.",
+    )),
     'Dawn': ('dawn_move_energy', (
         'Move an Energy from 1 of your Benched Pokémon to your Active Pokémon.',
     )),
@@ -131,6 +134,10 @@ TRAINER_EFFECTS = {
     )),
     'Copycat': ('copycat', (
         "Shuffle your hand into your deck. Draw a card for each card in your opponent's hand.",
+    )),
+    'Lillie': ('lillie', (
+        'Heal 60 damage from 1 of your Stage 2 Pokémon.',
+        'Heal 60 damage from 1 of your Stage 2 Pokemon.',
     )),
     'Pokémon Center Lady': ('center_lady', (
         'Heal 30 damage from 1 of your Pokémon, and it recovers from all Special Conditions.',
@@ -208,6 +215,64 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    if (r['name'] == 'Mega Greninja ex' and name == 'Splash of Darkness' and damage == 100
+            and cost == ('water', 'water') and _same_text(effect,
+            "During your opponent's next turn, the Defending Pokémon can't retreat.")):
+        return Attack(name, cost, damage, 'lock_retreat')
+    if (r['name'] == 'Pupitar' and name == 'Amass' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Take 2 [F] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return Attack(name, cost, 0, 'amass_fighting_2')
+    if (r['name'] == 'Mega Tyranitar ex' and name == 'Crushing Rampage'
+            and cost == ('darkness','darkness','colorless','colorless') and damage == 180
+            and _same_text(effect, 'Discard the top 2 cards of your deck.')):
+        return Attack(name, cost, damage, 'crushing_rampage')
+    if (r['name'] == 'Helioptile' and name == 'Thunder Shock' and cost == ('lightning',)
+            and damage == 10 and _same_text(effect,
+            "Flip a coin. If heads, your opponent's Active Pokémon is now Paralyzed.")):
+        return Attack(name, cost, damage, 'coin_paralyze')
+    if (r['name'] == 'Heliolisk' and name == 'Electrispark' and cost == ('lightning',)
+            and damage == 40 and _same_text(effect,
+            "This attack also does 10 damage to each of your opponent's Benched Pokémon.")):
+        return Attack(name, cost, damage, 'snipe_all_bench_10')
+    if (r['name'] == 'Mega Manectric ex' and name == 'Lightning Accelerator'
+            and cost == ('lightning', 'lightning') and damage == 80 and _same_text(effect,
+            'This attack does 30 more damage for each point you have gotten.')):
+        return Attack(name, cost, damage, 'own_point_bonus_30')
+    if ((r['name'], name, cost) in (
+            ('Pichu', 'Crackly Toss', ()), ('Mantyke', 'Splashy Toss', ()))
+            and damage in (None, 0)):
+        symbol, handler = ('L', 'crackly_toss') if name == 'Crackly Toss' else ('W', 'splashy_toss')
+        if _same_text(effect, f'Take a [{symbol}] Energy from your Energy Zone and attach it to 1 of your Benched Basic Pokémon.'):
+            return Attack(name, cost, 0, handler)
+    if (r['name'] == 'Dragonair' and cost == ('colorless',)
+            and _same_text(name, "Sky's Blessing") and damage in (None, 0)
+            and _same_text(effect, 'Take a [W] and a [L] Energy from your Energy Zone and attach them to this Pokémon.')):
+        return Attack(name, cost, 0, 'skys_blessing')
+    if (r['name'] == 'Dragonite' and name == 'Draco Meteor' and damage in (None, 0)
+            and cost == ('water', 'lightning', 'colorless', 'colorless')
+            and _same_text(effect, "1 of your opponent's Pokémon is chosen at random 4 times. For each time a Pokémon was chosen, do 50 damage to it.")):
+        return Attack(name, cost, 0, 'draco_meteor')
+    if (r['name'] == 'Mega Dragonite ex' and name == 'Draconic Meteor' and damage in (None, 0)
+            and cost == ('water', 'lightning', 'colorless', 'colorless', 'colorless')
+            and _same_text(effect, "1 of your opponent's Pokémon is chosen at random. Do 250 damage to it.")):
+        return Attack(name, cost, 0, 'draconic_meteor')
+    if (r['name'] == 'Grovyle' and name == 'Slicing Snipe' and cost == ('grass','grass')
+            and damage in (None, 0) and _same_text(effect,
+            "This attack does 50 damage to 1 of your opponent's Benched Pokémon.")):
+        return Attack(name, cost, 0, 'bench_only_50')
+    if (r['name'] == 'Mega Sceptile ex' and name == 'Terminating Tail' and cost == ('grass','grass')
+            and damage == 130 and _same_text(effect,
+            "Discard a [G] Energy from this Pokémon. Your opponent's Active Pokémon is now Poisoned.")):
+        return Attack(name, cost, damage, 'discard_grass_1_poison')
+    if (r['name'] == 'Pheromosa' and name == 'Jump Blues' and cost == ('grass',)
+            and damage == 20 and _same_text(effect,
+            "This attack also does 20 damage to 1 of your opponent's Benched Pokémon.")):
+        return Attack(name, cost, damage, 'snipe_20_bench')
+    if (r['name'] == 'Furfrou' and name == 'Double Headbutt' and cost == ('colorless',)
+            and damage == 30 and _same_text(effect,
+            'Flip 2 coins. This attack does 30 damage for each heads.')):
+        return Attack(name, cost, damage, 'two_coins_30_each')
     if (r['name'] == 'Frigibax' and name == 'Stiffen' and cost == ('water',)
             and damage in (None, 0) and _same_text(effect,
             "During your opponent's next turn, this Pokémon takes −20 damage from attacks.")):
@@ -359,6 +424,12 @@ def _recognize_ability(r: dict) -> str:
         return ''
     name = data.get('name')
     effect = data.get('effect')
+    if (r['name'] == 'Frogadier' and name == 'Sudden Duplication' and _same_text(effect,
+            'Once during your turn, when you play this card from your hand to evolve 1 of your Pokémon, you may use this Ability. Put a random Frogadier from your deck onto your Bench.')):
+        return 'sudden_duplication'
+    if (r['name'] == 'Greninja ex' and name == 'Shifting Stream' and _same_text(effect,
+            'Once during your turn, you may switch your Active [W] Pokémon with 1 of your Benched Pokémon.')):
+        return 'shifting_stream'
     if (r['name'] == 'Umbreon ex' and name == 'Dark Chase' and _same_text(effect,
             "Once during your turn, if this Pokémon is in the Active Spot, you may switch in 1 of your opponent's Benched Pokémon that has damage on it to the Active Spot.")):
         return 'dark_chase'
@@ -453,6 +524,9 @@ def compile_card(raw: dict) -> Card:
             if raw['name'] == 'Hiking Trail' and _same_text(raw.get('card_text'),
                     "At the end of each player's turn, that player draws cards until they have 3 cards in their hand."):
                 return Card(raw['id'], raw['name'], kind, effect='hiking_trail')
+            if raw['name'] == 'Soothing Shore' and _same_text(raw.get('card_text'),
+                    "At the end of each player's turn, that player heals 20 damage from each of their Pokémon that has any [W] Energy attached."):
+                return Card(raw['id'], raw['name'], kind, effect='soothing_shore')
             raise UnsupportedEffect(f"{raw['name']}: efeito de Stadium não reconhecido")
         if kind == 'tool':
             detail = raw.get('card_text')
@@ -465,9 +539,15 @@ def compile_card(raw: dict) -> Card:
             if (raw['name'] == 'Deceptive Needle' and _same_text(detail,
                 "at the end of your turn, if the [ d ] pokémon this card is attached to is in the active spot, do 10 damage to your opponent's active pokémon")):
                 return Card(raw['id'],raw['name'],kind,effect='deceptive_needle')
+            if raw['name'] == 'Elegant Cape' and _same_text(detail,
+                    'The Stage 1 Pokémon this card is attached to gets +30 HP.'):
+                return Card(raw['id'], raw['name'], kind, effect='elegant_cape')
             if (raw['name'] == 'Giant Cape' and _same_text(detail,
                     'The Pokémon this card is attached to gets +20 HP.')):
                 return Card(raw['id'],raw['name'],kind,effect='giant_cape')
+            if (raw['name'] == 'Heavy Helmet' and _same_text(detail,
+                    "If the Pokémon this card is attached to has a Retreat Cost of 3 or more, it takes −20 damage from attacks from your opponent's Pokémon.")):
+                return Card(raw['id'], raw['name'], kind, effect='heavy_helmet')
             if (raw['name'] == 'Eviolite' and _same_text(detail,
                     "The Basic Pokémon this card is attached to takes −20 damage from attacks from your opponent's Pokémon.")):
                 return Card(raw['id'],raw['name'],kind,effect='eviolite')
@@ -517,10 +597,15 @@ def compile_card(raw: dict) -> Card:
     if not isinstance(raw_tags, (tuple, list)) or any(not isinstance(tag, str) for tag in raw_tags):
         raise UnsupportedEffect(f"{raw['name']}: marcadores especiais inválidos")
     tags = tuple(tag.casefold() for tag in raw_tags)
+    second_type = str(raw.get('subtype_2') or '').casefold()
+    # Fail closed on unfamiliar dual-type cards until their interactions are audited.
+    if second_type or 'dual_type' in tags or raw['name'] == 'Mega Greninja ex':
+        if (raw['name'], element, second_type) != ('Mega Greninja ex', 'water', 'darkness'):
+            raise UnsupportedEffect(f'{raw["name"]}: combinação de tipos não auditada')
     return Card(raw['id'],raw['name'],'pokemon',stage_map[raw['stage']],
                 raw.get('evolves_from') or '',hp,points,
                 element,str(raw.get('weakness') or '').casefold(),retreat,
-                tuple(out), ability=ability_handler, tags=tags)
+                tuple(out), ability=ability_handler, tags=tags, second_type=second_type)
 
 
 def compile_deck(counts: dict[str,int], gameplay: list[dict]) -> tuple[list[Card], list[str]]:

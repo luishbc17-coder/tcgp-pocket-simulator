@@ -101,6 +101,18 @@ def inspect_deck(raw: dict, core: list[dict], gameplay: list[dict]) -> dict:
         except (RuleError, TypeError, ValueError) as ex:
             blocks.append(f'Verificação estrutural do motor: {ex}')
 
+    dragon_line = {c.name for c in compiled if c.kind == 'pokemon'}
+    dragon_charge = {a.effect for c in compiled for a in c.attacks}
+    permits_meteor = ('Dratini' in dragon_line and
+                      ((set(energy) == {'water'} and 'crackly_toss' in dragon_charge)
+                       or (set(energy) == {'lightning'} and 'splashy_toss' in dragon_charge)
+                       or 'skys_blessing' in dragon_charge))
+    if permits_meteor:
+        meteor_notes = [warning for warning in unpayable_attackers if
+                        ': Draco Meteor requer' in warning or ': Draconic Meteor requer' in warning]
+        if meteor_notes:
+            notes.append('Os Meteoros dependem de Energia gerada por efeitos além da anexação manual da Zona.')
+            unpayable_attackers = [warning for warning in unpayable_attackers if warning not in meteor_notes]
     if unpayable_attackers:
         notes.append('A energia escolhida não permite pagar: ' + '; '.join(unpayable_attackers))
     supported = sum(r['quantity'] for r in rows if r['status']=='suportada pelo código')

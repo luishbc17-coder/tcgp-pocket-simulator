@@ -85,6 +85,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
                 stats[int(side)]['manual_energy'] += 1
             else:
                 stats[int(side)]['effect_energy'] += 1
+                if source == 'Amass':
+                    stats[int(side)]['amass_fighting_attached'] += 1
                 if source in ('Electrocreation', 'Charge'):
                     key = 'electrocreation_attachments' if source == 'Electrocreation' else 'charge_attachments'
                     stats[int(side)][key] += 1
@@ -117,6 +119,65 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         if event.startswith(('P0 Flame Patch:', 'P1 Flame Patch:')):
             stats[int(event[1])]['flame_patch_recoveries'] += 1
+            continue
+        if event.startswith(('P0 Sudden Duplication:', 'P1 Sudden Duplication:')):
+            stats[int(event[1])]['sudden_duplication_benches'] += 1
+            continue
+        if event.startswith(('P0 Shifting Stream:', 'P1 Shifting Stream:')):
+            stats[int(event[1])]['shifting_stream_switches'] += 1
+            continue
+        if event.startswith(('P0 Splash of Darkness:', 'P1 Splash of Darkness:')):
+            stats[int(event[1])]['splash_retreat_locks'] += 1
+            continue
+        if event.startswith(('P0 Soothing Shore:', 'P1 Soothing Shore:')):
+            counts = stats[int(event[1])]
+            counts['soothing_shore_heals'] += 1
+            counts['soothing_shore_healed_hp'] += int(event.split(' heals ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Crushing Rampage:', 'P1 Crushing Rampage:')):
+            stats[int(event[1])]['crushing_rampage_cards_discarded'] += int(event.split(' discards ',1)[1].split(' ',1)[0])
+            continue
+        if event.startswith(('P0 Lillie:', 'P1 Lillie:')):
+            stats[int(event[1])]['lillie_healed_hp'] += int(event.split(' heals ',1)[1].split(' ',1)[0])
+            continue
+        if event.startswith(('P0 Heavy Helmet:', 'P1 Heavy Helmet:')):
+            stats[int(event[1])]['heavy_helmet_damage_prevented'] += int(event.split(' prevents ',1)[1].split(' ',1)[0])
+            continue
+        meteor = re.match(r'^P([01]) (Draco Meteor|Draconic Meteor): (\d+) selection\(s\), (\d+) damage to P[01] (Active|Bench) ', event)
+        if meteor:
+            side, name, count, nominal, spot = meteor.groups()
+            key = 'draco_meteor' if name == 'Draco Meteor' else 'draconic_meteor'
+            stats[int(side)][key+'_selections'] += int(count)
+            stats[int(side)][key+'_'+spot.lower()+'_damage'] += int(nominal)
+            continue
+        if event.startswith(('P0 Terminating Tail:', 'P1 Terminating Tail:')):
+            counts = stats[int(event[1])]
+            counts['terminating_tail_discards'] += 1
+            counts['terminating_tail_poison_applications'] += 1
+            continue
+        if event.startswith(('P0 Slicing Snipe:', 'P1 Slicing Snipe:', 'P0 Jump Blues:', 'P1 Jump Blues:')):
+            counts = stats[int(event[1])]
+            key = 'slicing_snipe' if 'Slicing Snipe:' in event else 'jump_blues'
+            counts[key + '_bench_hits'] += 1
+            counts[key + '_bench_damage'] += int(event.split(': ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Double Headbutt:', 'P1 Double Headbutt:')):
+            heads = int(event.split(': ', 1)[1].split(' ', 1)[0])
+            stats[int(event[1])][f'double_headbutt_{heads}_heads'] += 1
+            continue
+        if event.startswith(('P0 Thunder Shock:', 'P1 Thunder Shock:')) and event.endswith('now Paralyzed'):
+            stats[int(event[1])]['thunder_shock_paralyses'] += 1
+            continue
+        if event.startswith(('P0 Electrispark:', 'P1 Electrispark:')):
+            counts = stats[int(event[1])]
+            counts['electrispark_bench_hits'] += 1
+            counts['electrispark_bench_damage'] += int(event.split(': ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Lightning Accelerator:', 'P1 Lightning Accelerator:')):
+            stats[int(event[1])]['lightning_accelerator_bonus'] += int(event.split(': +', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(("P0 Clemont's Backpack:", "P1 Clemont's Backpack:")):
+            stats[int(event[1])]['clemonts_backpack_uses'] += 1
             continue
         if event.startswith(('P0 Stiffen:', 'P1 Stiffen:')):
             stats[int(event[1])]['stiffen_uses'] += 1

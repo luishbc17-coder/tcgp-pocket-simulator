@@ -24,8 +24,16 @@ class TacticalAgent(RuleAgent):
         never permission to perform an unavailable attack.
         """
         energy = player.energy_types[0]
-        candidates = [(attack, 0) for attack in target.card.attacks
-                      if self._compatible(attack, energy)]
+        def compatible(attack):
+            if self._compatible(attack, energy):
+                return True
+            if attack.effect not in ('draco_meteor', 'draconic_meteor'):
+                return False
+            # Typed energy may already be attached by a printed effect. Never
+            # treat that as permission to generate the missing type manually.
+            return all(kind in (energy, 'colorless') or kind in target.energy
+                       for kind in attack.cost)
+        candidates = [(attack, 0) for attack in target.card.attacks if compatible(attack)]
         name = target.card.name.casefold()
         for card in player.hand + player.deck:
             if card.kind != 'pokemon':
@@ -38,7 +46,7 @@ class TacticalAgent(RuleAgent):
                 stage = 2
             if stage:
                 for attack in card.attacks:
-                    if self._compatible(attack, energy):
+                    if compatible(attack):
                         candidates.append((attack, stage))
         return candidates
 
@@ -68,6 +76,10 @@ class TacticalAgent(RuleAgent):
                     expected_damage += 15
                 if attack.effect == 'water_snipe_130_discard':
                     expected_damage += 105
+                if attack.effect in ('draco_meteor', 'draconic_meteor'):
+                    expected_damage += 140 if attack.effect == 'draco_meteor' else 155
+                if attack.effect == 'skys_blessing':
+                    expected_damage += 60
                 if attack.effect == 'snipe_20_bench':
                     expected_damage += 18
                 if attack.effect == 'recoil_20':
@@ -95,7 +107,7 @@ class TacticalAgent(RuleAgent):
         score = RuleAgent.attack_utility(attacker, opponent, bench, attack)
         remaining = opponent.max_hp - opponent.damage
         predicted = attack.damage + (30 * len(bench) if attack.effect == 'bench_plus_30' else 0)
-        if predicted > 0 and opponent.card.weakness == attacker.card.element:
+        if predicted > 0 and attacker.card.has_type(opponent.card.weakness):
             predicted += 20
         if attack.effect == 'snipe_20_bench':
             score += 10  # single-turn pressure across two lanes
@@ -131,7 +143,7 @@ class TacticalAgent(RuleAgent):
 
     def _retreat_option(self, battle: Battle):
         p = battle.players[battle.current]
-        if not p.active or p.active.status == 'asleep' or p.retreated or not p.bench:
+        if not p.active or not p.active.can_retreat or p.retreated or not p.bench:
             return None
         if len(p.active.energy) < battle.retreat_cost(p.active, p.bench, p.retreat_discount):
             return None
@@ -153,7 +165,7 @@ class TacticalAgent(RuleAgent):
     def _water_transfer_when_useful(battle: Battle):
         """Use repeatable Wash Out with only visible, own resources."""
         p = battle.players[battle.current]
-        if not p.active or p.active.card.element != 'water':
+        if not p.active or not p.active.card.has_type('water'):
             return
         user = next((mon for mon in p.all_in_play() if mon.card.ability == 'wash_out'), None)
         if user is None:
@@ -162,7 +174,7 @@ class TacticalAgent(RuleAgent):
         for _ in range(budget):
             if any(battle.can_pay_energy(p.active, atk) for atk in p.active.card.attacks):
                 break
-            donors = [mon for mon in p.bench if mon.card.element == 'water' and 'water' in mon.energy]
+            donors = [mon for mon in p.bench if mon.card.has_type('water') and 'water' in mon.energy]
             if not donors:
                 break
             donor = max(donors, key=lambda mon: (mon.energy.count('water'), mon.max_hp - mon.damage))
@@ -202,16 +214,19 @@ class TacticalAgent(RuleAgent):
         for card in [c for c in list(p.playable_hand()) if c.kind == 'tool']:
             target = None
             if card.effect == 'deceptive_needle':
-                if p.active and p.active.card.element == 'darkness' and not p.active.tool:
+                if p.active and p.active.card.has_type('darkness') and not p.active.tool:
                     target = p.active
                 else:
-                    target = next((x for x in p.bench if x.card.element == 'darkness' and not x.tool), None)
+                    target = next((x for x in p.bench if x.card.has_type('darkness') and not x.tool), None)
             elif card.effect in ('lucky_egg', 'giant_cape', 'eviolite'):
                 if p.active and not p.active.tool and (card.effect != 'eviolite' or p.active.card.stage == 0):
                     target = p.active
                 else:
                     target = next((x for x in p.bench if not x.tool and
                                    (card.effect != 'eviolite' or x.card.stage == 0)), None)
+            elif card.effect == 'heavy_helmet':
+                target = max((m for m in p.all_in_play() if not m.tool and m.card.retreat >= 3),
+                             key=lambda m: (m is p.active, m.card.stage), default=None)
             elif card.effect == 'light_ball':
                 target = next((m for m in p.all_in_play() if m.card.name == 'Pikachu ex' and not m.tool), None)
             elif card.effect == 'small_balloon':
@@ -220,10 +235,10 @@ class TacticalAgent(RuleAgent):
                 else:
                     target = next((x for x in p.bench if x.card.stage == 0 and not x.tool),None)
             elif card.effect == 'inflatable_boat':
-                if p.active and p.active.card.element == 'water' and not p.active.tool:
+                if p.active and p.active.card.has_type('water') and not p.active.tool:
                     target = p.active
                 else:
-                    target = next((x for x in p.bench if x.card.element == 'water' and not x.tool), None)
+                    target = next((x for x in p.bench if x.card.has_type('water') and not x.tool), None)
             if target:
                 battle.equip_tool(card, target)
 
@@ -258,7 +273,7 @@ class TacticalAgent(RuleAgent):
             return
         for card in list(p.playable_hand()):
             if (card.effect == 'flame_patch' and not p.item_locked and p.active
-                    and p.active.card.element == 'fire' and p.energy_discard['fire'] > 0):
+                    and p.active.card.has_type('fire') and p.energy_discard['fire'] > 0):
                 battle.play_trainer(card)
         self._water_transfer_when_useful(battle)
         ability_hook = getattr(self, '_execute_planned_abilities', None)
@@ -282,10 +297,10 @@ class TacticalAgent(RuleAgent):
                 elif mon.card.ability == 'volt_charge' and p.energy_types == ('lightning',):
                     battle.use_ability(mon)
                 elif (mon.card.ability == 'electrocreation' and p.energy_types == ('lightning',)
-                      and p.active and p.active.card.element == 'lightning'):
+                      and p.active and p.active.card.has_type('lightning')):
                     battle.use_ability(mon)
                 elif (mon.card.ability == 'ice_maker' and p.energy_types == ('water',)
-                      and p.active and p.active.card.element == 'water'):
+                      and p.active and p.active.card.has_type('water')):
                     battle.use_ability(mon)
                 elif (mon.card.ability == 'roar_in_unison' and p.energy_types == ('darkness',)
                       and mon.damage + 30 < mon.max_hp):
@@ -295,7 +310,7 @@ class TacticalAgent(RuleAgent):
         # with a not-yet-payable attack. Coin results come only from Battle.rng.
         if not p.supporter_used and p.energy_types==('water',):
             misty=next((c for c in p.playable_hand() if c.effect=='misty'),None)
-            water=[mon for mon in p.all_in_play() if mon.card.element=='water']
+            water=[mon for mon in p.all_in_play() if mon.card.has_type('water')]
             targets=[mon for mon in water if not any(battle.can_pay_energy(mon,a)
                       for a in mon.card.attacks)]
             if misty and targets:
@@ -376,6 +391,12 @@ class TacticalAgent(RuleAgent):
                     battle.play_trainer(card)
                     break
         for card in list(p.playable_hand()):
+            if card.effect == 'lillie' and not p.supporter_used:
+                targets = [m for m in p.all_in_play() if m.card.stage == 2 and m.damage >= 30]
+                if targets:
+                    battle.play_trainer(card, target=max(targets, key=lambda m: (m is p.active, min(60, m.damage))))
+                    break
+        for card in list(p.playable_hand()):
             if card.effect == 'center_lady' and not p.supporter_used:
                 targets = [x for x in p.all_in_play() if x.damage >= 30 or x.has_special_condition]
                 if targets:
@@ -391,7 +412,10 @@ class TacticalAgent(RuleAgent):
                 battle.play_trainer(card)
                 break
 
+        self._elegant_cape_when_useful(battle)
+
         # Avoid retreating unless the new Active can do something stronger.
+        self._shifting_stream_when_useful(battle)
         destination = self._retreat_option(battle)
         if destination:
             battle.retreat(destination)
@@ -414,13 +438,14 @@ class TacticalAgent(RuleAgent):
                 line=[mon for mon in p.all_in_play() if mon.card.evolves_from.casefold()=='eevee']
                 if sum(min(20,mon.damage) for mon in line)>=20:
                     battle.play_trainer(bag,option='heal')
-                elif (p.active in line and p.active.status!='asleep' and
+                elif (p.active in line and p.active.can_attack and
                         any(battle.can_pay_energy(p.active,a) for a in p.active.card.attacks)):
                     battle.play_trainer(bag,option='boost')
 
         self._dawn_when_useful(battle)
         self._dark_chase_when_useful(battle)
-        if p.active and p.active.status != 'asleep':
+        self._clemonts_backpack_when_useful(battle)
+        if p.active and p.active.can_attack:
             viable = [a for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)]
             if viable:
                 battle.attack(self._choose_attack(battle, viable))

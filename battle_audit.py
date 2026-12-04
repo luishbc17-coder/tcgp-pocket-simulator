@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from typing import Callable
 from battle_engine import Battle, InPlay, MAX_TURNS, RuleError
 
+# Increment when snapshots or audit invariants must ship with the engine.
+AUDIT_SCHEMA_VERSION = 2
+
 
 class StateInvariantError(RuleError):
     pass
@@ -53,8 +56,18 @@ def inspect_state(game: Battle) -> list[str]:
                 issues.append(f'P{i} invalid stage on {pokemon.card.name}')
             if pokemon.tool is not None and pokemon.tool.kind != 'tool':
                 issues.append(f'P{i} non-tool attached as tool')
-            if pokemon.status not in ('', 'asleep'):
+            if type(pokemon.poisoned) is not bool or (pokemon.poisoned and pokemon is not player.active):
+                issues.append(f'P{i} invalid Poison state on {pokemon.card.name}')
+            if type(pokemon.stiffened) is not bool or (pokemon.stiffened and pokemon is not player.active):
+                issues.append(f'P{i} invalid Stiffen shield on {pokemon.card.name}')
+            if type(pokemon.burned) is not bool or (pokemon.burned and pokemon is not player.active):
+                issues.append(f'P{i} invalid Burn state on {pokemon.card.name}')
+            if type(pokemon.retreat_locked) is not bool or (pokemon.retreat_locked and pokemon is not player.active):
+                issues.append(f'P{i} invalid retreat lock on {pokemon.card.name}')
+            if pokemon.status not in ('', 'asleep', 'paralyzed'):
                 issues.append(f'P{i} unknown status on {pokemon.card.name}')
+            if pokemon.status == 'paralyzed' and pokemon is not player.active:
+                issues.append(f'P{i} Paralyzed Pokémon on Bench: {pokemon.card.name}')
             if pokemon.entered_at > game.turn or pokemon.evolved_at > game.turn:
                 issues.append(f'P{i} future evolution/entry timestamp')
             if any(e not in ('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
@@ -82,12 +95,15 @@ def snapshot(game: Battle, action: str) -> dict:
             return None
         return {
             'id': p.card.id, 'name': p.card.name, 'tags': list(p.card.tags),
+            'types': [kind for kind in (p.card.element, p.card.second_type) if kind],
+            'retreat_locked': p.retreat_locked,
             'pre_evolutions': [c.name for c in p.pre_evolutions],
             'max_hp': p.max_hp, 'damage': p.damage,
             'hp_remaining': p.max_hp - p.damage,
-            'energy': list(p.energy), 'status': p.status,
+            'energy': list(p.energy), 'status': p.status, 'poisoned': p.poisoned, 'burned': p.burned,
             'tool': p.tool.name if p.tool else None,
             'mirror_shot_pending': p.mirror_shot_pending,
+            'cursed_jewel_turn': p.cursed_jewel_turn, 'stiffened': p.stiffened,
             'entered_at': p.entered_at, 'evolved_at': p.evolved_at,
         }
     return {
@@ -97,6 +113,7 @@ def snapshot(game: Battle, action: str) -> dict:
         'stadium': game.stadium.name if game.stadium else None,
         'players': [{
             'points': p.points, 'turns_taken': p.turns_taken,
+            'trainer_locked': p.trainer_locked,
             'hand_count': len(p.hand), 'deck_count': len(p.deck),
             'discarded_energy': dict(p.energy_discard),
             'active': pokemon_state(p.active),

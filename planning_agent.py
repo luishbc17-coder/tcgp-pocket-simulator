@@ -116,7 +116,7 @@ class PlanningAgentV098(StrategicAgentV097):
                 prior_active=own[active_idx]
                 discount=int(bool(prior_active.tool and
                     prior_active.tool.effect=='inflatable_boat' and
-                    prior_active.card.element=='water'))
+                    prior_active.card.has_type('water')))
                 discount += int(bool(prior_active.tool and
                     prior_active.tool.effect=='small_balloon' and
                     prior_active.card.stage==0))
@@ -166,9 +166,9 @@ class PlanningAgentV098(StrategicAgentV097):
         active = own[active_idx]
         retreat_resource_cost = 0
         if active_idx:
-            if p.retreated or p.active.status == 'asleep':
+            if p.retreated or not p.active.can_retreat:
                 return {'score':-1e6,'current':'recuo ilegal','next':'—','risk':0}
-            discount = int(bool(p.active.tool and p.active.tool.effect == 'inflatable_boat' and p.active.card.element=='water'))
+            discount = int(bool(p.active.tool and p.active.tool.effect == 'inflatable_boat' and p.active.card.has_type('water')))
             discount += int(bool(p.active.tool and p.active.tool.effect == 'small_balloon' and p.active.card.stage==0))
             cost=max(0,p.active.card.retreat-p.retreat_discount-discount)
             if len(own[0].energy)<cost:
@@ -177,7 +177,7 @@ class PlanningAgentV098(StrategicAgentV097):
             retreat_resource_cost = cost
         attack_options = ([fixed_attack] if fixed_attack else active.card.attacks)
         attack_options = [a for a in attack_options if self._payable(active,a)]
-        if active.status == 'asleep':
+        if not active.can_attack:
             attack_options = []
         if not attack_options:
             attack_options = [None]
@@ -314,7 +314,7 @@ class PlanningAgentV099(PlanningAgentV098):
 
     @staticmethod
     def _retreat_cost(mon: InPlay, discount: int = 0) -> int:
-        boat = bool(mon.tool and mon.tool.effect == 'inflatable_boat' and mon.card.element == 'water')
+        boat = bool(mon.tool and mon.tool.effect == 'inflatable_boat' and mon.card.has_type('water'))
         balloon = bool(mon.tool and mon.tool.effect == 'small_balloon' and mon.card.stage == 0)
         return max(0, mon.card.retreat - discount - int(boat) - int(balloon))
 
@@ -441,14 +441,14 @@ class PlanningAgentV099(PlanningAgentV098):
         active=own[active_idx]
         retreat_cost=0
         if active_idx:
-            if p.retreated or p.active.status=='asleep':
+            if p.retreated or not p.active.can_retreat:
                 return {'score':-1e6,'current':'recuo ilegal','next':'—','risk':0,'response':'—'}
             retreat_cost=self._retreat_cost(own[0],p.retreat_discount)
             if len(own[0].energy)<retreat_cost:
                 return {'score':-1e6,'current':'recuo sem energia','next':'—','risk':0,'response':'—'}
             own[0].energy=own[0].energy[retreat_cost:]
         attacks=[fixed_attack] if fixed_attack else list(active.card.attacks)
-        attacks=[a for a in attacks if self._payable(active,a) and active.status!='asleep']
+        attacks=[a for a in attacks if self._payable(active,a) and active.can_attack]
         if not attacks:
             attacks=[None]
         outcomes=[]
@@ -619,7 +619,7 @@ class PlanningAgentV0910(PlanningAgentV099):
                     val=0.75*dmg + (55 if dmg>0 and enemy.max_hp-enemy.damage<=20 else 0)
                 elif ability=='volt_charge' and zone=='lightning':
                     val=16
-                elif ability=='ice_maker' and zone=='water' and any(m.card.element=='water' for m in own):
+                elif ability=='ice_maker' and zone=='water' and any(m.card.has_type('water') for m in own):
                     val=18
                 elif ability=='roar_in_unison' and zone=='darkness' and mon.max_hp-mon.damage>30:
                     val=16
@@ -1033,7 +1033,15 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 normal=(evo.stage==mon.card.stage+1 and
                         evo.evolves_from.casefold()==mon.card.name.casefold())
                 if normal:
-                    available.append((idx,evo,None))
+                    # Retain a charge attack while the normal Zone cannot
+                    # supply a printed requirement of the next evolution.
+                    missing = any(kind != p.energy_types[0] and kind not in mon.energy
+                                  for kind in ('water', 'lightning'))
+                    charging_dragonair = (missing and
+                        any(a.effect == 'skys_blessing' for a in mon.card.attacks)
+                        and any(a.effect in ('draco_meteor', 'draconic_meteor') for a in evo.attacks))
+                    if not charging_dragonair:
+                        available.append((idx,evo,None))
                 if (evo.stage==2 and mon.card.stage==0 and not (p.item_locked or p.trainer_locked) and
                     self.line_map.get(evo.evolves_from.casefold(),'').casefold()==mon.card.name.casefold()):
                     candy=next((c for c in p.hand if c.effect=='rare_candy'),None)
@@ -1053,6 +1061,14 @@ class PlanningAgentV0912(PlanningAgentV0911):
         ability={'water_shuriken':34,'volt_charge':18,'ice_maker':18,
                  'roar_in_unison':15}.get(evo.ability,0)
         hp_gain=min(50,max(0,evo.hp-mon.card.hp))*0.20
+        if any(a.effect == 'skys_blessing' for a in evo.attacks):
+            ability += 28
+        if any(a.effect in ('draco_meteor', 'draconic_meteor') and self._payable(after,a)
+               for a in evo.attacks):
+            ability += 90
+        if (candy and mon.card.name == 'Dratini' and 'lightning' not in mon.energy
+                and any(a.effect in ('draco_meteor', 'draconic_meteor') for a in evo.attacks)):
+            ability -= 80
         return (1.25*(powered-baseline)+0.42*reachable+ability+hp_gain
                 +(13 if idx==0 else 4)-(9 if candy else 0))
 
@@ -1109,11 +1125,11 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 battle.use_ability(mon)
                 self._turn_sequence_events.append({'kind':'ability','name':ability})
             elif (ability=='electrocreation' and p.energy_types==('lightning',) and p.active
-                  and p.active.card.element=='lightning'):
+                  and p.active.card.has_type('lightning')):
                 battle.use_ability(mon)
                 self._turn_sequence_events.append({'kind':'ability','name':ability})
             elif (ability=='ice_maker' and p.energy_types==('water',) and p.active
-                  and p.active.card.element=='water'):
+                  and p.active.card.has_type('water')):
                 battle.use_ability(mon)
                 self._turn_sequence_events.append({'kind':'ability','name':ability})
             elif (ability=='roar_in_unison' and p.energy_types==('darkness',)
@@ -1129,8 +1145,10 @@ class PlanningAgentV0912(PlanningAgentV0911):
         for atk in enemy.card.attacks:
             if not self._payable(enemy,atk):
                 continue
-            if atk.effect in ('snipe_20_bench', 'snipe_10_bench', 'bench_only_30'):
-                damage={'snipe_20_bench':20, 'snipe_10_bench':10, 'bench_only_30':30}[atk.effect]
+            if atk.effect in ('snipe_20_bench', 'snipe_10_bench', 'bench_only_30', 'bench_only_50'):
+                damage={'snipe_20_bench':20, 'snipe_10_bench':10, 'bench_only_30':30, 'bench_only_50':50}[atk.effect]
+            elif atk.effect == 'snipe_all_bench_10':
+                damage = 10
             elif atk.effect=='water_snipe_130_discard':
                 damage=130
             else:
@@ -1144,12 +1162,51 @@ class PlanningAgentV0912(PlanningAgentV0911):
         if (attack.effect == 'lightning_board_4_plus_70'
                 and sum(mon.energy.count('lightning') for mon in board) >= 4):
             attack = replace(attack, damage=attack.damage + 70)
+        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+            # Evaluate the public board without choosing an actual target.
+            from math import comb
+            rolls, unit = (4, 50) if attack.effect == 'draco_meteor' else (1, 250)
+            targets = [foe, *foe_bench]
+            chance = 1 / len(targets)
+            active_damage = value = 0.0
+            guaranteed_ko = False
+            for index, mon in enumerate(targets):
+                remaining = mon.max_hp - mon.damage
+                for hits in range(1, rolls + 1):
+                    weight = comb(rolls, hits) * chance ** hits * (1 - chance) ** (rolls - hits)
+                    nominal = hits * unit + (20 if index == 0 and board[0].card.has_type(mon.card.weakness) else 0)
+                    amount = Battle.attack_damage_after_tool(mon, nominal, board[0].card)
+                    would_ko = amount >= remaining
+                    value += weight * (0.9 * min(amount, remaining) + (150 + 45 * mon.card.points if would_ko else 0))
+                    if index == 0:
+                        active_damage += weight * min(amount, remaining)
+                        guaranteed_ko |= would_ko and weight == 1
+            return min(active_damage, foe.max_hp-foe.damage-int(not guaranteed_ko)), value, guaranteed_ko
+        clemont_bonus = 0
+        if self._context_battle is not None:
+            player = self._context_battle.players[self._context_battle.current]
+            if attack.effect == 'own_point_bonus_30':
+                attack = replace(attack, damage=attack.damage + 30 * player.points)
+            if board[0].card.name in ('Magneton', 'Heliolisk'):
+                clemont_bonus = getattr(player, 'clemont_damage_bonus', 0)
+                if clemont_bonus and attack.damage > 0:
+                    attack = replace(attack, damage=attack.damage + clemont_bonus)
         if attack.effect == 'both_benches_times_20':
             attack = replace(attack, damage=20 * (len(board) - 1 + len(foe_bench)), effect='')
         dmg, value, ko = self._attack_effect_value(board[0], foe, attack, len(board) - 1)
-        if attack.effect == 'bench_only_30' and foe_bench:
+        if attack.effect == 'snipe_all_bench_10':
+            for mon in foe_bench:
+                amount = Battle.attack_damage_after_tool(mon, 10 + clemont_bonus, board[0].card)
+                remaining = mon.max_hp - mon.damage
+                value += min(amount, remaining) + (100 + 45 * mon.card.points if amount >= remaining else 0)
+        if attack.effect in ('crackly_toss', 'splashy_toss'):
+            eligible = [m for m in board[1:] if m.card.stage == 0]
+            value += 42 if any(m.card.name == 'Dratini' for m in eligible) else 23 if eligible else 0
+        if attack.effect in ('bench_only_30','bench_only_50') and foe_bench:
+            base = 50 if attack.effect == 'bench_only_50' else 30
+
             def bench_value(mon):
-                damage = Battle.attack_damage_after_tool(mon, 30, board[0].card)
+                damage = Battle.attack_damage_after_tool(mon, base, board[0].card)
                 remain = mon.max_hp - mon.damage
                 return min(damage, remain) + (100 + 45 * mon.card.points if damage >= remain else 0)
             value += max(map(bench_value, foe_bench))
@@ -1179,7 +1236,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 board[attach].energy.append(zone)
             # Enumerate only *legal* retreats after any planned attachment.
             retreat_opts=[None]
-            if allow_retreat and not p.retreated and p.active.status!='asleep' and p.bench:
+            if allow_retreat and not p.retreated and p.active.can_retreat and p.bench:
                 cost=Battle.retreat_cost(board[0],board[1:],p.retreat_discount)
                 if len(board[0].energy)>=cost:
                     retreat_opts.extend(range(1,min(len(board),self.MAX_OWN_BRANCHES)))
@@ -1195,7 +1252,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                     current.insert(0,active)
                 active=current[0]
                 attacks=[atk for atk in active.card.attacks if self._payable(active,atk)
-                         and active.status!='asleep']
+                         and active.can_attack]
                 if not attacks:
                     attacks=[None]
                 immediate=max((self._score_board_attack(current,enemy,atk,foe.bench)[1]
@@ -1244,11 +1301,15 @@ class PlanningAgentV0912(PlanningAgentV0911):
                             if attack is not None:
                                 if attack.effect=='discard_all_self_energy':
                                     survivors[0].energy=[]
+                                elif attack.effect=='discard_grass_1_poison':
+                                    survivors[0].energy.remove('grass')
                                 elif attack.effect=='discard_fire_1_burn':
                                     survivors[0].energy.remove('fire')
                                 elif attack.effect=='discard_2_lightning':
                                     for _ in range(2):
                                         survivors[0].energy.remove('lightning')
+                                elif attack.effect=='amass_fighting_2':
+                                    survivors[0].energy.extend(('fighting','fighting'))
                                 elif attack.effect=='zone_lightning_to_self' and zone=='lightning':
                                     survivors[0].energy.append('lightning')
                                 elif attack.effect=='water_snipe_130_discard':
@@ -1339,7 +1400,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
 
     def _retreat_option(self,battle):
         p=battle.players[battle.current];foe=battle.players[1-battle.current]
-        if not p.active or not p.bench or p.retreated or p.active.status=='asleep':
+        if not p.active or not p.bench or p.retreated or not p.active.can_retreat:
             return None
         options=self._sequence_options(p,foe,allow_energy=False)
         if not options:
@@ -1402,7 +1463,7 @@ class PlanningAgentV09121(PlanningAgentV0912):
     def _retreat_option(self, battle):
         p = battle.players[battle.current]
         foe = battle.players[1 - battle.current]
-        if not p.active or not foe.active or not p.bench or p.retreated or p.active.status == 'asleep':
+        if not p.active or not foe.active or not p.bench or p.retreated or not p.active.can_retreat:
             return None
         options = self._sequence_options(p, foe, allow_energy=False)
         if not options:
@@ -1448,11 +1509,25 @@ class PlanningAgentV0914(PlanningAgentV09121):
         damage, value, ko = super()._attack_effect_value(attacker, foe, attack, bench_count)
         if attack.effect in ('poison_and_sleep', 'trainer_lock_next_turn'):
             value += 22 if attack.effect == 'poison_and_sleep' else 18
+        if attack.effect == 'coin_paralyze' and not ko:
+            value += 12
+        if attack.effect == 'lock_retreat' and not ko:
+            value += 9
+        if attack.effect == 'amass_fighting_2':
+            value += max(3, 50 - 10*len(attacker.energy))
+        if attack.effect == 'crushing_rampage' and not ko:
+            value -= 6  # actual discarded cards are unknown beforehand
+        if attack.effect == 'discard_grass_1_poison':
+            value += (0 if foe.poisoned or ko else 15) - 12
         if attack.effect == 'discard_fire_1_burn':
             value += (0 if foe.burned or ko else 20) - 12
         elif (attack.effect == 'burn_if_stadium' and not foe.burned and not ko
               and self._context_battle is not None and getattr(self._context_battle, 'stadium', None)):
             value += 20
+        if attack.effect == 'skys_blessing':
+            value += 68 if 'water' not in attacker.energy or 'lightning' not in attacker.energy else 34
+        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+            value += 138  # e.g. when evaluating a future turn without the full opposing bench
         if attack.effect == 'astonish_shuffle':
             value += 12  # random disruption, no peek at the opponent's hand
         if attack.effect == 'search_colorless_1':

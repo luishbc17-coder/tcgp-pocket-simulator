@@ -5,6 +5,7 @@ board state. This agent does *not* search opponent's hidden cards or deck order.
 It is an experimental deterministic policy, not trained or optimal AI.
 """
 from __future__ import annotations
+from dataclasses import replace
 from collections import Counter
 from battle_engine import Attack, Battle, InPlay, Player, RuleAgent
 from tactical_agent import TacticalAgent
@@ -106,14 +107,14 @@ class StrategicAgent(TacticalAgent):
         p = battle.players[battle.current]
         foe = battle.players[1-battle.current]
         if (not p.active or not foe.active or not p.bench or p.retreated
-                or p.active.status == 'asleep'):
+                or not p.active.can_retreat):
             return None
         active = p.active
         if len(active.energy) < battle.retreat_cost(active, p.bench, p.retreat_discount):
             return None
         # Use public attached energy and attacks; never assume a future hidden
         # attachment. Only current known incoming lethality is used.
-        opp_utility = max((a.damage + (20 if active.card.weakness == foe.active.card.element else 0)
+        opp_utility = max((a.damage + (20 if foe.active.card.has_type(active.card.weakness) else 0)
                            for a in foe.active.card.attacks
                            if a.damage > 0 and battle.can_pay_energy(foe.active, a)), default=0)
         if opp_utility < active.max_hp - active.damage or active.card.points < 2:
@@ -187,7 +188,7 @@ class StrategicAgentV097(StrategicAgent):
         elif attack.effect == 'fire_extra_2_plus_60' and attacker.energy.count('fire') >= 4:
             amount += 60
         amount = Battle.light_ball_damage(attacker, amount)
-        if amount > 0 and attacker.card.element and opponent.card.weakness == attacker.card.element:
+        if amount > 0 and attacker.card.has_type(opponent.card.weakness):
             amount += 20
         return Battle.attack_damage_after_tool(opponent, amount, attacker.card)
 
@@ -205,6 +206,12 @@ class StrategicAgentV097(StrategicAgent):
             value += 28
         if attack.effect == 'zone_water_to_two_bench':
             value += 32*min(2,len(bench))
+        if attack.effect in ('crackly_toss', 'splashy_toss'):
+            value += 38 if any(mon.card.stage == 0 for mon in bench) else 0
+        if attack.effect == 'skys_blessing':
+            value += 65
+        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+            value += 145 if attack.effect == 'draco_meteor' else 170
         if attack.effect == 'snipe_20_bench' and bench:
             value += 12
         if attack.effect == 'water_snipe_130_discard':
@@ -214,12 +221,20 @@ class StrategicAgentV097(StrategicAgent):
             value -= 17 * len(attacker.energy)
         if attack.effect == 'discard_2_global_random':
             value += 3
+        if attack.effect == 'amass_fighting_2':
+            value += max(3, 50 - 10*len(attacker.energy))
+        if attack.effect == 'crushing_rampage' and not ko:
+            value -= 6
+        if attack.effect == 'discard_grass_1_poison':
+            value += (0 if opponent.poisoned else 15) - 13
         if attack.effect == 'discard_fire_1_burn':
             value += (0 if opponent.burned else 22) - 13
         if attack.effect == 'discard_opponent_supporter':
             value += 14
         if attack.effect == 'heal_self_30':
             value += 0.8 * min(30, attacker.damage)
+        if attack.effect == 'coin_paralyze':
+            value += 12
         if attack.effect == 'sleep_active':
             value += 13
         if attack.effect == 'item_lock_next_turn':
@@ -267,6 +282,10 @@ class StrategicAgentV097(StrategicAgent):
                     dmg += 20 * (owned['lightning'] + int(zone == 'lightning')*deficit)
                 elif attack.effect == 'water_snipe_130_discard':
                     dmg = 130
+                elif attack.effect in ('draco_meteor', 'draconic_meteor'):
+                    dmg = 135 if attack.effect == 'draco_meteor' else 155
+                elif attack.effect == 'skys_blessing':
+                    dmg = 60
                 elif attack.effect == 'coin_bonus_30':
                     dmg += 15
                 if steps:
@@ -279,8 +298,7 @@ class StrategicAgentV097(StrategicAgent):
                     and self.predicted_damage(opposing, mon, a, len(battle.players[1-battle.current].bench)) >= remaining_hp
                     for a in opposing.card.attacks)) if battle else False
                 if opposing is not None:
-                    dmg += 20 * int(bool(mon.card.element) and
-                                    opposing.card.weakness == mon.card.element)
+                    dmg += 20 * int(mon.card.has_type(opposing.card.weakness))
                     if opposing.tool and opposing.tool.effect=='eviolite' and opposing.card.stage==0:
                         dmg=max(0,dmg-20)
                     if opposing.card.ability=='safeguard_ex' and mon.card.name.casefold().endswith(' ex'):
@@ -323,7 +341,7 @@ class StrategicAgentV097(StrategicAgent):
                 target = min(foe.all_in_play(), key=lambda x:(x.max_hp-x.damage,x.card.points))
                 remain = target.max_hp-target.damage
                 damage = 130
-                if target is foe.active and p.active.card.element and target.card.weakness == p.active.card.element:
+                if target is foe.active and p.active.card.has_type(target.card.weakness):
                     damage += 20
                 damage = Battle.attack_damage_after_tool(target,damage,p.active.card)
                 score = (0.95*min(damage,remain) + (195+65*max(0,target.card.points-1)
@@ -333,8 +351,18 @@ class StrategicAgentV097(StrategicAgent):
                                   'target':target.card.name,
                                   'target_slot':'active' if target is foe.active else 'bench'})
             else:
-                evaluated.append({'name':attack.name,
-                    'score':round(self.attack_utility(p.active,foe.active,p.bench,attack),2)})
+                effective = attack
+                if attack.effect == 'own_point_bonus_30':
+                    effective = replace(attack, damage=attack.damage + 30 * p.points)
+                if p.active.card.name in ('Magneton','Heliolisk') and p.clemont_damage_bonus:
+                    effective = replace(effective, damage=effective.damage + p.clemont_damage_bonus)
+                score = self.attack_utility(p.active, foe.active, p.bench, effective)
+                if attack.effect == 'snipe_all_bench_10':
+                    for mon in foe.bench:
+                        amount = Battle.attack_damage_after_tool(mon, 10 + p.clemont_damage_bonus, p.active.card)
+                        remaining = mon.max_hp - mon.damage
+                        score += min(amount, remaining) + (100 + 45 * mon.card.points if amount >= remaining else 0)
+                evaluated.append({'name':attack.name,'score':round(score,2)})
         best_idx = max(range(len(viable)), key=lambda idx:evaluated[idx]['score'])
         chosen = viable[best_idx]
         self._note('attack',chosen.name,evaluated,

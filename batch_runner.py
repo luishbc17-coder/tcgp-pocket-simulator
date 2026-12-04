@@ -9,6 +9,7 @@ import inspect
 from time import monotonic
 from typing import Callable
 import battle_engine
+import battle_audit
 from battle_engine import Battle, Card, RuleAgent, RuleError, UnsupportedEffect, validate_deck
 from battle_audit import AuditedBattle, StateInvariantError, snapshot
 from deck_identity import describe_compiled, compare_decks
@@ -37,7 +38,11 @@ def verify_engine_compatibility() -> None:
             'Extraia o patch e envie todos os arquivos .py na raiz do GitHub; '
             'depois use Manage app → Reboot app.'
         )
-
+    if getattr(battle_audit, 'AUDIT_SCHEMA_VERSION', None) != 2:
+        raise RuleError(
+            'Versões incompatíveis — battle_audit.py desatualizado. '
+            'Substitua esse arquivo pelo do pacote cumulativo e reinicie o app.'
+        )
 
 
 def run_technical_batch(left: list[Card], right: list[Card],

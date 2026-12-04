@@ -54,6 +54,10 @@ class Card:
     effect: str = ''  # exact recognized trainer effect
     ability: str = '' # exact recognized ability handler
     tags: tuple[str, ...] = ()  # source special_tags, including 'future'
+    second_type: str = ''
+
+    def has_type(self, element: str) -> bool:
+        return bool(element) and element in (self.element, self.second_type)
 
 
 @dataclass
@@ -65,18 +69,27 @@ class InPlay:
     evolved_at: int = -1
     ability_used_turn: int = -1
     tool: Card | None = None
-    status: str = ''  # only Asleep currently implemented
+    status: str = ''  # Asleep and Paralyzed replace one another
     mirror_shot_pending: bool = False  # next turn: coin on attack attempt
     pre_evolutions: list[Card] = field(default_factory=list)  # card stack for Turo
 
     cursed_jewel_turn: int = -1  # half-turn of next opposing attack
     stiffened: bool = False  # damage shield until end of next opposing turn
     poisoned: bool = False  # independent of Asleep; can coexist
+    retreat_locked: bool = False  # Splash of Darkness; expires at the end of the affected turn
     burned: bool = False  # independent of Poison and Asleep; never stacks with itself
 
     @property
     def has_special_condition(self) -> bool:
         return bool(self.status or self.poisoned or self.burned)
+
+    @property
+    def can_attack(self) -> bool:
+        return self.status not in ('asleep', 'paralyzed')
+
+    @property
+    def can_retreat(self) -> bool:
+        return self.can_attack and not self.retreat_locked
 
     def clear_special_conditions(self):
         self.status = ''
@@ -89,11 +102,17 @@ class InPlay:
         self.mirror_shot_pending = False
         self.cursed_jewel_turn = -1
         self.stiffened = False
+        self.retreat_locked = False
 
     @property
     def max_hp(self) -> int:
-        """Giant Cape increases maximum HP; its removal can cause a KO."""
-        return self.card.hp + (20 if self.tool and self.tool.effect == 'giant_cape' else 0)
+        """HP-boosting Tools may stop applying after removal or evolution."""
+        if self.tool is not None:
+            if self.tool.effect == 'giant_cape':
+                return self.card.hp + 20
+            if self.tool.effect == 'elegant_cape' and self.card.stage == 1:
+                return self.card.hp + 30
+        return self.card.hp
 
 
 @dataclass
@@ -114,6 +133,7 @@ class Player:
     stadium_action_used: bool = False
     energy_discard: Counter = field(default_factory=Counter)
     eevee_attack_bonus: int = 0  # Eevee Bag; reset at owner's next turn
+    clemont_damage_bonus: int = 0  # sums once per Backpack played this turn
     trainer_locked: bool = False  # Labyrinth of Shadows; expires after affected player's turn
 
     def playable_hand(self) -> list[Card]:
@@ -243,7 +263,7 @@ class Battle:
         elif trigger_bench_ability and card.ability != 'legendary_drive':
             raise RuleError('No triggered bench ability on this Pokémon')
 
-    def evolve(self, target: InPlay, evolution: Card):
+    def evolve(self, target: InPlay, evolution: Card, *, trigger_duplication: bool = True):
         i = self.current
         self._require_action(i)
         p = self.players[i]
@@ -266,10 +286,19 @@ class Battle:
         if target.damage >= target.max_hp:
             self._damage_target(i, target, 0, 1-i, source=f'Evolution HP change: {evolution.name}')
             return
+        # Directly bench the drawn Stage 1; it is not played from hand, does
+        # not bring a Froakie, and does not trigger another evolution ability.
+        if evolution.ability == 'sudden_duplication' and trigger_duplication and len(p.bench) < 3:
+            candidates = [idx for idx, card in enumerate(p.deck)
+                          if card.kind == 'pokemon' and card.name == 'Frogadier' and card.stage == 1]
+            if candidates:
+                clone = p.deck.pop(self.rng.choice(candidates))
+                p.bench.append(InPlay(clone, entered_at=self.turn))
+                self.log.append(f'P{i} Sudden Duplication: benches {clone.name} ({clone.id}) from deck')
         # Ignition triggers only when Charmeleon is played from hand to evolve.
         # It is separate from the regular once-per-turn Energy attachment.
         if (evolution.ability == 'ignition' and p.energy_types == ('fire',)
-                and p.active and p.active.card.element == 'fire'):
+                and p.active and p.active.card.has_type('fire')):
             self._zone_attach(i, p.active, 'fire', 'Charmeleon — Ignition')
 
     def rare_candy(self, candy: Card, target: InPlay, evolution: Card, line_map: dict[str, str]):
@@ -316,7 +345,8 @@ class Battle:
         self._zone_attach(i, target, energy, 'manual energy')
 
     @staticmethod
-    def attack_damage_after_tool(pokemon: InPlay, amount: int, attacker_card: Card | None = None) -> int:
+    def attack_damage_after_tool(pokemon: InPlay, amount: int, attacker_card: Card | None = None,
+                                 *, effective_retreat: int | None = None) -> int:
         """Apply damage defenses to opposing attacks, not abilities, Checkup or recoil."""
         if (attacker_card is not None and attacker_card.name.casefold().endswith(' ex')
                 and pokemon.card.ability == 'safeguard_ex'):
@@ -326,7 +356,28 @@ class Battle:
             amount = max(0, amount - 20)
         if (pokemon.card.ability == 'fur_coat' or pokemon.stiffened) and attacker_card is not None:
             amount = max(0, amount - 20 * (int(pokemon.card.ability == 'fur_coat') + int(pokemon.stiffened)))
+        if (attacker_card is not None and pokemon.tool and pokemon.tool.effect == 'heavy_helmet'
+                and (pokemon.card.retreat if effective_retreat is None else effective_retreat) >= 3):
+            amount = max(0, amount - 20)
         return amount
+
+    def _attack_damage_to(self, victim: int, pokemon: InPlay, amount: int,
+                          attacker_card: Card | None) -> int:
+        if not (pokemon.tool and pokemon.tool.effect == 'heavy_helmet'):
+            return self.attack_damage_after_tool(pokemon, amount, attacker_card)
+        owner = self.players[victim]
+        # Active-only retreat modifiers (e.g. Villainous Delivery and X Speed)
+        # do not change the bench Pokémon's cost.
+        discount = owner.retreat_discount if victim == self.current else 0
+        effective = (self.retreat_cost(pokemon, owner.bench, discount)
+                     if pokemon is owner.active else self.retreat_cost(pokemon, []))
+        result = self.attack_damage_after_tool(pokemon, amount, attacker_card,
+                                               effective_retreat=effective)
+        if effective >= 3:
+            raw = self.attack_damage_after_tool(pokemon, amount, attacker_card, effective_retreat=0)
+            if raw > result:
+                self.log.append(f'P{victim} Heavy Helmet: prevents {raw-result} attack damage to {pokemon.card.name}')
+        return result
 
     def _damage_target(self, victim: int, pokemon: InPlay | None, amount: int,
                        scorer: int, source: str, attack_damage=False):
@@ -337,7 +388,7 @@ class Battle:
         if pokemon is None or self.finished or amount < 0:
             return
         if attack_damage and victim != scorer:
-            amount = self.attack_damage_after_tool(pokemon, amount, self.players[scorer].active.card if self.players[scorer].active else None)
+            amount = self._attack_damage_to(victim, pokemon, amount, self.players[scorer].active.card if self.players[scorer].active else None)
         pokemon.damage += amount
         self.log.append(f'{source}: {amount} damage to P{victim} {pokemon.card.name}')
         if pokemon.damage >= pokemon.max_hp:
@@ -373,12 +424,24 @@ class Battle:
         if effect == 'wash_out':
             # The printed ability is repeatable, not once per turn. The target
             # is the own Benched Water Pokémon donating ONE Water Energy.
-            if (not own.active or own.active.card.element != 'water' or target not in own.bench
-                    or target.card.element != 'water' or 'water' not in target.energy):
+            if (not own.active or not own.active.card.has_type('water') or target not in own.bench
+                    or not target.card.has_type('water') or 'water' not in target.energy):
                 raise RuleError('Wash Out needs Benched Water donor and Active Water recipient')
             target.energy.remove('water')
             own.active.energy.append('water')  # transfer, NOT an attachment from Energy Zone
             self.log.append(f'P{i} Wash Out: Water Energy {target.card.name} -> {own.active.card.name}')
+        elif effect == 'shifting_stream':
+            if not own.active or not own.active.card.has_type('water'):
+                raise RuleError('Shifting Stream requires an Active Water Pokémon')
+            slot = next((idx for idx, mon in enumerate(own.bench) if mon is target), None)
+            if slot is None:
+                raise RuleError('Shifting Stream requires a target on your Bench')
+            old = own.active
+            old.clear_active_effects()
+            own.active = own.bench.pop(slot)
+            own.bench.append(old)
+            pokemon.ability_used_turn = self.turn
+            self.log.append(f'P{i} Shifting Stream: {old.card.name} -> {target.card.name}')
         elif effect == 'dark_chase':
             if pokemon is not own.active or not other.active:
                 raise RuleError('Dark Chase requires your Active Umbreon ex')
@@ -408,7 +471,7 @@ class Battle:
             self._zone_attach(i, pokemon, 'lightning', 'Magneton — Volt Charge')
         elif effect == 'electrocreation':
             if (own.energy_types != ('lightning',) or not own.active
-                    or own.active.card.element != 'lightning'):
+                    or not own.active.card.has_type('lightning')):
                 raise RuleError('Electrocreation requires Active Lightning Pokémon and Lightning Energy Zone')
             if target is not None and target is not own.active:
                 raise RuleError('Electrocreation only targets your Active Pokémon')
@@ -416,7 +479,7 @@ class Battle:
             self._zone_attach(i, own.active, 'lightning', 'Electrocreation')
         elif effect == 'ice_maker':
             if (own.energy_types != ('water',) or not own.active
-                    or own.active.card.element != 'water'):
+                    or not own.active.card.has_type('water')):
                 raise RuleError('Ice Maker requires Active Water Pokémon and Water Energy Zone')
             pokemon.ability_used_turn = self.turn
             self._zone_attach(i, own.active, 'water', 'Baxcalibur — Ice Maker')
@@ -438,7 +501,7 @@ class Battle:
                 target not in p.all_in_play() or target.tool is not None):
             raise RuleError('Illegal Pokémon Tool attachment')
         if tool.effect not in ('lucky_egg', 'deceptive_needle',
-                               'giant_cape', 'eviolite', 'inflatable_boat', 'small_balloon', 'light_ball'):
+                               'giant_cape', 'eviolite', 'inflatable_boat', 'small_balloon', 'light_ball', 'heavy_helmet', 'elegant_cape'):
             raise UnsupportedEffect('Pokémon Tool effect has no handler')
         p.hand.remove(tool)
         target.tool = tool
@@ -450,7 +513,7 @@ class Battle:
         p = self.players[i]
         if (p.trainer_locked or card.kind != 'stadium' or card not in p.hand or p.stadium_used
                 or (self.stadium and self.stadium.name == card.name)
-                or card.effect not in ('training_area', 'rainbow_cave', 'hiking_trail')):
+                or card.effect not in ('training_area', 'rainbow_cave', 'hiking_trail', 'soothing_shore')):
             raise RuleError('Illegal Stadium card play')
         previous = self.stadium
         p.hand.remove(card)
@@ -483,7 +546,11 @@ class Battle:
             raise RuleError('Item cards locked by Jingly Noise')
         if p.supporter_used and card.kind == 'supporter':
             raise RuleError('Supporter already used')
-        if card.effect == 'dawn_move_energy':
+        if card.effect == 'clemonts_backpack':
+            p.hand.remove(card)
+            p.clemont_damage_bonus += 20
+            self.log.append(f"P{i} Clemont's Backpack: Magneton/Heliolisk +{p.clemont_damage_bonus} attack damage this turn")
+        elif card.effect == 'dawn_move_energy':
             if p.active is None or not any(target is mon for mon in p.bench) or not target.energy:
                 raise RuleError('Dawn requires an own Benched Pokémon with Energy')
             energy = option if option is not None else target.energy[0]
@@ -497,9 +564,9 @@ class Battle:
             if p.energy_types != ('water',):
                 raise RuleError('Misty requires Water Energy in Energy Zone')
             if target is None:
-                target = p.active if p.active and p.active.card.element == 'water' else next(
-                    (x for x in p.bench if x.card.element == 'water'), None)
-            if target not in p.all_in_play() or target.card.element != 'water':
+                target = p.active if p.active and p.active.card.has_type('water') else next(
+                    (x for x in p.bench if x.card.has_type('water')), None)
+            if target not in p.all_in_play() or not target.card.has_type('water'):
                 raise RuleError('Misty target must be an own Water Pokémon')
             p.hand.remove(card)
             heads = 0
@@ -653,7 +720,7 @@ class Battle:
                             f'({len(returned)} Pokémon card(s)) into deck; '
                             f'discards {len(target.energy)} Energy')
         elif card.effect == 'flame_patch':
-            if (not p.active or p.active.card.element != 'fire'
+            if (not p.active or not p.active.card.has_type('fire')
                     or p.energy_discard['fire'] <= 0):
                 raise RuleError('Flame Patch requires Active Fire Pokémon and discarded Fire Energy')
             p.hand.remove(card)
@@ -669,6 +736,16 @@ class Battle:
             self.rng.shuffle(p.deck)
             self.draw(i, opponent_hand)
             self.log.append(f'P{i} Copycat: shuffles {shuffled_count} hand cards, draws {len(p.hand)} (opponent had {opponent_hand})')
+        elif card.effect == 'lillie':
+            eligible = [mon for mon in p.all_in_play() if mon.card.stage == 2 and mon.damage > 0]
+            if target is None:
+                target = max(eligible, key=lambda mon: (min(60, mon.damage), mon is p.active), default=None)
+            if not any(target is mon for mon in eligible):
+                raise RuleError('Lillie requires a damaged Stage 2 Pokémon')
+            healed = min(60, target.damage)
+            target.damage -= healed
+            p.hand.remove(card)
+            self.log.append(f'P{i} Lillie: heals {healed} from {target.card.name}')
         elif card.effect == 'center_lady':
             candidates = p.all_in_play()
             if target is None:
@@ -786,17 +863,17 @@ class Battle:
 
     @staticmethod
     def retreat_cost(mon: InPlay, bench: list[InPlay], discount: int = 0) -> int:
-        boat = bool(mon.tool and mon.tool.effect == 'inflatable_boat' and mon.card.element == 'water')
+        boat = bool(mon.tool and mon.tool.effect == 'inflatable_boat' and mon.card.has_type('water'))
         balloon = bool(mon.tool and mon.tool.effect == 'small_balloon' and mon.card.stage == 0)
         villainous = (sum(other.card.ability == 'villainous_delivery' for other in bench)
-                      if mon.card.element == 'darkness' else 0)
+                      if mon.card.has_type('darkness') else 0)
         return max(0, mon.card.retreat - discount - int(boat) - int(balloon) - villainous)
 
     def retreat(self, incoming: InPlay):
         i = self.current
         self._require_action(i)
         p = self.players[i]
-        if p.retreated or not p.active or incoming not in p.bench or p.active.status == 'asleep':
+        if p.retreated or not p.active or incoming not in p.bench or not p.active.can_retreat:
             raise RuleError('Illegal retreat')
         undiscounted = self.retreat_cost(p.active, [], p.retreat_discount)
         need = self.retreat_cost(p.active, p.bench, p.retreat_discount)
@@ -829,6 +906,58 @@ class Battle:
             return damage + 30
         return damage
 
+    def _resolve_dragonite_charge(self, i: int, attack: Attack, target: InPlay | None):
+        me, them = self.players[i], self.players[1-i]
+        if attack.effect == 'skys_blessing':
+            if target is not None:
+                raise RuleError("Sky's Blessing can only power the attacker")
+            target = me.active
+            energy = ('water', 'lightning')
+        else:
+            eligible = [mon for mon in me.bench if mon.card.stage == 0]
+            if target is not None and all(target is not mon for mon in eligible):
+                raise RuleError('Energy Toss requires an own Benched Basic Pokémon')
+            energy = ('lightning',) if attack.effect == 'crackly_toss' else ('water',)
+            if target is None:
+                # Practical deterministic default: fuel the Dratini line,
+                # preferring a recipient that still lacks the specified type.
+                target = max(eligible, default=None, key=lambda mon: (
+                    mon.card.name == 'Dratini', energy[0] not in mon.energy,
+                    len(mon.energy), mon.max_hp - mon.damage))
+        self.log.append(f'P{i} {me.active.card.name} uses {attack.name}, 0 damage to P{1-i} Active {them.active.card.name}')
+        if target is not None:
+            for kind in energy:
+                # These cards explicitly generate the printed energy type(s),
+                # not the normal manually available type of the Energy Zone.
+                self._zone_attach(i, target, kind, attack.name)
+
+    def _resolve_meteor(self, i: int, attack: Attack):
+        me, them = self.players[i], self.players[1-i]
+        board = them.all_in_play()
+        rolls, unit = (4, 50) if attack.effect == 'draco_meteor' else (1, 250)
+        # Take all selections from the same unchanged board, with replacement.
+        # Resolve one damage amount per Pokémon, then KO the entire group.
+        counts = Counter(self.rng.choice(range(len(board))) for _ in range(rolls))
+        active_damage = 0
+        hits = []
+        for index, mon in enumerate(board):
+            times = counts[index]
+            if not times:
+                continue
+            amount = times * unit
+            if index == 0 and me.active.card.has_type(mon.card.weakness):
+                amount += 20
+            amount = self._attack_damage_to(1-i, mon, amount, me.active.card)
+            mon.damage += amount
+            hits.append((index, mon, times, amount))
+            if index == 0:
+                active_damage = amount
+        self.log.append(f'P{i} {me.active.card.name} uses {attack.name}, {active_damage} damage to P{1-i} Active {them.active.card.name}')
+        for index, mon, times, amount in hits:
+            spot = 'Active' if index == 0 else 'Bench'
+            self.log.append(f'P{i} {attack.name}: {times} selection(s), {amount} damage to P{1-i} {spot} {mon.card.name}')
+            self._resolve_cursed_jewel(mon, me.active, amount)
+
     def _resolve_cursed_jewel(self, defender: InPlay, attacker: InPlay, damage: int):
         # This is retaliation from a lingering effect, not another attack.
         if damage > 0 and defender.cursed_jewel_turn == self.turn:
@@ -843,8 +972,8 @@ class Battle:
         me, them = self.players[i], self.players[1-i]
         if not me.active or not them.active or selected not in me.active.card.attacks:
             raise RuleError('Illegal attack')
-        if me.active.status == 'asleep':
-            raise RuleError('An Asleep Pokémon cannot attack')
+        if not me.active.can_attack:
+            raise RuleError(f'An {me.active.status.capitalize()} Pokémon cannot attack')
         if not self.can_pay_energy(me.active, selected):
             raise RuleError('Attack energy cost unpaid')
         if me.active.mirror_shot_pending:
@@ -862,10 +991,24 @@ class Battle:
                  'lightning_each_plus_20','basic_plus_50','discard_all_self_energy',
                  'draw_1','zone_water_to_two_bench','cursed_jewel',
                  'zone_lightning_to_self','discard_2_lightning','snipe_10_bench',
-                 'lightning_board_4_plus_70','evolution_plus_80','search_colorless_1','bench_only_30',
-                 'astonish_shuffle','poison_and_sleep','trainer_lock_next_turn','stiffen','discard_fire_1_burn','burn_if_stadium')
-        if selected.effect not in valid:
+                 'lightning_board_4_plus_70','evolution_plus_80','search_colorless_1','bench_only_30','bench_only_50',
+                 'astonish_shuffle','poison_and_sleep','trainer_lock_next_turn','stiffen','discard_fire_1_burn','burn_if_stadium','lock_retreat','discard_grass_1_poison','two_coins_30_each',
+                 'coin_paralyze','snipe_all_bench_10','own_point_bonus_30','amass_fighting_2','crushing_rampage')
+        dragonite_effects = ('crackly_toss', 'splashy_toss', 'skys_blessing', 'draco_meteor', 'draconic_meteor')
+        if selected.effect not in valid + dragonite_effects:
             raise UnsupportedEffect('Attack effect requires handler')
+        if selected.effect in dragonite_effects:
+            if bench_targets is not None:
+                raise RuleError('Bench targets only supported for Oceanic Gift')
+            if selected.effect in ('draco_meteor', 'draconic_meteor'):
+                if target is not None:
+                    raise RuleError('Meteor targets are random')
+                self._resolve_meteor(i, selected)
+            else:
+                self._resolve_dragonite_charge(i, selected, target)
+            self._resolve_attack_knockouts()
+            self.end_turn()
+            return
         if selected.effect == 'water_snipe_130_discard':
             if target is None:
                 target = min(them.all_in_play(), key=lambda x:(x.max_hp-x.damage, x.card.points))
@@ -876,17 +1019,17 @@ class Battle:
             me.active.energy = [e for e in me.active.energy if e != 'water']
             self.log.append(f'P{i} {me.active.card.name} Diving Icicles: discards {count} Water Energy')
             amount = 130
-            if target is them.active and target.card.weakness == me.active.card.element:
+            if target is them.active and me.active.card.has_type(target.card.weakness):
                 amount += 20
             # Damage to an attacker-selected Pokémon; Bench does not take Weakness.
-            amount = self.attack_damage_after_tool(target, amount, me.active.card)
+            amount = self._attack_damage_to(1-i, target, amount, me.active.card)
             target.damage += amount
             self.log.append(f'P{i} Diving Icicles: {amount} damage to P{1-i} {target.card.name}')
             self._resolve_cursed_jewel(target, me.active, amount)
             self._resolve_attack_knockouts()
             self.end_turn()
             return
-        if target is not None and (selected.effect not in ('snipe_10_bench', 'bench_only_30')
+        if target is not None and (selected.effect not in ('snipe_10_bench', 'snipe_20_bench', 'bench_only_30', 'bench_only_50')
                 or not any(target is mon for mon in them.bench)):
             raise RuleError('Explicit target must be an opposing Benched Pokémon for this attack')
         if selected.effect == 'zone_lightning_to_self' and me.energy_types != ('lightning',):
@@ -914,7 +1057,7 @@ class Battle:
             return
         # These attacks do not damage the opposing Active. Resolve them before
         # direct damage modifiers so e.g. Eevee Bag cannot invent Active damage.
-        if selected.effect in ('search_colorless_1', 'bench_only_30', 'astonish_shuffle'):
+        if selected.effect in ('search_colorless_1', 'bench_only_30', 'bench_only_50', 'astonish_shuffle'):
             self.log.append(f'P{i} {me.active.card.name} uses {selected.name}, 0 damage to P{1-i} Active {them.active.card.name}')
             if selected.effect == 'astonish_shuffle':
                 heads = self.rng.choice((True, False))
@@ -927,23 +1070,34 @@ class Battle:
                     self.log.append(f'P{i} Astonish: {"heads (empty hand)" if heads else "tails"}')
             elif selected.effect == 'search_colorless_1':
                 eligible = [idx for idx, card in enumerate(me.deck) if card.kind == 'pokemon'
-                            and card.element == 'colorless'] if len(me.hand) < 10 else []
+                            and card.has_type('colorless')] if len(me.hand) < 10 else []
                 if eligible:
                     me.hand.append(me.deck.pop(self.rng.choice(eligible)))
                 self.log.append(f'P{i} Find a Friend: {int(bool(eligible))} Colorless Pokémon added')
             elif them.bench:
+                base = 50 if selected.effect == 'bench_only_50' else 30
+
                 def bench_hit_value(mon):
-                    damage = self.attack_damage_after_tool(mon, 30, me.active.card)
+                    damage = self.attack_damage_after_tool(mon, base, me.active.card)
                     remaining = mon.max_hp - mon.damage
                     return (mon.card.points if damage >= remaining else 0, min(damage, remaining), -remaining)
                 victim = target if target is not None else max(them.bench, key=bench_hit_value)
-                amount = self.attack_damage_after_tool(victim, 30, me.active.card)
+                amount = self._attack_damage_to(1-i, victim, base, me.active.card)
                 victim.damage += amount
                 self.log.append(f'P{i} {selected.name}: {amount} damage to P{1-i} Bench {victim.card.name}')
             self._resolve_attack_knockouts()
             self.end_turn()
             return
         damage = selected.damage
+        clemont_bonus = (me.clemont_damage_bonus
+                         if me.active.card.name in ('Magneton', 'Heliolisk') else 0)
+        if selected.effect == 'own_point_bonus_30':
+            damage += 30 * me.points
+            self.log.append(f'P{i} Lightning Accelerator: +{30 * me.points} from {me.points} point(s)')
+        if selected.effect == 'two_coins_30_each':
+            heads = sum(self.rng.choice((True, False)) for _ in range(2))
+            damage = 30 * heads
+            self.log.append(f'P{i} Double Headbutt: {heads} heads out of 2')
         if selected.effect == 'coin_bonus_30':
             heads = self.rng.choice((True, False))
             self.log.append(f'P{i} coin flip: {"heads" if heads else "tails"}')
@@ -974,13 +1128,15 @@ class Battle:
                 and sum(mon.energy.count('lightning') for mon in me.all_in_play()) >= 4):
             damage += 70
             self.log.append(f'P{i} High-Voltage Cannon: +70 with 4+ Lightning Energy in play')
+        if damage > 0:
+            damage += clemont_bonus
         adjusted = self.light_ball_damage(me.active, damage)
         if adjusted > damage:
             self.log.append(f'P{i} Light Ball: +30 damage to opposing Active')
         damage = adjusted
-        if damage > 0 and them.active.card.weakness == me.active.card.element:
+        if damage > 0 and me.active.card.has_type(them.active.card.weakness):
             damage += 20
-        damage = self.attack_damage_after_tool(them.active, damage, me.active.card)
+        damage = self._attack_damage_to(1-i, them.active, damage, me.active.card)
         them.active.damage += damage
         self.log.append(f'P{i} {me.active.card.name} uses {selected.name}, {damage} damage to P{1-i} Active {them.active.card.name}')
         if selected.effect == 'stiffen':
@@ -991,11 +1147,23 @@ class Battle:
         self._resolve_cursed_jewel(them.active, me.active, damage)
         if selected.effect == 'item_lock_next_turn':
             them.item_locked = True
+        if selected.effect == 'coin_paralyze':
+            heads = self.rng.choice((True, False))
+            self.log.append(f'P{i} Thunder Shock: {"heads" if heads else "tails"}')
+            if heads:
+                them.active.status = 'paralyzed'
+                self.log.append(f'P{i} Thunder Shock: P{1-i} {them.active.card.name} now Paralyzed')
         if selected.effect in ('sleep_active', 'poison_and_sleep'):
             them.active.status = 'asleep'
         if selected.effect == 'poison_and_sleep':
             them.active.poisoned = True
             self.log.append(f'P{i} Twilight Poison: P{1-i} {them.active.card.name} now Poisoned and Asleep')
+        if selected.effect == 'discard_grass_1_poison':
+            # The exact GG cost guarantees one Grass attachment can be discarded.
+            me.active.energy.remove('grass')
+            me.energy_discard['grass'] += 1
+            them.active.poisoned = True
+            self.log.append(f'P{i} Terminating Tail: discards 1 Grass Energy; P{1-i} {them.active.card.name} now Poisoned')
         if selected.effect == 'discard_fire_1_burn':
             # The exact RR cost guarantees the presence of Fire Energy.
             me.active.energy.remove('fire')
@@ -1008,6 +1176,9 @@ class Battle:
         if selected.effect == 'trainer_lock_next_turn':
             them.trainer_locked = True
             self.log.append(f'P{i} Labyrinth of Shadows: locks P{1-i} Trainer cards next turn')
+        if selected.effect == 'lock_retreat':
+            them.active.retreat_locked = True
+            self.log.append(f'P{i} Splash of Darkness: {them.active.card.name} cannot retreat next turn')
         if selected.effect == 'mirror_shot':
             them.active.mirror_shot_pending = True
         if selected.effect == 'discard_opponent_supporter':
@@ -1016,6 +1187,15 @@ class Battle:
                 chosen = supporters[0]  # deterministic baseline choice, not optimal
                 them.hand.remove(chosen)
                 self.log.append(f'Mega Absol ex discards opposing Supporter: {chosen.name}')
+        if selected.effect == 'amass_fighting_2':
+            # Card specifies the granted type; it does not change the regular
+            # Energy Zone or replace its turn's generated Energy.
+            for _ in range(2):
+                self._zone_attach(i, me.active, 'fighting', 'Amass')
+        if selected.effect == 'crushing_rampage':
+            discarded = [me.deck.pop().name for _ in range(min(2, len(me.deck)))]
+            self.log.append(f'P{i} Crushing Rampage: discards {len(discarded)} from deck'
+                            + (': ' + ', '.join(discarded) if discarded else ''))
         if selected.effect == 'zone_lightning_to_self':
             self._zone_attach(i, me.active, 'lightning', 'Charge')
         if selected.effect == 'draw_1':
@@ -1041,17 +1221,26 @@ class Battle:
         # Resolve *all* attack damage before checking KOs. Pocket treats KOs
         # from the same attack (including recoil and Bench damage) together;
         # stopping after a single first KO produced impossible survivors.
+        if selected.effect == 'snipe_all_bench_10':
+            for victim in them.bench:
+                amount = self._attack_damage_to(1-i, victim, 10 + clemont_bonus, me.active.card)
+                victim.damage += amount
+                self.log.append(f'P{i} Electrispark: {amount} damage to P{1-i} Bench {victim.card.name}')
         if selected.effect == 'snipe_20_bench' and them.bench:
-            target = min(them.bench, key=lambda x: (x.max_hp-x.damage, x.max_hp))
-            bench_damage = self.attack_damage_after_tool(target, 20, me.active.card)
+            if target is None:
+                target = min(them.bench, key=lambda x: (x.max_hp-x.damage, x.max_hp))
+            bench_damage = self._attack_damage_to(1-i, target, 20, me.active.card)
             target.damage += bench_damage
-            self.log.append(f'Hoopa ex — Shadow Bullet: {bench_damage} damage to P{1-i} {target.card.name}')
+            if selected.name == 'Shadow Bullet':  # retain existing replay format
+                self.log.append(f'Hoopa ex — Shadow Bullet: {bench_damage} damage to P{1-i} {target.card.name}')
+            else:
+                self.log.append(f'P{i} {selected.name}: {bench_damage} damage to P{1-i} Bench {target.card.name}')
         if selected.effect == 'snipe_10_bench' and them.bench:
             if target is None:
                 target = max(them.bench, key=lambda mon: (
                     mon.card.points if mon.max_hp-mon.damage <= self.attack_damage_after_tool(mon, 10, me.active.card) else 0,
                     -(mon.max_hp-mon.damage)))
-            amount = self.attack_damage_after_tool(target, 10, me.active.card)
+            amount = self._attack_damage_to(1-i, target, 10, me.active.card)
             target.damage += amount
             self.log.append(f'P{i} Voltaic Bullet: {amount} damage to P{1-i} Bench {target.card.name}')
         if selected.effect in ('recoil_20', 'recoil_50'):
@@ -1145,7 +1334,7 @@ class Battle:
         # A Deceptive Needle attached to the current Darkness Active Pokémon
         # triggers at end of its owner's turn, even if it did not attack.
         p = self.players[self.current]
-        if (not self.finished and p.active and p.active.card.element == 'darkness'
+        if (not self.finished and p.active and p.active.card.has_type('darkness')
                 and p.active.tool and p.active.tool.effect == 'deceptive_needle'):
             self._damage_target(1-self.current, self.players[1-self.current].active,
                                 10, self.current, source='Deceptive Needle')
@@ -1171,6 +1360,12 @@ class Battle:
             self.draw(self.current, max(0, 3 - before))
             if len(p.hand) > before:
                 self.log.append(f'P{self.current} Hiking Trail: draws {len(p.hand)-before} card(s) to {len(p.hand)}')
+        if not self.finished and self.stadium and self.stadium.effect == 'soothing_shore':
+            for mon in p.all_in_play():
+                if 'water' in mon.energy and mon.damage > 0:
+                    healed = min(mon.damage, 20)
+                    mon.damage -= healed
+                    self.log.append(f'P{self.current} Soothing Shore: heals {healed} from {mon.card.name}')
         # Pokémon Checkup takes place between both players' turns. Snapshot
         # both Glaceon effects, Poison and Burn; resolve simultaneous
         # Checkup KOs together, never as attack damage (no Eviolite/Fur Coat).
@@ -1212,6 +1407,10 @@ class Battle:
         # Mirror Shot's restriction ends with the defending player's turn.
         for mon in self.players[self.current].all_in_play():
             mon.mirror_shot_pending = False
+            mon.retreat_locked = False
+            if mon.status == 'paralyzed':
+                mon.status = ''
+                self.log.append(f'P{self.current} recovers from Paralysis')
         # Special Conditions check between turns. Asleep gets one coin flip per
         # active affected Pokémon, even on the turn it became Asleep.
         if not self.finished:
@@ -1225,6 +1424,7 @@ class Battle:
         # A Chingling lock lasts through this player's turn only.
         self.players[self.current].item_locked = False
         self.players[self.current].trainer_locked = False
+        self.players[self.current].clemont_damage_bonus = 0
         self._in_turn = False
         self.turn += 1
         if not self.finished and self.turn >= MAX_TURNS:
@@ -1264,7 +1464,7 @@ class RuleAgent:
             damage += 60
         if attack.effect == 'coin_bonus_30':
             damage += 15  # expected value of one fair 30-damage coin flip
-        if damage > 0 and opponent.card.weakness == attacker.card.element:
+        if damage > 0 and attacker.card.has_type(opponent.card.weakness):
             damage += 20
         if opponent.stiffened:
             damage = max(0, damage - 20)
@@ -1274,16 +1474,31 @@ class RuleAgent:
             score += 100  # 130 targeted damage minus all Water Energy discarded
         if attack.effect == 'snipe_20_bench':
             score += 15  # extra damage to Bench, no weakness
+        if attack.effect == 'lock_retreat' and not ko:
+            score += 9
         if attack.effect == 'stiffen':
             score += 12
         if attack.effect == 'heal_self_30':
             score += 0.75 * min(attacker.damage, 30)
+        if attack.effect == 'amass_fighting_2':
+            score += max(3, 50 - 10*len(attacker.energy))
         if attack.effect == 'draw_1':
             score += 25
+        if attack.effect == 'discard_grass_1_poison':
+            score += 6 if not opponent.poisoned else -10
         if attack.effect == 'discard_fire_1_burn':
             score += 13 if not opponent.burned else -10
+        if attack.effect in ('crackly_toss', 'splashy_toss'):
+            score += 35 if any(mon.card.stage == 0 for mon in bench) else 0
+        if attack.effect == 'skys_blessing':
+            score += 62 if not any(Battle.can_pay_energy(attacker, a) for a in attacker.card.attacks
+                                   if a.effect in ('draco_meteor', 'draconic_meteor')) else 8
+        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+            score += 120 if attack.effect == 'draco_meteor' else 142
         if attack.effect == 'zone_water_to_two_bench':
             score += 30 * min(2,len(bench))
+        if attack.effect == 'coin_paralyze':
+            score += 10
         if attack.effect == 'sleep_active':
             score += 12
         if attack.effect == 'item_lock_next_turn':
@@ -1313,7 +1528,7 @@ class RuleAgent:
         preferred = []
         for pokemon in player.all_in_play():
             attacks = [a for a in pokemon.card.attacks
-                       if a.cost and all(t in (element, 'colorless') for t in a.cost)]
+                       if a.cost and all(t in (element, 'colorless') or t in pokemon.energy for t in a.cost)]
             pending = [a for a in attacks if len(pokemon.energy) < len(a.cost)]
             if not pending:
                 continue
@@ -1325,10 +1540,49 @@ class RuleAgent:
             preferred.append((score, pokemon))
         return max(preferred, key=lambda x:x[0])[1] if preferred else player.active
 
+    @staticmethod
+    def _elegant_cape_when_useful(battle: Battle):
+        p = battle.players[battle.current]
+        candidates = [m for m in p.all_in_play() if m.card.stage == 1 and m.tool is None]
+        cape = next((c for c in p.playable_hand() if c.effect == 'elegant_cape'), None)
+        if candidates and cape is not None:
+            # Equip after evolution. Prefer the Mega, then the upcoming attacker.
+            target = max(candidates, key=lambda m: (
+                m.card.points, m is p.active, len(m.energy), m.max_hp - m.damage))
+            battle.equip_tool(cape, target)
+
+    @staticmethod
+    def _clemonts_backpack_when_useful(battle: Battle):
+        p = battle.players[battle.current]
+        if (p.active is not None and p.active.can_attack and not p.item_locked
+                and p.active.card.name in ('Magneton', 'Heliolisk')
+                and any(battle.can_pay_energy(p.active, a) for a in p.active.card.attacks)):
+            for card in list(p.playable_hand()):
+                if card.effect == 'clemonts_backpack':
+                    battle.play_trainer(card)
+
+    def _shifting_stream_when_useful(self, battle: Battle):
+        p, foe = battle.players[battle.current], battle.players[1-battle.current]
+        if not p.active or not p.active.card.has_type('water') or not p.bench or not foe.active:
+            return
+        user = next((m for m in p.all_in_play() if m.card.ability == 'shifting_stream'
+                     and m.ability_used_turn != battle.turn), None)
+        if user is None:
+            return
+        def value(mon):
+            if not mon.can_attack:
+                return 0
+            projected_bench = p.bench if mon is p.active else [m for m in p.bench if m is not mon] + [p.active]
+            return max((self.attack_utility(mon, foe.active, projected_bench, atk)
+                        for atk in mon.card.attacks if battle.can_pay_energy(mon, atk)), default=0)
+        chosen = max(p.bench, key=value)
+        if value(chosen) > value(p.active) + 8:
+            battle.use_ability(user, chosen)
+
     def _dark_chase_when_useful(self, battle: Battle):
         p, foe = battle.players[battle.current], battle.players[1-battle.current]
         if (not p.active or not foe.active or p.active.card.ability != 'dark_chase'
-                or p.active.ability_used_turn == battle.turn or p.active.status == 'asleep'):
+                or p.active.ability_used_turn == battle.turn or not p.active.can_attack):
             return
         attackers = [atk for atk in p.active.card.attacks if battle.can_pay_energy(p.active, atk)]
         wounded = [mon for mon in foe.bench if mon.damage > 0]
@@ -1343,7 +1597,7 @@ class RuleAgent:
     @staticmethod
     def _dawn_when_useful(battle: Battle):
         p = battle.players[battle.current]
-        if p.supporter_used or not p.active or p.active.status == 'asleep':
+        if p.supporter_used or not p.active or not p.active.can_attack:
             return
         dawn = next((card for card in p.playable_hand() if card.effect == 'dawn_move_energy'), None)
         if dawn is None:
@@ -1382,8 +1636,10 @@ class RuleAgent:
             if c.effect == 'field_blower' and not p.item_locked and any(x.tool for x in battle.players[1-i].all_in_play()):
                 battle.play_trainer(c)
         for tool in [c for c in list(p.playable_hand()) if c.kind=='tool']:
-            target = p.active if p.active and p.active.tool is None else next(
-                (x for x in p.bench if x.tool is None), None)
+            candidates = [m for m in p.all_in_play() if m.tool is None]
+            if tool.effect == 'heavy_helmet':
+                candidates = [m for m in candidates if m.card.retreat >= 3]
+            target = candidates[0] if candidates else None
             if target:
                 battle.equip_tool(tool,target)
         # Candy first, if the corresponding Stage 1 -> Basic lineage is known.
@@ -1415,7 +1671,7 @@ class RuleAgent:
         # as Energy-Zone attachment (Flame Aura must NOT activate).
         for c in list(p.playable_hand()):
             if (c.effect == 'flame_patch' and not p.item_locked and p.active
-                    and p.active.card.element == 'fire' and p.energy_discard['fire'] > 0):
+                    and p.active.card.has_type('fire') and p.energy_discard['fire'] > 0):
                 battle.play_trainer(c)
         for tool in [c for c in p.playable_hand() if c.effect == 'light_ball']:
             target = next((m for m in p.all_in_play() if m.card.name == 'Pikachu ex' and not m.tool), None)
@@ -1423,10 +1679,10 @@ class RuleAgent:
                 battle.equip_tool(tool, target)
         # Water-transfer abilities are repeatable; use public bench energy to
         # bring the Active closer to a legal attack before manual attachment.
-        if p.active and p.active.card.element=='water' and any(
+        if p.active and p.active.card.has_type('water') and any(
                 mon.card.ability == 'wash_out' for mon in p.all_in_play()):
             for _ in range(sum(mon.energy.count('water') for mon in p.bench)):
-                candidates = [mon for mon in p.bench if mon.card.element=='water'
+                candidates = [mon for mon in p.bench if mon.card.has_type('water')
                               and 'water' in mon.energy]
                 if not candidates or any(battle.can_pay_energy(p.active,atk)
                                           for atk in p.active.card.attacks):
@@ -1450,10 +1706,10 @@ class RuleAgent:
             elif (pokemon.card.ability == 'volt_charge' and p.energy_types == ('lightning',)):
                 battle.use_ability(pokemon)
             elif (pokemon.card.ability == 'electrocreation' and p.energy_types == ('lightning',)
-                  and p.active and p.active.card.element == 'lightning'):
+                  and p.active and p.active.card.has_type('lightning')):
                 battle.use_ability(pokemon)
             elif (pokemon.card.ability == 'ice_maker' and p.energy_types == ('water',)
-                  and p.active and p.active.card.element == 'water'):
+                  and p.active and p.active.card.has_type('water')):
                 battle.use_ability(pokemon)
             elif (pokemon.card.ability == 'roar_in_unison' and p.energy_types == ('darkness',)
                   and pokemon.damage + 30 < pokemon.max_hp):
@@ -1470,7 +1726,7 @@ class RuleAgent:
         if not p.supporter_used and p.energy_types==('water',):
             misty=next((c for c in p.playable_hand() if c.effect=='misty'),None)
             if misty:
-                water=[x for x in p.all_in_play() if x.card.element=='water']
+                water=[x for x in p.all_in_play() if x.card.has_type('water')]
                 if water:
                     target=max(water,key=lambda mon:(mon is p.active,
                         max((a.damage for a in mon.card.attacks),default=0)-15*len(mon.energy)))
@@ -1531,6 +1787,11 @@ class RuleAgent:
                 battle.play_trainer(c)
                 break
         for c in list(p.playable_hand()):
+            if c.effect == 'lillie' and not p.supporter_used and any(
+                    m.card.stage == 2 and m.damage >= 30 for m in p.all_in_play()):
+                battle.play_trainer(c)
+                break
+        for c in list(p.playable_hand()):
             if c.effect == 'center_lady' and not p.supporter_used and any(x.damage >= 30 or x.has_special_condition for x in p.all_in_play()):
                 battle.play_trainer(c)
                 break
@@ -1560,11 +1821,14 @@ class RuleAgent:
                     elif (p.active in evolved and not p.eevee_attack_bonus and
                           any(battle.can_pay_energy(p.active,a) for a in p.active.card.attacks)):
                         battle.play_trainer(c,option='boost')
+        self._elegant_cape_when_useful(battle)
+        self._shifting_stream_when_useful(battle)
+        self._clemonts_backpack_when_useful(battle)
         self._dawn_when_useful(battle)
         self._dark_chase_when_useful(battle)
         if p.active:
             options = [a for a in p.active.card.attacks if battle.can_pay_energy(p.active,a)]
-            if options and p.active.status != 'asleep':
+            if options and p.active.can_attack:
                 battle.attack(max(options,key=lambda a:self.attack_utility(p.active,battle.players[1-i].active,p.bench,a)))
                 return
         battle.end_turn()
