@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import copy
 from dataclasses import replace
-from battle_engine import Attack, Battle, InPlay, Player, Card
+from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, Card
 from strategic_agent import StrategicAgentV097
 
 
@@ -34,7 +34,7 @@ class PlanningAgentV098(StrategicAgentV097):
         energy = Counter(mon.energy)
         energy[zone] += extra
         required = Counter(t for t in attack.cost if t != 'colorless')
-        return sum(energy.values()) >= len(attack.cost) and all(
+        return sum(energy.values()) >= len(attack.cost) + int(mon.stompy_jammed) and all(
             energy[t] >= count for t, count in required.items())
 
     def _known_evolution_attacks(self, mon: InPlay, player: Player):
@@ -64,13 +64,23 @@ class PlanningAgentV098(StrategicAgentV097):
         effective = min(max(0.0, dmg), remaining)
         ko = bool(dmg >= remaining and remaining > 0 and dmg > 0)
         utility = 0.9 * effective + (150 + 55 * max(0, foe.card.points - 1) if ko else 0)
-        utility += (12 if attack.effect in ('item_lock_next_turn','sleep_active') else 0)
+        if (foe.disguise_ready and attack.effect != 'water_snipe_130_discard'
+                and self.predicted_damage(attacker, replace(foe, disguise_spent=True), attack, bench_count) > 0):
+            utility += 16
+        utility += (12 if attack.effect == 'item_lock_next_turn' or
+                    (attack.effect == 'sleep_active' and getattr(foe, 'ability', foe.card.ability) != 'immunity') else 0)
+        if attack.effect == 'soothing_lullaby' and foe.ability != 'immunity' and not ko:
+            utility += 25
+        if attack.effect == 'supernatural_feather':
+            utility -= 12
         utility += (15 if attack.effect == 'snipe_20_bench' else 0)
         utility += (4 if attack.effect == 'heal_self_30' else 0)
         if attack.effect == 'sunny_wind':
             utility += 0.6 * min(20, attacker.damage)
         if attack.effect == 'water_snipe_130_discard':
             utility += 28 - 8 * attacker.energy.count('water')
+        if attack.effect in TYPED_SELF_DISCARD:
+            utility -= 14 * TYPED_SELF_DISCARD[attack.effect][1]
         if attack.effect == 'discard_2_lightning':
             utility -= 30
         if attack.effect == 'discard_all_self_energy':
@@ -213,7 +223,9 @@ class PlanningAgentV098(StrategicAgentV097):
                 future_own=[self._clone(mon) for mon in own]
                 # Reflect the attack's resource expenditure before considering
                 # the next own attachment; otherwise repeat attacks look free.
-                if attack and attack.effect == 'discard_all_self_energy':
+                if attack and attack.effect in TYPED_SELF_DISCARD:
+                    Battle.remove_typed_self_discard(future_own[active_idx].energy, attack)
+                elif attack and attack.effect == 'discard_all_self_energy':
                     future_own[active_idx].energy=[]
                 elif attack and attack.effect == 'water_snipe_130_discard':
                     future_own[active_idx].energy=[x for x in future_own[active_idx].energy
@@ -457,7 +469,8 @@ class PlanningAgentV099(PlanningAgentV098):
                 return {'score':-1e6,'current':'recuo sem energia','next':'—','risk':0,'response':'—'}
             own[0].energy=own[0].energy[retreat_cost:]
         attacks=[fixed_attack] if fixed_attack else list(active.available_attacks)
-        attacks=[a for a in attacks if self._payable(active,a) and active.can_attack]
+        attacks=[a for a in attacks if self._payable(active,a) and active.can_attack
+                 and Battle.has_attack_resources(p,a)]
         if not attacks:
             attacks=[None]
         outcomes=[]
@@ -473,7 +486,9 @@ class PlanningAgentV099(PlanningAgentV098):
             if not now_ko:
                 rivals[0].damage+=int(now_damage)
             future_own=[self._clone(mon) for mon in own]
-            if attack and attack.effect=='discard_all_self_energy':
+            if attack and attack.effect in TYPED_SELF_DISCARD:
+                Battle.remove_typed_self_discard(future_own[active_idx].energy, attack)
+            elif attack and attack.effect=='discard_all_self_energy':
                 future_own[active_idx].energy=[]
             elif attack and attack.effect=='water_snipe_130_discard':
                 future_own[active_idx].energy=[x for x in future_own[active_idx].energy if x!='water']
@@ -1110,7 +1125,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
         for mon in list(p.all_in_play()):
             if battle.finished or mon.ability_used_turn==battle.turn:
                 continue
-            ability=mon.card.ability
+            ability=mon.ability
             if ability=='water_shuriken':
                 victims=[m for m in foe.all_in_play() if not Battle.poncho_on_bench(foe, m)]
                 if not victims:
@@ -1250,9 +1265,11 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 amount = Battle.attack_damage_after_tool(mon, 10 + clemont_bonus, board[0].card)
                 remaining = mon.max_hp - mon.damage
                 value += min(amount, remaining) + (100 + 45 * mon.card.points if amount >= remaining else 0)
-        if attack.effect in ('crackly_toss', 'splashy_toss'):
+        if attack.effect in ('crackly_toss', 'splashy_toss', 'toasty_toss'):
             eligible = [m for m in board[1:] if m.card.stage == 0]
-            value += 42 if any(m.card.name == 'Dratini' for m in eligible) else 23 if eligible else 0
+            preferred = (any(m.card.has_type('fire') for m in eligible) if attack.effect == 'toasty_toss'
+                         else any(m.card.name == 'Dratini' for m in eligible))
+            value += 42 if preferred else 23 if eligible else 0
         if attack.effect in ('bench_only_30','bench_only_50') and foe_bench:
             base = 50 if attack.effect == 'bench_only_50' else 30
 
@@ -1304,6 +1321,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                     current.insert(0,active)
                 active=current[0]
                 attacks=[atk for atk in Battle.available_attacks(active, current) if self._payable(active,atk)
+                         and Battle.has_attack_resources(p,atk)
                          and active.can_attack]
                 if not attacks:
                     attacks=[None]
@@ -1346,6 +1364,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                         # The rival's shield (if any) expires after our attack.
                         rival.stiffened = False
                         rival.scorching_guard = False
+                        rival.stompy_jammed = bool(not ko and attack and attack.effect == 'stompy_jammer')
                         for harm_value,damage,reply_ko,reply_name in self._opponent_threat(
                                   reply_target,rival,len(current)-1,len(foe.bench)):
                             survivors=[self._clone(m) for m in current]
@@ -1364,6 +1383,8 @@ class PlanningAgentV0912(PlanningAgentV0911):
                                     survivors[0].energy.remove('grass')
                                 elif attack.effect=='discard_fire_1_burn':
                                     survivors[0].energy.remove('fire')
+                                elif attack.effect in TYPED_SELF_DISCARD:
+                                    Battle.remove_typed_self_discard(survivors[0].energy, attack)
                                 elif attack.effect=='discard_2_lightning':
                                     for _ in range(2):
                                         survivors[0].energy.remove('lightning')
@@ -1577,6 +1598,8 @@ class PlanningAgentV0914(PlanningAgentV09121):
             value += 22 if attack.effect == 'poison_and_sleep' else 18
         if attack.effect == 'coin_paralyze' and not ko:
             value += 12
+        if attack.effect == 'severe_gas' and not foe.poisoned:
+            value += 18
         if attack.effect == 'teary_attack' and not ko:
             value += 20
         if attack.effect == 'confuse_active' and foe.status != 'confused' and not ko:
@@ -1585,6 +1608,13 @@ class PlanningAgentV0914(PlanningAgentV09121):
             value += 36
         if attack.effect == 'search_rockruff_evolution':
             value += 24
+        if attack.effect == 'find_friend_any':
+            player = (self._context_battle.players[self._context_battle.current]
+                      if self._context_battle is not None else None)
+            if player is None or len(player.hand) < 10:
+                value += 18
+        if attack.effect == 'call_family_basic' and bench_count < 3:
+            value += 32
         if attack.effect == 'lock_retreat' and not ko:
             value += 9
         if attack.effect == 'amass_metal_1':

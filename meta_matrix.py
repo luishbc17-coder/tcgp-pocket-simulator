@@ -16,7 +16,7 @@ from batch_runner import MODE_AGENTS, run_technical_batch
 from gameplay_catalog import evolution_line_map
 from meta_decks import DECKS as REGISTERED_DECKS
 
-MAX_MATRIX_DECKS = 51
+MAX_MATRIX_DECKS = len(REGISTERED_DECKS)
 MAX_GAMES_PER_PAIR = 100
 MAX_TOTAL_MATRIX_GAMES = 2500
 
@@ -125,6 +125,19 @@ def summarize_matrix(plan: dict, pairs: list[dict]) -> dict:
     }
 
 
+def matrix_pair_slot(i: int, j: int) -> int:
+    """Keep registered pre-Torneio replay seeds and allocate new pairs safely."""
+    i, j = sorted((i, j))
+    if j < 7:
+        return i * 7 + j
+    if j < 11:
+        return 49 + i * 11 + j
+    if j < 51:
+        return 512 + i * 32 + j
+    # Unused by all historical registered pairs, fixed independently of field size.
+    return 4096 + j * (j - 1) // 2 + i
+
+
 def run_meta_matrix(presets: dict[str, dict], core: list[dict],
                     gameplay: list[dict], games_per_pair: int = 25,
                     seed: int = 20261116, agent_mode: str = 'tactical',
@@ -154,13 +167,7 @@ def run_meta_matrix(presets: dict[str, dict], core: list[dict],
         j = slugs.index(pair['right_slug'])
         # A unique stable offset for every distinct pair. Does not depend on
         # whether preceding pairs were blocked.
-        i, j = sorted((i,j))
-        # Preserve v0.9.4 seeds for the original seven decks. Adding four
-        # archetypes must not silently change the replay of an old matchup.
-        # New pairs use a disjoint offset space, independent of chosen subset.
-        slot = (i * 7 + j if j < 7 else
-                49 + i * 11 + j if j < 11 else
-                512 + i * 32 + j)
+        slot = matrix_pair_slot(i, j)
         pair_seed = seed + slot * (MAX_GAMES_PER_PAIR + 1)
         left = presets[pair['left_slug']]
         right = presets[pair['right_slug']]

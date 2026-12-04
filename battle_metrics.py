@@ -51,6 +51,11 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             'Leftovers':'leftovers_heals',
             'Protective Poncho':'protective_poncho_preventions',
             'Steel Apron':'steel_apron_condition_protections',
+            'Disguise':'disguise_activations',
+            'Soothing Lullaby':'soothing_lullaby_sleeps',
+            'Soothing Lullaby check':'soothing_lullaby_checks',
+            'Supernatural Feather':'supernatural_feather_resolutions',
+            'Immunity':'immunity_condition_protections',
             'Dede-Circuit':'dede_circuit_resolutions',
             'Shredding Claw':'shredding_claw_resolutions',
             'Cosmic Tackle':'cosmic_tackle_ability_bonuses',
@@ -103,6 +108,9 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
                 stats[int(side)]['manual_energy'] += 1
             else:
                 stats[int(side)]['effect_energy'] += 1
+                if source in ('Toasty Toss', 'Thunderclap Flash'):
+                    stats[int(side)][{'Toasty Toss': 'toasty_toss_attachments',
+                                      'Thunderclap Flash': 'thunderclap_flash_attachments'}[source]] += 1
                 if source == 'Fantasia Force':
                     stats[int(side)]['fantasia_force_attachments'] += 1
                 if source == 'Rika':
@@ -257,6 +265,12 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[int(side)][key+'_selections'] += int(count)
             stats[int(side)][key+'_'+spot.lower()+'_damage'] += int(nominal)
             continue
+        if ' — Carefree Steps: ' in event and event.startswith(('P0 ', 'P1 ')):
+            counts = stats[int(event[1])]
+            counts['carefree_steps_flips'] += 1
+            if ': heads,' in event:
+                counts['carefree_steps_preventions'] += 1
+            continue
         if event.startswith(('P0 Will: guarantees heads', 'P1 Will: guarantees heads')):
             stats[int(event[1])]['will_heads_guaranteed'] += 1
             continue
@@ -277,6 +291,12 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         if event.startswith(('P0 Chase Order: discards', 'P1 Chase Order: discards')):
             stats[int(event[1])]['chase_order_discards'] += 1
+            continue
+        if event.startswith(('P0 Clutch: ', 'P1 Clutch: ')) and event.endswith('cannot retreat next turn'):
+            stats[int(event[1])]['clutch_locks'] += 1
+            continue
+        if event.startswith(('P0 Piercing Spin: ', 'P1 Piercing Spin: ')) and ' Bench ' in event:
+            stats[int(event[1])]['piercing_spin_bench_hits'] += 1
             continue
         trainer_activity = (
             (' Mesagoza: finds ', 'mesagoza_searches'),

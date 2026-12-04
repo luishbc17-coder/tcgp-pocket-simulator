@@ -219,6 +219,12 @@ TRAINER_EFFECTS = {
     'Repel': ('repel', (
         "Switch out your opponent's Active Basic Pokémon to the Bench. (Your opponent chooses the new Active Pokémon.)",
     )),
+    'Max Repel': ('max_repel', (
+        "Switch out your opponent's Active Stage 2 Pokémon to the Bench. (Your opponent chooses the new Active Pokémon.)",
+    )),
+    "Team Rocket's Boss": ('team_rockets_boss', (
+        "Look at your opponent's hand and put any number of Basic Pokémon you find there onto your opponent's Bench.",
+    )),
     'Cyrus': ('cyrus', (
         "Switch in 1 of your opponent's Benched Pokémon that has damage on it to the Active Spot.",
     )),
@@ -230,6 +236,12 @@ TRAINER_EFFECTS = {
     )),
     'Silver': ('silver', (
         "Your opponent reveals their hand. Choose a Supporter card you find there and shuffle it into your opponent's deck.",
+    )),
+    'Budding Expeditioner': ('budding_expeditioner', (
+        'Put your Mew ex in the Active Spot into your hand.',
+    )),
+    'Leaf': ('leaf', (
+        'During this turn, the Retreat Cost of your Active Pokémon is 2 less.',
     )),
     'X Speed': ('x_speed', (
         'During this turn, the Retreat Cost of your Active Pokémon is 1 less.',
@@ -303,6 +315,33 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    if (r['name'] == 'Morpeko' and name == 'Energizer Wheel' and cost == ('darkness', 'darkness')
+            and damage == 50 and _same_text(effect,
+                'Move 2 [D] Energy from this Pokémon to 1 of your Benched Pokémon.')):
+        return Attack(name, cost, damage, 'energizer_wheel')
+    if (r['name'] == 'Jigglypuff' and name == 'Soothing Lullaby' and cost == ('psychic', 'psychic')
+            and damage == 30 and _same_text(effect,
+            "Your opponent's Active Pokémon is now Asleep. Your opponent flips 2 coins for this Special Condition, and if either of them is tails, that Pokémon is still Asleep.")):
+        return Attack(name, cost, damage, 'soothing_lullaby')
+    if (r['name'] == 'Oricorio' and name == 'Supernatural Feather' and cost == ('psychic',)
+            and damage == 50 and _same_text(effect,
+            "Discard a card from your hand. If you can't, this attack does nothing.")):
+        return Attack(name, cost, damage, 'supernatural_feather')
+    if (r['name'] == 'Sawk' and name == 'Brick Break' and cost == ('fighting',) and damage == 30
+            and _same_text(effect, "This attack's damage isn't affected by any effects on your opponent's Active Pokémon.")):
+        return Attack(name, cost, damage, 'brick_break')
+    if (r['name'] == 'Wynaut' and name == 'Stompy Jammer' and cost == () and damage == 10
+            and _same_text(effect, "During your opponent's next turn, attacks used by the Defending Pokémon cost 1 [C] more.")):
+        return Attack(name, cost, damage, 'stompy_jammer')
+    if (r['name'] == 'Gastly' and name == 'Severe Gas' and cost == ('darkness',)
+            and damage in (None,0) and _same_text(effect, "Your opponent's Active Pokémon is now Poisoned.")):
+        return Attack(name, cost, 0, 'severe_gas')
+    if (r['name'] == 'Budew' and name == 'Prickly Powder' and not cost and damage == 10
+            and _same_text(effect, 'The Defending Pokémon loses all Abilities. This effect lasts until the Defending Pokémon leaves the Active Spot.')):
+        return Attack(name, cost, damage, 'prickly_powder')
+    if (r['name'] == 'Crabominable ex' and name == 'Insatiable Striking' and cost == ('water',)
+            and damage == 40 and _same_text(effect, "During your next turn, this Pokémon's Insatiable Striking attack does +40 damage.")):
+        return Attack(name, cost, damage, 'insatiable_striking')
     if (r['name'] == 'Dratini' and name == 'Tail Strike' and cost == ('colorless',)
             and damage == 10 and _same_text(effect,
             'Flip a coin. If heads, this attack does 20 more damage.')):
@@ -346,8 +385,9 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if (r['name'] == 'Rockruff' and name == 'Signs of Evolution' and cost == ('fighting',)
             and damage in (None,0) and _same_text(effect, 'Put a random card that evolves from Rockruff from your deck into your hand.')):
         return Attack(name, cost, 0, 'search_rockruff_evolution')
-    if (r['name'] == 'Mega Greninja ex' and name == 'Splash of Darkness' and damage == 100
-            and cost == ('water', 'water') and _same_text(effect,
+    if ((r['name'], name, cost, damage) in (
+            ('Mega Greninja ex', 'Splash of Darkness', ('water', 'water'), 100),
+            ('Druddigon', 'Clutch', ('colorless', 'colorless'), 40)) and _same_text(effect,
             "During your opponent's next turn, the Defending Pokémon can't retreat.")):
         return Attack(name, cost, damage, 'lock_retreat')
     rabbit = {'Scorbunny': (('colorless',),20), 'Buneary': (('colorless',),20),
@@ -443,9 +483,12 @@ def _recognize_attack(r: dict, raw_attack: dict):
             'This attack does 30 more damage for each point you have gotten.')):
         return Attack(name, cost, damage, 'own_point_bonus_30')
     if ((r['name'], name, cost) in (
-            ('Pichu', 'Crackly Toss', ()), ('Mantyke', 'Splashy Toss', ()))
+            ('Pichu', 'Crackly Toss', ()), ('Mantyke', 'Splashy Toss', ()),
+            ('Magby', 'Toasty Toss', ()))
             and damage in (None, 0)):
-        symbol, handler = ('L', 'crackly_toss') if name == 'Crackly Toss' else ('W', 'splashy_toss')
+        symbol, handler = {'Crackly Toss': ('L', 'crackly_toss'),
+                           'Splashy Toss': ('W', 'splashy_toss'),
+                           'Toasty Toss': ('R', 'toasty_toss')}[name]
         if _same_text(effect, f'Take a [{symbol}] Energy from your Energy Zone and attach it to 1 of your Benched Basic Pokémon.'):
             return Attack(name, cost, 0, handler)
     if (r['name'] == 'Dragonair' and cost == ('colorless',)
@@ -504,7 +547,9 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage == 130 and _same_text(effect,
             "Discard a [G] Energy from this Pokémon. Your opponent's Active Pokémon is now Poisoned.")):
         return Attack(name, cost, damage, 'discard_grass_1_poison')
-    if (r['name'] == 'Pheromosa' and name == 'Jump Blues' and cost == ('grass',)
+    if ((r['name'], name, cost) in (
+            ('Pheromosa', 'Jump Blues', ('grass',)),
+            ('Hitmontop', 'Piercing Spin', ('fighting',)))
             and damage == 20 and _same_text(effect,
             "This attack also does 20 damage to 1 of your opponent's Benched Pokémon.")):
         return Attack(name, cost, damage, 'snipe_20_bench')
@@ -524,6 +569,14 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage in (None, 0) and _same_text(effect,
             'Flip a coin. If heads, your opponent reveals a random card from their hand and shuffles it into their deck.')):
         return Attack(name, cost, 0, 'astonish_shuffle')
+    if (r['name'] == 'Swablu' and name == 'Find a Friend' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Put a random Pokémon from your deck into your hand.')):
+        return Attack(name, cost, 0, 'find_friend_any')
+    if (r['name'] == 'Combee' and name == 'Call for Family' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Put 1 random Basic Pokémon from your deck onto your Bench.')):
+        return Attack(name, cost, 0, 'call_family_basic')
     if (r['name'] == 'Pidgey' and name == 'Find a Friend' and cost == ('colorless',)
             and damage in (None, 0) and _same_text(effect,
             'Put 1 random [C] Pokémon from your deck into your hand.')):
@@ -541,7 +594,8 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and cost == ('darkness', 'colorless') and _same_text(effect,
             "During your opponent's next turn, if this Pokémon is damaged by an attack, do 40 damage to the Attacking Pokémon.")):
         return Attack(name, cost, damage, 'cursed_jewel')
-    if (r['name'] == 'Eevee' and name == 'Collect' and cost == ('colorless',)
+    if (((r['name'] == 'Eevee' and name == 'Collect') or
+         (r['name'] == 'Meowth' and _same_text(name, "Feelin' Fine"))) and cost == ('colorless',)
             and damage in (None, 0) and _same_text(effect, 'Draw a card.')):
         return Attack(name, cost, 0, 'draw_1')
     if (r['name'] == 'Manaphy' and name == 'Oceanic Gift' and cost == ('water',)
@@ -587,10 +641,23 @@ def _recognize_attack(r: dict, raw_attack: dict):
             'If this Pokémon has at least 2 extra [R] Energy attached, this attack does 60 more damage.',
             'If this Pokémon has at least 2 extra Fire Energy attached, this attack does 60 more damage.')):
         return Attack(name, cost, damage, 'fire_extra_2_plus_60')
+    if (r['name'] == 'Charizard ex' and name == 'Crimson Storm'
+        and damage == 200 and cost == ('fire', 'fire', 'colorless', 'colorless')
+        and _same_text(effect, 'Discard 2 [R] Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_self_fire_2')
+    if (r['name'] == 'Charmander' and name == 'Ember'
+        and ((damage == 50 and cost == ('fire', 'colorless'))
+             or (r['id'] == 'a1-033' and damage == 30 and cost == ('fire',)))
+        and _same_text(effect, 'Discard a [R] Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_self_fire_1')
     if (r['name'] == 'Mega Charizard Y ex' and name == 'Crimson Dive'
         and damage == 250 and cost == ('fire','fire','fire','colorless')
         and _same_text(effect, 'This Pokémon also does 50 damage to itself.')):
         return Attack(name, cost, damage, 'recoil_50')
+    if (r['id'] == 'b3-054' and r['name'] == 'Magnezone ex' and name == 'Storm Blade'
+        and damage == 130 and cost == ('lightning', 'lightning', 'lightning')
+        and _same_text(effect, 'Discard a [L] Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_self_lightning_1')
     if (r['name'] == 'Magnezone' and name == 'Mirror Shot' and damage == 90
         and cost == ('lightning','colorless','colorless')
         and _same_text(effect, "During your opponent's next turn, if the Defending Pokémon tries to use an attack, your opponent flips a coin. If tails, that attack doesn't happen.")):
@@ -671,6 +738,19 @@ def _recognize_ability(r: dict) -> str:
         return ''
     name = data.get('name')
     effect = data.get('effect')
+    if (r['name'] == 'Meowth' and name == 'Carefree Steps' and _same_text(effect,
+            'If any damage is done to this Pokémon by attacks, flip a coin. If heads, prevent that damage.')):
+        return 'carefree_steps'
+    if (r['name'] == 'Zeraora' and name == 'Thunderclap Flash' and _same_text(effect,
+            'At the end of your first turn, take a [L] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return 'thunderclap_flash'
+    if (r['name'] == 'Mimikyu ex' and name == 'Disguise' and _is_one_of(effect,
+            'When this Pokémon is first damaged by an attack after coming into play, prevent that damage.',
+            'When this Pokémon is first damaged from an attack after coming into play, prevent that damage.')):
+        return 'disguise'
+    if (r['name'] == 'Zangoose' and name == 'Immunity' and _same_text(effect,
+            "This Pokémon can't be affected by any Special Conditions.")):
+        return 'immunity'
     if (r['name'] == 'Garchomp' and name == 'Reckless Shearing' and _same_text(effect,
             'You must discard a card from your hand in order to use this Ability. Once during your turn, you may draw a card.')):
         return 'reckless_shearing'
@@ -790,6 +870,9 @@ def _recognize_ability(r: dict) -> str:
     if (r['name'] == 'Darkrai' and name == 'Bad Dreams'
         and _same_text(effect, "At the end of each turn, if your opponent's Active Pokémon is Asleep, do 20 damage to that Pokémon.")):
         return 'bad_dreams'
+    if (r['name'] == 'Tyranitar' and name == 'Energy Plunder'
+        and _same_text(effect, 'Once during your turn, you may move all [D] Energy from each of your Pokémon to this Pokémon.')):
+        return 'energy_plunder'
     if (r['name'] == 'Hydreigon' and name == 'Roar in Unison'
         and _same_text(effect, "Once during your turn, you may take 2 [D] Energy from your Energy Zone and attach it to this Pokémon. If you do, do 30 damage to this Pokémon.")):
         return 'roar_in_unison'
@@ -821,6 +904,9 @@ def compile_card(raw: dict) -> Card:
         else:
             raise UnsupportedEffect(f'{raw["name"]}: tipo {subtype} não implementado')
         if kind == 'stadium':
+            if raw['name'] == "Kid's Room" and _same_text(raw.get('card_text'),
+                    "Once during each player's turn, that player may choose a card in their hand and switch it with a random Pokémon Tool card in their deck."):
+                return Card(raw['id'], raw['name'], kind, effect='kids_room')
             if raw['name'] == 'Mesagoza' and _same_text(raw.get('card_text'),
                     "Once during each player's turn, that player may flip a coin. If heads, that player puts a random Pokémon from their deck into their hand."):
                 return Card(raw['id'], raw['name'], kind, effect='mesagoza')
@@ -908,8 +994,10 @@ def compile_card(raw: dict) -> Card:
         expected_kind = {'order_pad': 'item', 'arven': 'supporter'}.get(effect)
         if expected_kind and kind != expected_kind:
             raise UnsupportedEffect(f'{raw["name"]}: categoria de treinador divergente')
-        if effect in ('guzma', 'silver') and kind != 'supporter':
+        if effect in ('guzma', 'silver', 'team_rockets_boss', 'budding_expeditioner', 'leaf') and kind != 'supporter':
             raise UnsupportedEffect(f'{raw["name"]}: tipo deve ser Apoiador')
+        if effect == 'max_repel' and kind != 'item':
+            raise UnsupportedEffect(f'{raw["name"]}: tipo deve ser Item')
         return Card(raw['id'], raw['name'], kind, effect=effect)
     if raw.get('type') != 'Pokémon':
         raise UnsupportedEffect(f'{raw["name"]}: categoria desconhecida')

@@ -50,6 +50,8 @@ def inspect_state(game: Battle) -> list[str]:
             if ident in seen:
                 issues.append(f'P{i} same in-play object in multiple slots')
             seen.add(ident)
+            if pokemon.ability_suppressed and pokemon is not player.active:
+                issues.append(f'P{i} ability suppression remained on Bench')
             if pokemon.card.kind != 'pokemon' or pokemon.card.hp <= 0:
                 issues.append(f'P{i} invalid Pokemon in play')
             if pokemon.damage < 0:
@@ -70,8 +72,12 @@ def inspect_state(game: Battle) -> list[str]:
                 issues.append(f'P{i} invalid Burn state on {pokemon.card.name}')
             if type(pokemon.retreat_locked) is not bool or (pokemon.retreat_locked and pokemon is not player.active):
                 issues.append(f'P{i} invalid retreat lock on {pokemon.card.name}')
+            if type(pokemon.stompy_jammed) is not bool or (pokemon.stompy_jammed and pokemon is not player.active):
+                issues.append(f'P{i} invalid Stompy Jammer on {pokemon.card.name}')
             if type(pokemon.teary_reduction) is not bool or (pokemon.teary_reduction and pokemon is not player.active):
                 issues.append(f'P{i} invalid Teary Attack state on {pokemon.card.name}')
+            if pokemon.sleep_coins not in (1, 2) or (pokemon.sleep_coins != 1 and pokemon.status != 'asleep'):
+                issues.append(f'P{i} invalid Sleep coin requirement on {pokemon.card.name}')
             if pokemon.status not in ('', 'asleep', 'paralyzed', 'confused'):
                 issues.append(f'P{i} unknown status on {pokemon.card.name}')
             if pokemon.status in ('paralyzed', 'confused') and pokemon is not player.active:
@@ -103,14 +109,17 @@ def snapshot(game: Battle, action: str) -> dict:
             return None
         return {
             'id': p.card.id, 'name': p.card.name, 'tags': list(p.card.tags),
+            'disguise_ready': p.disguise_ready,
             'types': [kind for kind in (p.card.element, p.card.second_type) if kind],
             'retreat_locked': p.retreat_locked, 'teary_reduction': p.teary_reduction,
+            'ability_suppressed': p.ability_suppressed, 'insatiable_striking_turn': p.insatiable_striking_turn,
             'pre_evolutions': [c.name for c in p.pre_evolutions],
             'max_hp': p.max_hp, 'damage': p.damage,
             'hp_remaining': p.max_hp - p.damage,
             'energy': list(p.energy), 'status': p.status, 'poisoned': p.poisoned, 'burned': p.burned,
+            'sleep_coins': p.sleep_coins,
             'tool': p.tool.name if p.tool else None,
-            'mirror_shot_pending': p.mirror_shot_pending,
+            'mirror_shot_pending': p.mirror_shot_pending, 'stompy_jammed': p.stompy_jammed,
             'cursed_jewel_turn': p.cursed_jewel_turn, 'stiffened': p.stiffened,
             'scorching_guard': p.scorching_guard,
             'entered_at': p.entered_at, 'evolved_at': p.evolved_at,
@@ -124,7 +133,7 @@ def snapshot(game: Battle, action: str) -> dict:
         'players': [{
             'points': p.points, 'turns_taken': p.turns_taken,
             'trainer_locked': p.trainer_locked, 'korrina_boost': p.korrina_boost,
-            'hand_count': len(p.hand), 'deck_count': len(p.deck),
+            'hand_count': len(p.hand), 'deck_count': len(p.deck), 'kids_room_used': p.kids_room_used,
             'discarded_energy': dict(p.energy_discard),
             'zone_energy': p.zone_energy, 'zone_next': p.zone_next,
             'discarded_tools': [card.name for card in p.discarded_tools],

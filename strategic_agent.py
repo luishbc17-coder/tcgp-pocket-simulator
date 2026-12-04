@@ -7,7 +7,7 @@ It is an experimental deterministic policy, not trained or optimal AI.
 from __future__ import annotations
 from dataclasses import replace
 from collections import Counter
-from battle_engine import Attack, Battle, InPlay, Player, RuleAgent
+from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, RuleAgent
 from tactical_agent import TacticalAgent
 
 
@@ -172,14 +172,14 @@ class StrategicAgentV097(StrategicAgent):
         """Public-state attack estimate, not a simulated random outcome."""
         if attack.effect == 'continuous_steps':
             return Battle.continuous_steps_forecast(attacker, opponent, attack)[0]
-        amount = float(attack.damage)
+        amount = float(attack.damage + attacker.insatiable_striking_bonus(attack))
         if attack.effect == 'mega_burst':
             amount *= sum(e in ('fire', 'lightning') for e in attacker.energy)
         if attack.effect == 'tail_strike':
             amount += 10
         if attack.effect == 'shredding_claw':
             amount += 50
-        if attack.effect == 'opponent_ability_plus_40' and opponent.card.ability:
+        if attack.effect == 'opponent_ability_plus_40' and opponent.ability:
             amount += 40
         if attack.effect == 'own_tools_times_40':
             amount = 40 * int(attacker.tool is not None)
@@ -214,7 +214,7 @@ class StrategicAgentV097(StrategicAgent):
             amount = max(0, amount - 30)
         if amount > 0 and attacker.card.has_type(opponent.card.weakness):
             amount += 20
-        return Battle.attack_damage_after_tool(opponent, amount, attacker.card)
+        return amount if attack.effect == 'brick_break' else Battle.attack_damage_after_tool(opponent, amount, attacker.card)
 
     @staticmethod
     def attack_utility(attacker: InPlay, opponent: InPlay, bench: list[InPlay],
@@ -237,14 +237,30 @@ class StrategicAgentV097(StrategicAgent):
         ko = damage >= remaining and damage > 0
         # Score realized damage, with an explicit premium for taking prize points.
         value = 0.95 * min(damage, remaining) + (195 + 65 * max(0, opponent.card.points - 1) if ko else 0)
+        if attack.effect == 'severe_gas' and not opponent.poisoned:
+            value += 18
+        if attack.effect == 'stompy_jammer' and not ko:
+            value += 12
+        if opponent.disguise_ready and StrategicAgentV097.predicted_damage(
+                attacker, replace(opponent, disguise_spent=True), attack, len(bench)) > 0:
+            value += 16
+        if attack.effect == 'soothing_lullaby' and opponent.ability != 'immunity' and not ko:
+            value += 28
+        if attack.effect == 'supernatural_feather':
+            value -= 12
         if attack.effect == 'teary_attack':
             value += 20
-        if attack.effect == 'confuse_active' and opponent.status != 'confused' and not ko:
+        if (attack.effect == 'confuse_active' and opponent.status != 'confused'
+                and getattr(opponent, 'ability', opponent.card.ability) != 'immunity' and not ko):
             value += 18
         if attack.effect == 'fantasia_force' and not ko:
             value += 36
         if attack.effect == 'search_rockruff_evolution':
             value += 24
+        if attack.effect == 'find_friend_any':
+            value += 18
+        if attack.effect == 'call_family_basic' and len(bench) < 3:
+            value += 32
         if attack.effect == 'scorching_interruption':
             value += 18 - 8
         if attack.effect == 'mega_burst':
@@ -270,6 +286,8 @@ class StrategicAgentV097(StrategicAgent):
             value -= 14 * attacker.energy.count('water')
         if attack.effect == 'discard_all_self_energy':
             value -= 17 * len(attacker.energy)
+        if attack.effect in TYPED_SELF_DISCARD:
+            value -= 14 * TYPED_SELF_DISCARD[attack.effect][1]
         if attack.effect in ('discard_1_self_random', 'discard_2_self_random'):
             value -= 14 if attack.effect == 'discard_1_self_random' else 28
         if attack.effect == 'discard_2_global_random':
@@ -364,7 +382,7 @@ class StrategicAgentV097(StrategicAgent):
                     dmg += 20 * int(mon.card.has_type(opposing.card.weakness))
                     if opposing.tool and opposing.tool.effect=='eviolite' and opposing.card.stage==0:
                         dmg=max(0,dmg-20)
-                    if opposing.card.ability=='safeguard_ex' and mon.card.name.casefold().endswith(' ex'):
+                    if opposing.ability=='safeguard_ex' and mon.card.name.casefold().endswith(' ex'):
                         dmg=0
                 can_ko = (opposing is not None and steps == 0 and deficit == 1 and
                            dmg > 0 and dmg >= opposing.max_hp-opposing.damage)

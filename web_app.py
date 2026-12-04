@@ -10,7 +10,7 @@ from gameplay_catalog import GAMEPLAY_URL, audit_core_cards, audit_gameplay_reco
 from engine_diagnostics import run_smoke_checks
 from matchup_compatibility import parse_payload, inspect_matchup, inspect_deck, load_compiled_deck
 from battle_engine import play_fixture_match, RuleError, UnsupportedEffect
-from meta_decks import DECKS, get_preset, verify_presets
+from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, get_preset, verify_presets
 from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
@@ -409,8 +409,17 @@ if current_view == 'Matriz entre decks':
     st.caption('Resultados técnicos com IA heurística, não probabilidades reais do meta. '
                'O ranking atribui 1 ponto por vitória e meio ponto por empate, '
                'com o mesmo número de partidas por adversário.')
-    st.caption(f'🆕 Biblioteca ampliada: {len(DECKS)} decks. Os sete anteriores seguem selecionados por padrão; '
-               'escolha os novos quando quiser testá-los. Listas novas aguardam auditoria individual.')
+    st.caption(f'{len(DECKS)} listas na biblioteca. Compare cada lote em separado '
+               'para ficar dentro do limite de partidas.')
+    shortcuts = st.columns(3, gap='small')
+    groups = (
+        ('Selecionar os 15 do torneio', 'matrix_select_torneio15', TOURNAMENT_BATCH_SLUGS),
+        ('Selecionar Lote A', 'matrix_select_dupla_A', DOUBLE_BATCH_SLUGS['A']),
+        ('Selecionar Lote B', 'matrix_select_dupla_B', DOUBLE_BATCH_SLUGS['B']),
+    )
+    for col, (label, shortcut_key, slugs) in zip(shortcuts, groups):
+        col.button(label, key=shortcut_key, on_click=lambda selection=slugs: st.session_state.update(
+            {'matrix_selected_v094': list(selection)}), use_container_width=True)
     selected_matrix = st.multiselect('Decks participantes', options=list(DECKS),
         default=list(DECKS)[:7], format_func=lambda slug: DECKS[slug]['name'],
         key='matrix_selected_v094')
@@ -1053,7 +1062,7 @@ if current_view == 'Contra vários':
         value=False, key='gauntlet_mirror_v093')
     gauntlet_sizes = (25, 50, 100, 250)
     gauntlet_games = st.select_slider('Partidas por adversário compatível',
-        options=gauntlet_sizes, value=100, key='gauntlet_games_v093')
+        options=gauntlet_sizes, value=25, key='gauntlet_games_v093')
     gauntlet_seed = st.number_input('Semente da série', min_value=0, max_value=2_000_000_000,
         value=20261116, step=1, key='gauntlet_seed_v093')
     gauntlet_player = payload()
@@ -1530,7 +1539,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Correção do deck editado · inclui o Pacote Treinadores 2.')
+    st.caption('Pacote Torneio + Lotes A e B · inclui os 15 anteriores, os Treinadores 1 e 2 e a correção do deck editado.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

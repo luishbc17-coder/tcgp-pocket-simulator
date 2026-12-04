@@ -6,7 +6,7 @@ run Checkup or forecast the opponent's actions; a proof ends at attack KOs.
 from copy import copy
 from dataclasses import dataclass
 
-from battle_engine import Attack, Battle, InPlay, Player, RuleError
+from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, RuleError
 from planning_agent import PlanningAgentV0914
 
 
@@ -19,9 +19,10 @@ _SAFE = _TARGETED | frozenset({
     '', 'heal_self_30', 'bench_plus_30', 'recoil_10', 'recoil_20', 'recoil_50',
     'item_lock_next_turn', 'sleep_active', 'both_benches_times_20',
     'mega_burst', 'scorching_interruption', 'fire_extra_2_plus_60', 'lightning_each_plus_20', 'basic_plus_50',
-    'discard_all_self_energy', 'cursed_jewel', 'discard_2_lightning',
+    'discard_all_self_energy', 'cursed_jewel', 'discard_2_lightning', *TYPED_SELF_DISCARD,
     'lightning_board_4_plus_70', 'evolution_plus_80', 'poison_and_sleep',
     'trainer_lock_next_turn', 'stiffen', 'discard_fire_1_burn',
+    'brick_break', 'stompy_jammer', 'severe_gas',
     'burn_if_stadium', 'lock_retreat', 'discard_grass_1_poison',
     'snipe_all_bench_10', 'own_point_bonus_30', 'against_ex_plus_30',
     'extra_fighting_plus_50', 'teary_attack', 'psychic_board_plus_20', 'hexing_flight', 'both_active_energy_5', 'stadium_plus_40',

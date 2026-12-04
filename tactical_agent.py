@@ -93,7 +93,7 @@ class TacticalAgent(RuleAgent):
                          + 8 * int(mon is player.active)
                          + 9 * int(len(mon.energy) > 0)
                          + 7 * int(attack.effect == 'discard_opponent_supporter')
-                         + 8 * int(mon.card.ability == 'nightmare_aura'))
+                         + 8 * int(mon.ability == 'nightmare_aura'))
                 # Do not invest heavily into a damaged fragile Pokemon.
                 if mon.max_hp - mon.damage <= 30:
                     score -= 35
@@ -171,7 +171,7 @@ class TacticalAgent(RuleAgent):
         p = battle.players[battle.current]
         if not p.active or not p.active.card.has_type('water'):
             return
-        user = next((mon for mon in p.all_in_play() if mon.card.ability == 'wash_out'), None)
+        user = next((mon for mon in p.all_in_play() if mon.ability == 'wash_out'), None)
         if user is None:
             return
         budget = sum(mon.energy.count('water') for mon in p.bench)
@@ -220,6 +220,7 @@ class TacticalAgent(RuleAgent):
                 break
         self._fragrant_forest_when_useful(battle)
         self._mesagoza_when_useful(battle)
+        self._kids_room_when_useful(battle)
         # Trade a hand Pokémon with a random deck Pokémon via the exact
         # Pokémon Communication rule, not a selective hidden-deck peek.
         if not p.item_locked:
@@ -322,7 +323,7 @@ class TacticalAgent(RuleAgent):
             for mon in list(p.all_in_play()):
                 if mon.ability_used_turn == battle.turn:
                     continue
-                if mon.card.ability == 'water_shuriken':
+                if mon.ability == 'water_shuriken':
                     choices = [m for m in foe.all_in_play() if not Battle.poncho_on_bench(foe, m)]
                     if choices:
                         victim = min(choices, key=lambda x: (x.max_hp-x.damage, x.card.points))
@@ -330,17 +331,17 @@ class TacticalAgent(RuleAgent):
                         if battle.finished:
                             battle.end_turn()
                             return
-                elif mon.card.ability == 'reckless_shearing':
+                elif mon.ability == 'reckless_shearing':
                     self._shear_when_useful(battle, mon)
-                elif mon.card.ability == 'volt_charge' and 'lightning' in p.energy_types:
+                elif mon.ability == 'volt_charge' and 'lightning' in p.energy_types:
                     battle.use_ability(mon)
-                elif (mon.card.ability == 'electrocreation' and 'lightning' in p.energy_types
+                elif (mon.ability == 'electrocreation' and 'lightning' in p.energy_types
                       and p.active and p.active.card.has_type('lightning')):
                     battle.use_ability(mon)
-                elif (mon.card.ability == 'ice_maker' and 'water' in p.energy_types
+                elif (mon.ability == 'ice_maker' and 'water' in p.energy_types
                       and p.active and p.active.card.has_type('water')):
                     battle.use_ability(mon)
-                elif (mon.card.ability == 'roar_in_unison' and 'darkness' in p.energy_types
+                elif (mon.ability == 'roar_in_unison' and 'darkness' in p.energy_types
                       and mon.damage + 30 < mon.max_hp):
                     battle.use_ability(mon)
 
@@ -366,6 +367,8 @@ class TacticalAgent(RuleAgent):
             if wally and stage2:
                 target = max(stage2, key=lambda mon:(mon is p.active, -len(mon.energy)))
                 battle.play_trainer(wally, target=target)
+        self._budding_expeditioner_when_useful(battle)
+        self._leaf_retreat_when_useful(battle)
         # Turo recycles a badly damaged Future Pokémon (no points awarded).
         if not p.supporter_used:
             turo = next((c for c in p.playable_hand() if c.effect == 'professor_turo'), None)
@@ -477,6 +480,8 @@ class TacticalAgent(RuleAgent):
         self._rising_road_when_useful(battle)
         self._shifting_stream_when_useful(battle)
         self._full_heal_when_useful(battle)
+        self._budding_expeditioner_when_useful(battle)
+        self._leaf_retreat_when_useful(battle)
         destination = self._retreat_option(battle)
         if destination:
             battle.retreat(destination)
@@ -517,9 +522,13 @@ class TacticalAgent(RuleAgent):
         if battle.finished:
             battle.end_turn()
             return
+        self._max_repel_when_useful(battle)
+        self._rocket_boss_when_useful(battle)
         self._red_card_when_useful(battle)
         self._silver_when_useful(battle)
         self._dark_chase_when_useful(battle)
+        self._kids_room_when_useful(battle)
+        self._energy_plunder_when_useful(battle)
         self._watch_over_when_useful(battle)
         self._clemonts_backpack_when_useful(battle)
         self._full_heal_when_useful(battle)
@@ -527,6 +536,7 @@ class TacticalAgent(RuleAgent):
         self._draw_refresh_when_useful(battle)
         if p.active and p.active.can_attack:
             viable = [a for a in battle.available_attacks(p.active, p.all_in_play()) if battle.can_pay_energy(p.active, a, foe.active)
+                      and battle.has_attack_resources(p,a)
                       and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)]
             if viable:
                 self._execute_attack(battle, viable)
