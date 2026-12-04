@@ -60,6 +60,8 @@ class PlanningAgentV098(StrategicAgentV097):
         utility += (12 if attack.effect in ('item_lock_next_turn','sleep_active') else 0)
         utility += (15 if attack.effect == 'snipe_20_bench' else 0)
         utility += (4 if attack.effect == 'heal_self_30' else 0)
+        if attack.effect == 'sunny_wind':
+            utility += 0.6 * min(20, attacker.damage)
         if attack.effect == 'water_snipe_130_discard':
             utility += 28 - 8 * attacker.energy.count('water')
         if attack.effect == 'discard_2_lightning':
@@ -1204,6 +1206,8 @@ class PlanningAgentV0912(PlanningAgentV0911):
                     attack = replace(attack, damage=attack.damage + clemont_bonus)
         if attack.effect == 'both_benches_times_20':
             attack = replace(attack, damage=20 * (len(board) - 1 + len(foe_bench)), effect='')
+        if attack.effect == 'stadium_plus_40' and getattr(self._context_battle, 'stadium', None):
+            attack = replace(attack, damage=attack.damage + 40)
         if attack.effect == 'psychic_board_plus_20':
             power = sum(mon.energy.count('psychic') for mon in board)
             attack = replace(attack, damage=attack.damage + 20 * power)
@@ -1211,6 +1215,14 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 board[0].entered_active_at != getattr(self._context_battle, 'turn', None)):
             return 0.0, 0.0, False
         dmg, value, ko = self._attack_effect_value(board[0], foe, attack, len(board) - 1)
+        if attack.effect == 'secret_guidance':
+            value += Battle.secret_guidance_value(board[1:])
+        if attack.effect == 'earthquake':
+            value -= Battle.earthquake_bench_penalty(board[0], board[1:])
+        if attack.effect == 'continuous_steps':
+            dmg, chance_ko = Battle.continuous_steps_forecast(board[0], foe, attack)
+            value = 0.9 * dmg + chance_ko * (150 + 55 * max(0, foe.card.points - 1))
+            ko = False  # no finite target HP makes this guaranteed
         if attack.effect == 'snipe_all_bench_10':
             for mon in foe_bench:
                 amount = Battle.attack_damage_after_tool(mon, 10 + clemont_bonus, board[0].card)

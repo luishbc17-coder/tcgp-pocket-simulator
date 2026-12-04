@@ -185,6 +185,7 @@ class TacticalAgent(RuleAgent):
         i = battle.current
         p, foe = battle.players[i], battle.players[1-i]
         battle.begin_turn()
+        self._celestic_town_elder_when_useful(battle)
 
         # Search and set up only while a Bench slot exists.
         for card in list(p.playable_hand()):
@@ -276,6 +277,7 @@ class TacticalAgent(RuleAgent):
                         battle.evolve(mon, evo)
                         break
 
+        self._quick_grow_when_useful(battle)
         if battle.finished:
             battle.end_turn()
             return
@@ -359,6 +361,7 @@ class TacticalAgent(RuleAgent):
                     battle.end_turn()
                     return
 
+        self._rika_when_useful(battle)
         # A damaged opponent on Bench can be pulled into the Active spot if it
         # improves attack utility. No switching solely because Cyrus is in hand.
         for card in list(p.playable_hand()):
@@ -387,6 +390,11 @@ class TacticalAgent(RuleAgent):
                 battle.play_trainer(card)
                 break
         for card in list(p.playable_hand()):
+            if (card.effect == 'serena_mega_search' and not p.supporter_used
+                    and any(candidate.is_mega_ex for candidate in p.deck)):
+                battle.play_trainer(card)
+                break
+        for card in list(p.playable_hand()):
             if card.effect == 'serenas_choice' and not p.supporter_used and p.deck:
                 battle.play_trainer(card)
                 break
@@ -403,6 +411,7 @@ class TacticalAgent(RuleAgent):
                 if len(foe.hand) >= len(p.hand) + 2:
                     battle.play_trainer(card)
                     break
+        self._erika_when_useful(battle)
         for card in list(p.playable_hand()):
             if card.effect == 'lillie' and not p.supporter_used:
                 targets = [m for m in p.all_in_play() if m.card.stage == 2 and m.damage >= 30]
@@ -473,6 +482,7 @@ class TacticalAgent(RuleAgent):
         self._execute_selected(battle, self._choose_attack(battle, viable))
 
     def _execute_selected(self, battle: Battle, selected: Attack):
+        self._will_when_useful(battle, selected)
         sacrifice = self._chase_order_sacrifice(battle, selected)
         if sacrifice is None:
             battle.attack(selected)

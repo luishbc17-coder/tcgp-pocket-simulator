@@ -105,6 +105,12 @@ def _is_one_of(source, *references):
 # Explicit reference transcriptions of the PocketDecks v5 English game text.
 # Multiple entries are accepted only where the wording is mechanically identical.
 TRAINER_EFFECTS = {
+    'Will': ('will', (
+        'The next time you flip any number of coins for the effect of an attack, Ability, or Trainer card after using this card on this turn, the first coin flip will definitely be heads.',
+    )),
+    'Celestic Town Elder': ('celestic_town_elder', (
+        'Put 1 random Basic Pokémon from your discard pile into your hand.',
+    )),
     "Clemont's Backpack": ('clemonts_backpack', (
         "During this turn, attacks used by your Magneton or Heliolisk do +20 damage to your opponent's Pokémon.",
     )),
@@ -113,6 +119,9 @@ TRAINER_EFFECTS = {
     )),
     'Dawn': ('dawn_move_energy', (
         'Move an Energy from 1 of your Benched Pokémon to your Active Pokémon.',
+    )),
+    'Rika': ('rika', (
+        'Produce 2 [F] Energy from your Energy Zone, and attach it to 1 of your Whiscash or Paldean Clodsire.',
     )),
     'Misty': ('misty', (
         'Choose 1 of your [ W ] Pokémon, and flip a coin until you get tails. For each heads, take a [ W ] Energy from your Energy Zone and attach it to that Pokémon.',
@@ -125,6 +134,9 @@ TRAINER_EFFECTS = {
     )),
     'Sightseer': ('sightseer', (
         'Look at the top 4 cards of your deck. Put all Stage 1 Pokémon you find there into your hand. Shuffle the other cards back into your deck.',
+    )),
+    'Serena': ('serena_mega_search', (
+        'Put a random Mega Evolution Pokémon ex from your deck into your hand.',
     )),
     "Serena's Choice": ('serenas_choice', (
         'Look at the top 3 cards of your deck and put 1 of them into your hand. Shuffle back into your deck.',
@@ -140,6 +152,12 @@ TRAINER_EFFECTS = {
     )),
     'Copycat': ('copycat', (
         "Shuffle your hand into your deck. Draw a card for each card in your opponent's hand.",
+    )),
+    'Erika': ('erika', (
+        'Heal 50 damage from 1 of your [G] Pokémon.',
+    )),
+    'Quick-Grow Extract': ('quick_grow_extract', (
+        "Choose 1 of your [G] Pokémon in play. Put a random [G] Pokémon from your deck that evolves from that Pokémon onto that Pokémon to evolve it. You can't use this card during your first turn or on a Pokémon that was put into play this turn.",
     )),
     'Lillie': ('lillie', (
         'Heal 60 damage from 1 of your Stage 2 Pokémon.',
@@ -245,6 +263,9 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if (name == 'Rabbit Jumping' and rabbit.get(r['name']) == (cost, damage)
             and _same_text(effect, f'Flip 2 coins. This attack does {damage} damage for each heads.')):
         return Attack(name, cost, damage, 'rabbit_jumping')
+    if (r['name'] == 'Butterfree' and name == 'Sunny Wind' and cost == ('grass',)
+            and damage == 60 and _same_text(effect, 'Heal 20 damage from this Pokémon.')):
+        return Attack(name, cost, damage, 'sunny_wind')
     if (r['name'] == 'Cosmog' and name == 'Teleport' and cost == ('colorless',)
             and damage in (None, 0) and _same_text(effect,
             'Switch this Pokémon with 1 of your Benched Pokémon.')):
@@ -260,10 +281,22 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage in (None, 0) and _same_text(effect,
             'Take 2 [F] Energy from your Energy Zone and attach it to this Pokémon.')):
         return Attack(name, cost, 0, 'amass_fighting_2')
+    if (r['name'] == 'Paldean Clodsire' and name == 'Earthquake'
+            and cost == ('fighting',) * 3 and damage == 130
+            and _same_text(effect, 'This attack also does 20 damage to each of your Benched Pokémon.')):
+        return Attack(name, cost, damage, 'earthquake')
+    if (r['name'] == 'Koraidon ex' and name == 'World Wrecker'
+            and cost == ('fighting',) * 3 and damage == 110
+            and _same_text(effect, 'Discard the top card of your deck.')):
+        return Attack(name, cost, damage, 'world_wrecker')
     if (r['name'] == 'Mega Tyranitar ex' and name == 'Crushing Rampage'
             and cost == ('darkness','darkness','colorless','colorless') and damage == 180
             and _same_text(effect, 'Discard the top 2 cards of your deck.')):
         return Attack(name, cost, damage, 'crushing_rampage')
+    if (r['name'] == 'Mega Lopunny ex' and name == 'Rapid Smashers'
+            and cost == ('fighting','fighting') and damage == 90 and _same_text(effect,
+            "Flip 2 coins. This attack does 90 damage for each heads. Your opponent's Active Pokémon is now Confused.")):
+        return Attack(name, cost, damage, 'rapid_smashers')
     if (r['name'] == 'Combee' and name == 'Reckless Charge' and cost == ('grass',)
             and damage == 30 and _same_text(effect, 'This Pokémon also does 10 damage to itself.')):
         return Attack(name, cost, damage, 'recoil_10')
@@ -321,7 +354,11 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage == 90 and _same_text(effect,
             "If this Pokémon didn't move from the Bench to the Active Spot this turn, this attack does nothing.")):
         return Attack(name, cost, damage, 'hexing_flight')
-    if (r['name'] == 'Grovyle'  and name == 'Slicing Snipe' and cost == ('grass','grass')
+    if (r['name'] == 'Mew ex' and name == 'Secret Guidance' and cost == ('psychic',)
+            and damage in (None, 0) and _same_text(effect,
+            'Flip 3 coins. Take an amount of [P] Energy from your Energy Zone equal to the number of heads and attach it to your Benched [P] Pokémon in any way you like.')):
+        return Attack(name, cost, 0, 'secret_guidance')
+    if (r['name'] == 'Grovyle' and name == 'Slicing Snipe' and cost == ('grass','grass')
             and damage in (None, 0) and _same_text(effect,
             "This attack does 50 damage to 1 of your opponent's Benched Pokémon.")):
         return Attack(name, cost, 0, 'bench_only_50')
@@ -333,6 +370,10 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and damage == 20 and _same_text(effect,
             "This attack also does 20 damage to 1 of your opponent's Benched Pokémon.")):
         return Attack(name, cost, damage, 'snipe_20_bench')
+    if (r['name'] == 'Furfrou' and name == 'Continuous Steps' and cost == ('colorless',)
+            and damage == 30 and _same_text(effect,
+                'Flip a coin until you get tails. This attack does 30 damage for each heads.')):
+        return Attack(name, cost, damage, 'continuous_steps')
     if (r['name'] == 'Furfrou' and name == 'Double Headbutt' and cost == ('colorless',)
             and damage == 30 and _same_text(effect,
             'Flip 2 coins. This attack does 30 damage for each heads.')):
@@ -390,6 +431,10 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and cost == ('fire', 'fire') and _same_text(effect,
             "Discard a [R] Energy from this Pokémon. Your opponent's Active Pokémon is now Burned.")):
         return Attack(name, cost, damage, 'discard_fire_1_burn')
+    if (r['name'] == 'Mega Mewtwo X ex' and name == 'Dual Impact' and damage == 100
+            and cost == ('psychic', 'psychic', 'colorless') and _same_text(effect,
+            'If a Stadium is in play, this attack does 40 more damage.')):
+        return Attack(name, cost, damage, 'stadium_plus_40')
     if (r['name'] == 'Castform Sunny Form' and name == 'Sunny Scorching' and damage == 30
             and cost == ('fire',) and _same_text(effect,
             "If a Stadium is in play, your opponent's Active Pokémon is now Burned.")):
@@ -494,6 +539,9 @@ def _recognize_ability(r: dict) -> str:
     if (r['name'] == 'Lycanroc ex' and name == 'Reflexive Retaliation' and _same_text(effect,
             "If this Pokémon is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 30 damage to the Attacking Pokémon.")):
         return 'reflexive_retaliation'
+    if (r['name'] == 'Caterpie' and name == 'Quick Growth' and _same_text(effect,
+            "At the end of your opponent's turn, if this Pokémon is in the Active Spot, put a random card from your deck that evolves from this Pokémon onto this Pokémon to evolve it.")):
+        return 'quick_growth'
     if (r['name'] == 'Raboot' and name == 'Jumping Coach' and _same_text(effect,
             'As long as this Pokémon is in play, flip 3 more coins for the Rabbit Jumping attack used by your Pokémon.')):
         return 'jumping_coach'
@@ -563,7 +611,7 @@ def _recognize_ability(r: dict) -> str:
     if (r['name'] == 'Oricorio' and name == 'Safeguard'
         and _same_text(effect, "Prevent all damage done to this Pokémon by attacks from your opponent's Pokémon ex.")):
         return 'safeguard_ex'
-    if (r['name'] == 'Miraidon ex' and name == 'Legendary Drive'
+    if (r['name'] in ('Miraidon ex', 'Koraidon ex') and name == 'Legendary Drive'
         and _same_text(effect, "Once during your turn, when you put this Pokémon from your hand onto your Bench, you may switch it with your Active Pokémon. If you do, move all of your Energy in play to this Pokémon.")):
         return 'legendary_drive'
     if (r['name'] == 'Eevee' and name == 'Boosted Evolution'
@@ -708,8 +756,10 @@ def compile_card(raw: dict) -> Card:
     tags = tuple(tag.casefold() for tag in raw_tags)
     second_type = str(raw.get('subtype_2') or '').casefold()
     # Fail closed on unfamiliar dual-type cards until their interactions are audited.
-    if second_type or 'dual_type' in tags or raw['name'] == 'Mega Greninja ex':
-        if (raw['name'], element, second_type) != ('Mega Greninja ex', 'water', 'darkness'):
+    dual_types = {'Mega Greninja ex': ('water', 'darkness'),
+                  'Mega Mewtwo X ex': ('psychic', 'fighting')}
+    if second_type or 'dual_type' in tags or raw['name'] in dual_types:
+        if (element, second_type) != dual_types.get(raw['name']):
             raise UnsupportedEffect(f'{raw["name"]}: combinação de tipos não auditada')
     return Card(raw['id'],raw['name'],'pokemon',stage_map[raw['stage']],
                 raw.get('evolves_from') or '',hp,points,

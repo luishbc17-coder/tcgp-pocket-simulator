@@ -170,6 +170,8 @@ class StrategicAgentV097(StrategicAgent):
     def predicted_damage(attacker: InPlay, opponent: InPlay, attack: Attack,
                          bench_count: int) -> float:
         """Public-state attack estimate, not a simulated random outcome."""
+        if attack.effect == 'continuous_steps':
+            return Battle.continuous_steps_forecast(attacker, opponent, attack)[0]
         amount = float(attack.damage)
         if attack.effect == 'both_active_energy_5' and len(attacker.energy) + len(opponent.energy) >= 5:
             amount += 60
@@ -205,8 +207,10 @@ class StrategicAgentV097(StrategicAgent):
     @staticmethod
     def attack_utility(attacker: InPlay, opponent: InPlay, bench: list[InPlay],
                        attack: Attack) -> float:
-        if attack.effect == 'rabbit_jumping':
-            damage, ko = Battle.rabbit_jump_forecast(attacker, opponent, attack, [attacker, *bench])
+        if attack.effect in ('rabbit_jumping', 'continuous_steps'):
+            damage, ko = (Battle.rabbit_jump_forecast(attacker, opponent, attack, [attacker, *bench])
+                          if attack.effect == 'rabbit_jumping'
+                          else Battle.continuous_steps_forecast(attacker, opponent, attack))
             return 0.95 * damage + ko * (195 + 65 * max(0, opponent.card.points - 1))
         if attack.effect == 'psychic_board_plus_20':
             from dataclasses import replace
@@ -227,6 +231,8 @@ class StrategicAgentV097(StrategicAgent):
             value += 28
         if attack.effect in ('zone_water_to_two_bench', 'zone_psychic_to_two_bench'):
             value += 32*min(2,len(bench))
+        if attack.effect == 'secret_guidance':
+            value += Battle.secret_guidance_value(bench)
         if attack.effect in ('crackly_toss', 'splashy_toss'):
             value += 38 if any(mon.card.stage == 0 for mon in bench) else 0
         if attack.effect == 'skys_blessing':
@@ -248,12 +254,18 @@ class StrategicAgentV097(StrategicAgent):
             value += max(3, 50 - 10*len(attacker.energy))
         if attack.effect == 'crushing_rampage' and not ko:
             value -= 6
+        if attack.effect == 'world_wrecker' and not ko:
+            value -= 3
+        if attack.effect == 'earthquake':
+            value -= Battle.earthquake_bench_penalty(attacker, bench)
         if attack.effect == 'discard_grass_1_poison':
             value += (0 if opponent.poisoned else 15) - 13
         if attack.effect == 'discard_fire_1_burn':
             value += (0 if opponent.burned else 22) - 13
         if attack.effect == 'discard_opponent_supporter':
             value += 14
+        if attack.effect == 'sunny_wind':
+            value += 0.6 * min(20, attacker.damage)
         if attack.effect == 'heal_self_30':
             value += 0.8 * min(30, attacker.damage)
         if attack.effect == 'coin_paralyze':
@@ -381,6 +393,8 @@ class StrategicAgentV097(StrategicAgent):
                         effective = replace(effective, damage=effective.damage + bonus)
                 if attack.effect == 'own_point_bonus_30':
                     effective = replace(attack, damage=attack.damage + 30 * p.points)
+                if attack.effect == 'stadium_plus_40' and battle.stadium is not None:
+                    effective = replace(effective, damage=effective.damage + 40)
                 if p.active.card.name in ('Magneton','Heliolisk') and p.clemont_damage_bonus:
                     effective = replace(effective, damage=effective.damage + p.clemont_damage_bonus)
                 score = self.attack_utility(p.active, foe.active, p.bench, effective)

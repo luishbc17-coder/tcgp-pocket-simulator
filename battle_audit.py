@@ -66,10 +66,10 @@ def inspect_state(game: Battle) -> list[str]:
                 issues.append(f'P{i} invalid retreat lock on {pokemon.card.name}')
             if type(pokemon.teary_reduction) is not bool or (pokemon.teary_reduction and pokemon is not player.active):
                 issues.append(f'P{i} invalid Teary Attack state on {pokemon.card.name}')
-            if pokemon.status not in ('', 'asleep', 'paralyzed'):
+            if pokemon.status not in ('', 'asleep', 'paralyzed', 'confused'):
                 issues.append(f'P{i} unknown status on {pokemon.card.name}')
-            if pokemon.status == 'paralyzed' and pokemon is not player.active:
-                issues.append(f'P{i} Paralyzed Pokémon on Bench: {pokemon.card.name}')
+            if pokemon.status in ('paralyzed', 'confused') and pokemon is not player.active:
+                issues.append(f'P{i} {pokemon.status.capitalize()} Pokémon on Bench: {pokemon.card.name}')
             if pokemon.entered_at > game.turn or pokemon.evolved_at > game.turn:
                 issues.append(f'P{i} future evolution/entry timestamp')
             if any(e not in ('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')

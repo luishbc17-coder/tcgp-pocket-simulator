@@ -90,6 +90,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
                 stats[int(side)]['manual_energy'] += 1
             else:
                 stats[int(side)]['effect_energy'] += 1
+                if source == 'Rika':
+                    stats[int(side)]['rika_fighting_attached'] += 1
                 if source == 'Amass' and _energy in ('metal', 'fighting'):
                     stats[int(side)][f'amass_{_energy}_attached'] += 1
                 if source in ('Electrocreation', 'Charge'):
@@ -153,6 +155,26 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             else:
                 stats[int(event[1])][key + '_expirations'] += 1
             continue
+        if event.startswith(('P0 Koraidon ex — Legendary Drive:', 'P1 Koraidon ex — Legendary Drive:')):
+            counts = stats[int(event[1])]
+            counts['koraidon_legendary_drive_switches'] += 1
+            counts['koraidon_legendary_drive_energy_moved'] += int(event.rsplit(' transfers ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 World Wrecker:', 'P1 World Wrecker:')):
+            stats[int(event[1])]['world_wrecker_discards'] += int(event.split(' discards ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Earthquake:', 'P1 Earthquake:')):
+            amount = int(event.split(': ', 1)[1].split(' ', 1)[0])
+            counts = stats[int(event[1])]
+            counts['earthquake_own_bench_damage'] += amount
+            counts['earthquake_own_bench_hits'] += int(amount > 0)
+            continue
+        if event.startswith(('P0 Continuous Steps:', 'P1 Continuous Steps:')):
+            counts = stats[int(event[1])]
+            heads = int(event.split(': ', 1)[1].split(' ', 1)[0])
+            counts['continuous_steps_heads'] += heads
+            counts['continuous_steps_coins'] += heads + 1
+            continue
         if event.startswith(('P0 Rabbit Jumping:', 'P1 Rabbit Jumping:')):
             side = int(event[1])
             _, rolls = event.split(': ', 1)
@@ -161,8 +183,23 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[side]['rabbit_jumping_coins'] += int(tosses)
             stats[side]['rabbit_jumping_bonus_coins'] += int(tosses) - 2
             continue
+        if event.startswith(('P0 Serena: searches ', 'P1 Serena: searches ')):
+            stats[int(event[1])]['serena_mega_searches'] += 1
+            continue
+        if event.startswith(('P0 Dual Impact: +40 with ', 'P1 Dual Impact: +40 with ')):
+            stats[int(event[1])]['dual_impact_stadium_boosts'] += 1
+            continue
         if event.startswith(('P0 Sightseer:', 'P1 Sightseer:')):
             stats[int(event[1])]['sightseer_stage1_drawn'] += int(event.split(' takes ',1)[1].split(' ',1)[0])
+            continue
+        if event.startswith(('P0 Quick Growth:', 'P1 Quick Growth:', 'P0 Quick-Grow Extract:', 'P1 Quick-Grow Extract:')):
+            key = 'quick_grow_extract_evolutions' if 'Quick-Grow Extract:' in event else 'quick_growth_evolutions'
+            stats[int(event[1])][key] += 1
+            stats[int(event[1])]['evolutions'] += 1
+            continue
+        if event.startswith(('P0 Sunny Wind:', 'P1 Sunny Wind:', 'P0 Erika:', 'P1 Erika:')):
+            key = 'sunny_wind_healed_hp' if 'Sunny Wind:' in event else 'erika_healed_hp'
+            stats[int(event[1])][key] += int(event.split(' heals ',1)[1].split(' ',1)[0])
             continue
         if event.startswith(('P0 Crushing Rampage:', 'P1 Crushing Rampage:')):
             stats[int(event[1])]['crushing_rampage_cards_discarded'] += int(event.split(' discards ',1)[1].split(' ',1)[0])
@@ -179,6 +216,18 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             key = 'draco_meteor' if name == 'Draco Meteor' else 'draconic_meteor'
             stats[int(side)][key+'_selections'] += int(count)
             stats[int(side)][key+'_'+spot.lower()+'_damage'] += int(nominal)
+            continue
+        if event.startswith(('P0 Will: guarantees heads', 'P1 Will: guarantees heads')):
+            stats[int(event[1])]['will_heads_guaranteed'] += 1
+            continue
+        if event.startswith(('P0 Celestic Town Elder: recovers ', 'P1 Celestic Town Elder: recovers ')):
+            stats[int(event[1])]['celestic_recovered_basics'] += 1
+            continue
+        if event.startswith(('P0 Rapid Smashers:', 'P1 Rapid Smashers:')) and event.endswith('now Confused'):
+            stats[int(event[1])]['rapid_smashers_confusions'] += 1
+            continue
+        if event.startswith(('P0 Confusion: tails', 'P1 Confusion: tails')):
+            stats[int(event[1])]['confusion_attacks_failed'] += 1
             continue
         if event.startswith(('P0 Terminating Tail:', 'P1 Terminating Tail:')):
             counts = stats[int(event[1])]

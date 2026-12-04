@@ -24,7 +24,7 @@ _SAFE = _TARGETED | frozenset({
     'trainer_lock_next_turn', 'stiffen', 'discard_fire_1_burn',
     'burn_if_stadium', 'lock_retreat', 'discard_grass_1_poison',
     'snipe_all_bench_10', 'own_point_bonus_30', 'against_ex_plus_30',
-    'extra_fighting_plus_50', 'teary_attack', 'psychic_board_plus_20', 'hexing_flight', 'both_active_energy_5',
+    'extra_fighting_plus_50', 'teary_attack', 'psychic_board_plus_20', 'hexing_flight', 'both_active_energy_5', 'stadium_plus_40',
 })
 
 
