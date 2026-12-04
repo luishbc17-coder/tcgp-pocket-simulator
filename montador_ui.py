@@ -216,6 +216,21 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                  width='stretch', hide_index=True)
                 else:
                     st.caption('Sem resultado comparável na triagem por adversários.')
+                swaps = option.get('swaps')
+                if swaps:
+                    st.markdown('**Trocas testadas nas mesmas partidas**')
+                    rows = []
+                    for row in swaps['rows']:
+                        result = row['screen']
+                        label = ' + '.join(row['changes']) or 'Lista base'
+                        wins = f'{result["wins"]}/{result["games"]}' if result else 'Não concluído'
+                        rows.append({'Versão':label,'Vitórias':wins,
+                                     **({r['name']:f'{r["wins"]}/{r["played"]}' for r in result['rivals']} if result else {})})
+                    st.dataframe(rows, width='stretch', hide_index=True)
+                    st.caption(('A lista exibida incorporou a melhor troca nesta triagem. ' if swaps['changed']
+                                else 'A lista exibida manteve a base. ') +
+                               f'O filtro exige pelo menos {swaps["margin"]} vitórias a mais nesta amostra para trocar. '
+                               'Não é prova de superioridade; confira com outra semente.')
                 _show_report(option['diagnosis'])
                 if st.button('Aplicar ao rascunho',key=f'deck_lab_apply_{i}'):
                     proposed=dict(option['cards'])

@@ -16,6 +16,12 @@ from matchup_compatibility import VALID_ENERGIES
 MAX_OPENING_TRIALS = 1024
 _SCREEN_GAMES = 16
 _SCREEN_CANDIDATES = 12
+_SWAP_FINALISTS = 3
+_SWAP_GROUPS = (
+    ('iono', 'copycat'),
+    ('giant_cape', 'elegant_cape'),
+)
+_SWAP_MARGIN_WINS = 3
 SCREEN_RIVALS = ("mega_altaria_greninja", "hoopa_mega_absol", "suicune_baxcalibur")
 MAX_FINALIST_GAMES = 40
 _HANDLERS = (UnsupportedEffect, RuleError, ValueError, TypeError, KeyError, IndexError)
@@ -545,9 +551,13 @@ def _compatible_reference(rec, get, energy=None):
         return None
 
 
-def _screen(cards, energy, rivals, line, get, seed):
+def _screen(cards, energy, rivals, line, get, seed, *, order=None):
     from batch_runner import run_technical_batch
-    deck = [get(cid)[0] for cid,n in sorted(cards.items()) for _ in range(n)]
+    if order is None:
+        order = [cid for cid,n in sorted(cards.items()) for _ in range(n)]
+    elif Counter(order) != dict(cards):
+        raise ValueError('A ordem experimental não corresponde à lista.')
+    deck = [get(cid)[0] for cid in order]
     rows = []
     for index,(label,other,zone) in enumerate(rivals):
         if dict(cards) == dict(other) and set(energy)==set(zone):
@@ -565,6 +575,61 @@ def _screen(cards, energy, rivals, line, get, seed):
     games = _SCREEN_GAMES*len(rows)
     wins = sum(r['wins'] for r in rows)
     return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':_SCREEN_GAMES}
+
+
+def _swap_variants(cards, fixed, get, known):
+    """Alter a single flexible copy in each relevant role, not pinned copies."""
+    preferred = {}
+    for c in sorted(known,key=lambda c:(c.id not in ('a2b-069','b1-225','a2-147','b3b-065'),c.id)):
+        preferred.setdefault(c.effect,c)
+    counts = _names(cards,get)
+    stage_one = any(get(cid)[0].kind == 'pokemon' and get(cid)[0].stage == 1 for cid in cards)
+    pairs = []
+    for first,second in _SWAP_GROUPS:
+        for a,b in ((first,second),(second,first)):
+            if b not in preferred or b == 'elegant_cape' and not stage_one:
+                continue
+            new = preferred[b]
+            if counts[new.name.casefold()] >= 2:
+                continue
+            donor = next((cid for cid,n in sorted(cards.items()) if n > fixed.get(cid,0)
+                          and get(cid)[0].effect == a),None)
+            if donor:
+                pairs.append((donor,new.id))
+                break
+    sets = [(pair,) for pair in pairs]
+    if len(pairs)==2:
+        sets.append(tuple(pairs))
+    baseline_order = [cid for cid,n in sorted(cards.items()) for _ in range(n)]
+    for changes in sets:
+        order = list(baseline_order)
+        for donor,replacement in changes:
+            order[order.index(donor)] = replacement
+        variation = dict(Counter(order))
+        if all(variation.get(cid,0)>=n for cid,n in fixed.items()):
+            yield changes, variation, order
+
+
+def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed):
+    """Use real games against the same opponents/seeds, replacing exact slots."""
+    chosen_cards, chosen_screen = cards,baseline
+    rows = [{'changes':[], 'screen':baseline}]
+    for changes, variation, order in _swap_variants(cards,fixed,get,known):
+        if not _structure(variation,energy,get,line,fixed):
+            continue
+        try:
+            screen = _screen(variation,energy,rivals,line,get,seed,order=order)
+        except _HANDLERS:
+            screen = None
+        rows.append({'changes':[f'{get(a)[0].name} → {get(b)[0].name}' for a,b in changes],
+                     'screen':screen})
+        if (screen and screen['wins'] >= baseline['wins']+_SWAP_MARGIN_WINS
+                and screen['wins'] > chosen_screen['wins']):
+            chosen_cards,chosen_screen=variation,screen
+    if len(rows)<=1:
+        return cards,baseline,None
+    return chosen_cards,chosen_screen,{'rows':rows,'changed':chosen_cards!=cards,
+        'margin':_SWAP_MARGIN_WINS}
 
 
 def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=(),
@@ -693,7 +758,18 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     tested.sort(key=lambda x:(x[0] is None,-(x[0] or {}).get('rate',0),
                              -approx[tuple(sorted(x[4].items()))],not x[1],x[2]))
     results=[]
+    swap_reviews = 0
+    signatures = set()
     for screen,reference,name,origin,cards in tested[:max(limit,5)]:
+        swaps = None
+        if screen and swap_reviews < _SWAP_FINALISTS:
+            cards,screen,swaps = _test_swaps(cards,screen,fixed,get,known,energy,line,rivals,seed)
+            if swaps:
+                swap_reviews += 1
+        signature = tuple(sorted(cards.items()))
+        if signature in signatures:
+            continue
+        signatures.add(signature)
         diag=_report(cards,energy,catalog,get,raw,trials,seed,line,focus)
         m=diag['metrics']
         if not m.get('completed') or m['failed']:
@@ -715,7 +791,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
         elif rivals:
             diag['advice'].insert(0,'Triagem comparável não concluída para esta lista. Não há evidência contra os rivais selecionados.')
         results.append(dict(name=name,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
-                             score=_opening_score(m,focus),screen=screen,rationale=text,roles=roles))
+                             score=_opening_score(m,focus),screen=screen,rationale=text,roles=roles,swaps=swaps))
     # A one-game gap in a small sample is not decisive; use the measured
     # central plan inside small win-rate bands, never the generic chip alone.
     results.sort(key=lambda x:(x['screen'] is None,
@@ -745,7 +821,10 @@ def _describe_additions(cards, added, focus, get):
         'rare_candy':'pula o Estágio 1 quando a linha evolutiva permite',
         'irida':'cura Pokémon com Energia de Água anexada',
         'red_supporter':'aumenta o dano contra o Ativo ex',
-        'giant_cape':'aumenta o PS do Pokémon equipado',
+        'giant_cape':'dá +20 PS a qualquer Pokémon, inclusive Básicos',
+        'elegant_cape':'dá +30 PS somente enquanto o Pokémon equipado for Estágio 1',
+        'iono':'renova as duas mãos, mantendo a quantidade de cartas de cada jogador',
+        'copycat':'renova sua mão usando o tamanho da mão adversária; pode render mais ou menos cartas',
     }
     for cid,q in sorted(added.items(),key=lambda pair:(-pair[1],pair[0])):
         c=get(cid)[0]
