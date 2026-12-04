@@ -7,7 +7,7 @@ It is an experimental deterministic policy, not trained or optimal AI.
 from __future__ import annotations
 from dataclasses import replace
 from collections import Counter
-from battle_engine import ALL_BENCH_HIT, TYPED_SELF_DISCARD, Attack, Battle, Card, InPlay, Player, RuleAgent
+from battle_engine import ALL_BENCH_HIT, METEOR_PROFILES, TYPED_SELF_DISCARD, Attack, Battle, Card, InPlay, Player, RuleAgent
 from tactical_agent import TacticalAgent
 
 
@@ -195,6 +195,10 @@ class StrategicAgentV097(StrategicAgent):
             amount = 130.0
         elif attack.effect == 'bench_plus_30':
             amount += 30 * bench_count
+        elif attack.effect == 'merciless_strike' and opponent.damage > 0:
+            amount += 50
+        elif attack.effect == 'frenzied_blade':
+            amount += 20 * bench_count
         elif attack.effect == 'both_benches_times_20':
             amount = 20 * bench_count  # conservative without opponent bench count
         elif attack.effect == 'coin_bonus_30':
@@ -294,7 +298,7 @@ class StrategicAgentV097(StrategicAgent):
             value += 38 if any(mon.card.stage == 0 for mon in bench) else 0
         if attack.effect == 'skys_blessing':
             value += 65
-        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+        if attack.effect in METEOR_PROFILES:
             value += 145 if attack.effect == 'draco_meteor' else 170
         if attack.effect == 'snipe_20_bench' and bench:
             value += 12
@@ -380,7 +384,7 @@ class StrategicAgentV097(StrategicAgent):
                     dmg += 20 * (owned['lightning'] + int(zone == 'lightning')*deficit)
                 elif attack.effect == 'water_snipe_130_discard':
                     dmg = 130
-                elif attack.effect in ('draco_meteor', 'draconic_meteor'):
+                elif attack.effect in METEOR_PROFILES:
                     dmg = 135 if attack.effect == 'draco_meteor' else 155
                 elif attack.effect == 'skys_blessing':
                     dmg = 60

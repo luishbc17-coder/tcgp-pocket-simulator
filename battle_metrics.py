@@ -55,6 +55,12 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             'Lum Berry':'lum_berry_cures',
             'Clear Veil':'clear_veil_preventions',
             'Lucky Mittens':'lucky_mittens_resolutions',
+            'Penny':'penny_resolutions',
+            'Looker':'looker_reveals',
+            'Hiker':'hiker_reorders',
+            'Morty':'morty_reorders',
+            'Elesa':'elesa_tool_returns',
+            "Team Rocket's Thieving Machine":'thieving_machine_steals',
             'Poison Barb':'poison_barb_poisonings',
             'Rescue Scarf':'rescue_scarf_resolutions',
             'Big Air Balloon':'big_air_balloon_retreats',
@@ -308,6 +314,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[int(event[1])]['piercing_spin_bench_hits'] += 1
             continue
         trainer_activity = (
+            (' Fossil played: ', 'fossils_played'),
+            (' Fossil discarded: ', 'fossils_discarded'),
             (' Genome Converter Y: moves ', 'genome_converter_y_moves'),
             (' Psychic Blaster: ', 'psychic_blaster_uses'),
             (' Lusamine: recovers ', 'lusamine_plays'),

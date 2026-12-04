@@ -16,7 +16,7 @@ _TARGETED = frozenset({
 # Conservative allowlist. Effects requiring hidden info, a flip, a random
 # roll, or inference about a future turn are delegated to the old policy.
 _SAFE = _TARGETED | frozenset({
-    '', 'heal_self_30', 'bench_plus_30', 'recoil_10', 'recoil_20', 'recoil_50',
+    '', 'heal_self_30', 'bench_plus_30', 'recoil_10', 'recoil_20', 'recoil_50', 'head_smash_recoil', 'merciless_strike', 'frenzied_blade',
     'item_lock_next_turn', 'sleep_active', 'both_benches_times_20',
     'mega_burst', 'scorching_interruption', 'fire_extra_2_plus_60', 'lightning_each_plus_20', 'basic_plus_50',
     'discard_all_self_energy', 'cursed_jewel', 'discard_2_lightning', *TYPED_SELF_DISCARD,
@@ -215,4 +215,5 @@ class TacticalFinishAgent(PlanningAgentV0914):
         where=f' em {target.card.name}' if target else ''
         battle.log.append(f'P{battle.current} IA tática: {proof.attack.name}{where}; {detail}')
         self._note('tactical_finish',proof.attack.name+where,[],detail)
+        self._iris_drayden_when_useful(battle, proof.attack)
         battle.attack(proof.attack,target=target)

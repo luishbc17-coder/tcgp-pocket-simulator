@@ -192,6 +192,7 @@ class TacticalAgent(RuleAgent):
         if battle.finished:
             battle.end_turn()
             return
+        self._thieving_machine_when_useful(battle)
         self._celestic_town_elder_when_useful(battle)
         self._four_trainer_items_when_useful(battle)
         self._researcher_and_puppies_when_useful(battle)
@@ -289,6 +290,7 @@ class TacticalAgent(RuleAgent):
 
         # v0.9.12 optional public-state sequencing hook. Earlier agents keep
         # their original evolution order; no engine legality rules change.
+        self._bench_fossils_when_useful(battle)
         evolution_hook = getattr(self, '_execute_planned_evolutions', None)
         if evolution_hook is not None:
             evolution_hook(battle)
@@ -346,6 +348,8 @@ class TacticalAgent(RuleAgent):
                     self._shear_when_useful(battle, mon)
                 elif mon.ability == 'volt_charge' and 'lightning' in p.energy_types:
                     battle.use_ability(mon)
+                elif mon.ability == 'aqua_charge' and 'water' in p.energy_types:
+                    battle.use_ability(mon)
                 elif (mon.ability == 'electrocreation' and 'lightning' in p.energy_types
                       and p.active and p.active.card.has_type('lightning')):
                     battle.use_ability(mon)
@@ -378,6 +382,7 @@ class TacticalAgent(RuleAgent):
             if wally and stage2:
                 target = max(stage2, key=lambda mon:(mon is p.active, -len(mon.energy)))
                 battle.play_trainer(wally, target=target)
+        self._complex_supporters_when_useful(battle, urgent=True)
         self._team_supporters_when_useful(battle, urgent_only=True)
         if battle.finished:
             battle.end_turn()
@@ -402,6 +407,7 @@ class TacticalAgent(RuleAgent):
         for card in list(p.playable_hand()):
             if card.kind == 'pokemon' and card.stage == 0 and len(p.bench) < 3:
                 battle.bench_basic(card, trigger_bench_ability=(card.ability == 'legendary_drive' and sum(len(x.energy) for x in p.all_in_play()) >= 2))
+        self._bench_fossils_when_useful(battle)
         self._electric_generator_when_useful(battle)
         if battle.finished:
             battle.end_turn()
@@ -552,6 +558,10 @@ class TacticalAgent(RuleAgent):
         self._silver_when_useful(battle)
         self._dark_chase_when_useful(battle)
         self._team_supporters_when_useful(battle)
+        self._complex_supporters_when_useful(battle)
+        if battle.finished:
+            battle.end_turn()
+            return
         if battle.finished:
             battle.end_turn()
             return
@@ -563,8 +573,11 @@ class TacticalAgent(RuleAgent):
         self._full_heal_when_useful(battle)
         self._potion_when_useful(battle)
         self._super_potion_when_useful(battle)
+        self._defensive_trainers_when_useful(battle)
         self._draw_refresh_when_useful(battle)
         self._draw_stadium_when_useful(battle)
+        self._discard_fossil_when_useful(battle)
+        self._attach_attack_tools_when_useful(battle)
         if p.active and p.active.can_attack:
             viable = [a for a in battle.available_attacks(p.active, p.all_in_play())
                       if battle.can_pay_energy(p.active, a, foe.active, attack_supporter=p.active_damage_supporter)
@@ -602,6 +615,7 @@ class TacticalAgent(RuleAgent):
         return True
 
     def _execute_selected(self, battle: Battle, selected: Attack):
+        self._iris_drayden_when_useful(battle, selected)
         self._will_when_useful(battle, selected)
         sacrifice = self._chase_order_sacrifice(battle, selected)
         if sacrifice is None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import copy
 from dataclasses import replace
-from battle_engine import ALL_BENCH_HIT, TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, Card
+from battle_engine import ALL_BENCH_HIT, METEOR_PROFILES, TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, Card
 from strategic_agent import StrategicAgentV097
 
 
@@ -1143,6 +1143,9 @@ class PlanningAgentV0912(PlanningAgentV0911):
             elif ability=='volt_charge' and p.energy_types==('lightning',):
                 battle.use_ability(mon)
                 self._turn_sequence_events.append({'kind':'ability','name':ability})
+            elif ability=='aqua_charge' and 'water' in p.energy_types:
+                battle.use_ability(mon)
+                self._turn_sequence_events.append({'kind':'ability','name':ability})
             elif (ability=='electrocreation' and p.energy_types==('lightning',) and p.active
                   and p.active.card.has_type('lightning')):
                 battle.use_ability(mon)
@@ -1215,10 +1218,10 @@ class PlanningAgentV0912(PlanningAgentV0911):
         if (attack.effect == 'lightning_board_4_plus_70'
                 and sum(mon.energy.count('lightning') for mon in board) >= 4):
             attack = replace(attack, damage=attack.damage + 70)
-        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+        if attack.effect in METEOR_PROFILES:
             # Evaluate the public board without choosing an actual target.
             from math import comb
-            rolls, unit = (4, 50) if attack.effect == 'draco_meteor' else (1, 250)
+            rolls, unit = METEOR_PROFILES[attack.effect]
             targets = [foe, *foe_bench]
             chance = 1 / len(targets)
             active_damage = value = 0.0
@@ -1250,8 +1253,9 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 clemont_bonus = getattr(player, 'clemont_damage_bonus', 0)
                 if clemont_bonus and attack.damage > 0:
                     attack = replace(attack, damage=attack.damage + clemont_bonus)
-        if attack.effect == 'both_benches_times_20':
-            attack = replace(attack, damage=20 * (len(board) - 1 + len(foe_bench)), effect='')
+        if attack.effect in ('both_benches_times_20', 'frenzied_blade'):
+            base = attack.damage if attack.effect == 'frenzied_blade' else 0
+            attack = replace(attack, damage=base + 20 * (len(board) - 1 + len(foe_bench)), effect='')
         if attack.effect == 'stadium_plus_40' and getattr(self._context_battle, 'stadium', None):
             attack = replace(attack, damage=attack.damage + 40)
         if attack.effect == 'own_tools_times_40':
@@ -1653,7 +1657,7 @@ class PlanningAgentV0914(PlanningAgentV09121):
             value += 20
         if attack.effect == 'skys_blessing':
             value += 68 if 'water' not in attacker.energy or 'lightning' not in attacker.energy else 34
-        if attack.effect in ('draco_meteor', 'draconic_meteor'):
+        if attack.effect in METEOR_PROFILES:
             value += 138  # e.g. when evaluating a future turn without the full opposing bench
         if attack.effect == 'astonish_shuffle':
             value += 12  # random disruption, no peek at the opponent's hand

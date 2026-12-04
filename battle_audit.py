@@ -109,6 +109,7 @@ def snapshot(game: Battle, action: str) -> dict:
             return None
         return {
             'id': p.card.id, 'name': p.card.name, 'tags': list(p.card.tags),
+            'fossil': p.card.effect == 'fossil',
             'disguise_ready': p.disguise_ready,
             'types': [kind for kind in (p.card.element, p.card.second_type) if kind],
             'retreat_locked': p.retreat_locked, 'teary_reduction': p.teary_reduction,
@@ -138,6 +139,7 @@ def snapshot(game: Battle, action: str) -> dict:
             'discarded_energy': dict(p.energy_discard),
             'zone_energy': p.zone_energy, 'zone_next': p.zone_next,
             'discarded_tools': [card.name for card in p.discarded_tools],
+            'discarded_fossils': [card.name for card in p.discarded_items if card.effect == 'fossil'],
             'active': pokemon_state(p.active),
             'bench': [pokemon_state(c) for c in p.bench],
         } for p in game.players],
@@ -148,7 +150,7 @@ class AuditedBattle(Battle):
     """Check core invariants after each public action, optionally store snapshots."""
     AUDIT_ACTIONS = (
         'begin_turn', 'bench_basic', 'evolve', 'rare_candy', 'attach',
-        'use_ability', 'equip_tool', 'play_stadium', 'use_stadium', 'play_trainer', 'retreat', 'attack', 'end_turn'
+        'use_ability', 'equip_tool', 'play_stadium', 'use_stadium', 'play_trainer', 'retreat', 'discard_fossil', 'attack', 'end_turn'
     )
 
     def __init__(self, *args, collect_trace=False, **kwargs):
