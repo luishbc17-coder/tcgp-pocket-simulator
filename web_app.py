@@ -22,7 +22,7 @@ from matrix_replay import replay_matrix_round
 from deck_transfer import stage_transfer, apply_pending_transfer
 from batch_runner import run_technical_batch, MAX_BATCH_GAMES, MODE_AGENTS, verify_engine_compatibility
 from policy_duel import duel_policies
-from deck_identity import describe_selection, compare_decks
+from deck_identity import describe_compiled, describe_selection, compare_decks
 from visual_theme import (CSS, VERSION, section, is_pokemon, card_caption,
                           deck_overview, matchup_preview, result_bars, status_pill, library_summary,
                           matrix_rank_cards, matrix_pair_cards, matrix_heatmap, compact_header)
@@ -315,7 +315,9 @@ if current_view == 'Meu deck':
     actions[0].button('Adicionar cartas', key='builder_open_catalog',
                       on_click=go_to, args=('Cartas',), use_container_width=True)
     actions[1].button('Testar este deck', key='builder_open_duel', type='primary',
-                      on_click=go_to, args=('Duelo',), disabled=total()!=20,
+                      on_click=go_to, args=('Duelo',),
+                      disabled=total()!=20 or not st.session_state.energy,
+                      help='Abre o Duelo com as cartas e energias atuais, mesmo sem salvar.',
                       use_container_width=True)
     with st.expander(f'📚 Biblioteca de decks — {len(DECKS)} listas de 20 cartas', expanded=(total()==0)):
         st.caption('Comece com uma lista pronta ou ajuste uma lista que já usa. '
@@ -625,9 +627,19 @@ if current_view == 'Matriz entre decks':
     with st.expander('🧠 Comparar IAs (A/B)', expanded=False):
         st.caption('Duas IAs jogam entre si com o mesmo deck, alternando quem começa. '
                    'A Planejadora v0.9.14 fica aqui como referência para medir o que mudou.')
+        current_deck_option = '__my_current_deck__'
         duel_slug = st.selectbox('Deck de referência para ambas as IAs',
-            list(DECKS), format_func=lambda slug: DECKS[slug]['name'],
+            [*DECKS, current_deck_option],
+            format_func=lambda slug: 'Meu deck atual (edições incluídas)'
+                if slug == current_deck_option else DECKS[slug]['name'],
             key='direct_duel_deck_v098')
+        using_current = duel_slug == current_deck_option
+        shared_deck = payload() if using_current else get_preset(duel_slug)
+        duel_deck_ready = not using_current or (total() == 20 and bool(shared_deck['energy_types']))
+        if using_current:
+            st.text(f'As duas IAs usam: {shared_deck["name"] or "Meu deck"} · {total()}/20 cartas')
+            if not duel_deck_ready:
+                st.info('Complete as 20 cartas e selecione energia em Meu deck para comparar as IAs.')
         available_policy('direct_duel_a_v098', AB_MODES, 'planning_v0915')
         available_policy('direct_duel_b_v098', AB_MODES, 'planning')
         duel_col1, duel_col2 = st.columns(2)
@@ -649,44 +661,44 @@ if current_view == 'Matriz entre decks':
         st.caption('Na validação reservada, as sementes são deslocadas em +10 milhões. '
                    'Não use o resultado de validação para ajustar pesos e depois '
                    'afirmar que essa mesma amostra é independente.')
-        duel_preset = get_preset(duel_slug)
-        duel_block = duel_preset.get('simulation_blocked_reason','')
+        duel_block = shared_deck.get('simulation_blocked_reason', '')
+        duel_config = (shared_deck, ai_a, ai_b, int(duel_games), int(duel_seed), benchmark_split)
         if ai_a == ai_b:
             st.info('🪞 Self-play ativado: uma IA enfrenta uma cópia idêntica. A taxa de vitória entre clones NÃO indica força; avalie equilíbrio entre primeiro/segundo, recuos, evolução e ataques.')
         if duel_block:
             st.warning(f'Deck ainda não auditado: {duel_block}')
-        can_duel = not duel_block
+        can_duel = duel_deck_ready and not duel_block
         if st.button('🪞 Executar self-play' if ai_a==ai_b else '⚔️ Comparar políticas',
                      key='run_direct_duel_v098',use_container_width=True,
                      disabled=not can_duel):
             progress_duel = st.progress(0,text='Preparando confronto entre IAs…')
             try:
                 game_cards_duel = matrix_data if matrix_data is not None else fetch_gameplay_catalog()
-                diagnosis_duel=inspect_deck(duel_preset,cards,game_cards_duel)
+                diagnosis_duel=inspect_deck(shared_deck,cards,game_cards_duel)
                 if not diagnosis_duel['technical_demo_ready']:
                     raise ValueError('Deck incompatível. Revise as cartas pendentes no catálogo antes de jogar.')
                 duel_report=duel_policies(
-                    load_compiled_deck(duel_preset,game_cards_duel),
-                    tuple(duel_preset['energy_types']),
+                    load_compiled_deck(shared_deck,game_cards_duel),
+                    tuple(shared_deck['energy_types']),
                     evolution_line_map(game_cards_duel),
                     policy_a=ai_a,policy_b=ai_b,games=int(duel_games),
                     seed=int(duel_seed), benchmark_split=benchmark_split,
-                    keep_replay=True,deck_name=duel_preset['name'],
+                    keep_replay=True,deck_name=shared_deck['name'],
                     progress=lambda done,target:progress_duel.progress(
                         min(1.,done/target),text=f'{done}/{target} partidas')
                         if target else None)
                 st.session_state['direct_duel_report_v098']={
-                    'config':(duel_slug,ai_a,ai_b,int(duel_games),int(duel_seed),benchmark_split),
+                    'config':duel_config,
                     'report':duel_report}
                 progress_duel.progress(1.,text='Comparação concluída')
             except (RuleError,UnsupportedEffect,ValueError,TypeError,IndexError,
                     KeyError,AssertionError,AttributeError,RuntimeError) as exc:
                 st.error(f'Confronto das IAs não pôde ser executado: {type(exc).__name__}: {exc}')
         saved_duel=st.session_state.get('direct_duel_report_v098')
-        if saved_duel and saved_duel['config']==(duel_slug,ai_a,ai_b,int(duel_games),int(duel_seed),benchmark_split):
+        if saved_duel and saved_duel['config']==duel_config:
             report=saved_duel['report']
             st.metric('Partidas auditadas',report['completed'])
-            st.caption('Deck: '+str(report.get('deck_name',duel_preset['name'])))
+            st.caption('Deck: '+str(report.get('deck_name',shared_deck['name'])))
             st.caption('Conjunto: '+str(report.get('benchmark_split','development'))+
                 ' · primeira semente: '+str(report.get('effective_seed',report['seed'])))
             o=report['outcomes'];ci=report['a_score_interval']
@@ -1175,12 +1187,27 @@ if current_view == 'Contra vários':
 
 if current_view == 'Duelo':
     st.markdown(section('Duelo contra um adversário',
-        'Escolha uma lista rival e rode uma partida ou um lote contra ela.',
+        'Use seu deck editado contra uma lista rival.',
         'SIMULAR · UM ADVERSÁRIO'), unsafe_allow_html=True)
+    player_payload = payload()
+    st.subheader('Seu deck no duelo')
+    st.text(f'{player_payload["name"].strip() or "Meu deck"} · {total()}/20 cartas'
+            f' · Energia: {", ".join(player_payload["energy_types"]) or "não selecionada"}')
+    st.caption('Esta é a lista atual de Meu deck, com todas as alterações, mesmo sem salvar. '
+               'Escolher um deck do meta abaixo altera somente o adversário.')
+    st.button('Voltar para editar Meu deck', key='duel_open_builder', on_click=go_to,
+              args=('Meu deck',))
+    with st.expander('Conferir as cartas do meu deck antes de rodar'):
+        if player_payload['cards']:
+            st.dataframe([{'Qtd.': n, 'Carta': by_id.get(cid, {}).get('name', cid), 'ID': cid}
+                          for cid, n in player_payload['cards'].items()], hide_index=True)
+        else:
+            st.info('Nenhuma carta adicionada.')
+    if total() != 20 or not player_payload['energy_types']:
+        st.info('Para testar, complete as 20 cartas e selecione ao menos um tipo de energia em Meu deck.')
+        st.stop()
     agent_mode = simulation_policy()
-    if total() != 20:
-        st.info('Para liberar o teste, monte uma lista de 20 cartas em Meu deck.')
-        st.button('Montar meu deck', key='duel_open_builder', on_click=go_to, args=('Meu deck',))
+    st.subheader('Adversário')
     opponent_mode = st.radio('Deck adversário',
         ['Deck do meta','Importar JSON','Deck salvo na sessão','Espelhar meu deck (depuração)'],
         horizontal=False, key='opponent_mode')
@@ -1237,20 +1264,20 @@ if current_view == 'Duelo':
         else:
             st.info('Nenhum deck foi salvo nesta sessão. Salve um na aba Meu deck ou importe JSON.')
     else:
-        opponent_payload = parse_payload(payload())
+        opponent_payload = parse_payload(player_payload)
         st.caption('Usa sua própria lista como adversária para depuração, não como previsão do metagame.')
 
     if opponent_payload is not None:
         try:
             with st.spinner('Verificando as cartas no catálogo de batalha...'):
                 game_cards = fetch_gameplay_catalog()
-            match_report = inspect_matchup(payload(),opponent_payload,cards,game_cards)
+            match_report = inspect_matchup(player_payload,opponent_payload,cards,game_cards)
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
             st.error(f'Não foi possível conferir os dois decks: {exc}')
         else:
             left_r = match_report['player']
             right_r = match_report['opponent']
-            preview_left = describe_selection(payload(), 'Meu deck')
+            preview_left = describe_selection(player_payload, 'Meu deck')
             preview_right = describe_selection(opponent_payload, 'Adversário')
             preview_comparison = compare_decks(preview_left, preview_right)
             st.markdown(matchup_preview(preview_left, preview_right),
@@ -1295,7 +1322,7 @@ if current_view == 'Duelo':
             st.subheader('Simule uma partida e veja o histórico')
             st.caption('Execução apenas para depuração. A IA é básica, certas regras ainda '
                        'não estão modeladas e resultados não representam win rates reais.')
-            player_id=describe_selection(payload(),'Meu deck').get('recognized_preset')
+            player_id=describe_selection(player_payload,'Meu deck').get('recognized_preset')
             player_pending=DECKS.get(player_id,{}).get('simulation_blocked_reason','')
             opponent_id=describe_selection(opponent_payload,'Adversário').get('recognized_preset')
             opponent_pending=(opponent_payload.get('simulation_blocked_reason') or
@@ -1303,13 +1330,16 @@ if current_view == 'Duelo':
             if match_report['technical_demo_ready'] and not (player_pending or opponent_pending):
                 technical_seed = st.number_input('Semente do duelo',min_value=0,
                                                   value=20261116,key='technical_seed')
-                if st.button('▶ Executar uma partida de depuração',use_container_width=True):
+                if st.button('▶ Simular a lista atual e ver o replay', key='run_current_duel_replay',
+                             type='primary', use_container_width=True):
                     try:
+                        compiled_left = load_compiled_deck(player_payload,game_cards)
+                        describe_compiled(compiled_left, player_payload['energy_types'], player_payload)
                         demo=play_fixture_match(
-                            load_compiled_deck(payload(),game_cards),
+                            compiled_left,
                             load_compiled_deck(opponent_payload,game_cards),
                             seed=int(technical_seed),
-                            energy_left=tuple(payload()['energy_types']),
+                            energy_left=tuple(player_payload['energy_types']),
                             energy_right=tuple(opponent_payload['energy_types']),
                             line_map=evolution_line_map(game_cards),
                             agent_cls=MODE_AGENTS[agent_mode])
@@ -1318,14 +1348,15 @@ if current_view == 'Duelo':
                             'seed':int(technical_seed), 'turns':demo.turn,
                             'winner':demo.winner,
                             'first_player':demo.first,
-                            'energy_left':list(payload()['energy_types']),
+                            'energy_left':list(player_payload['energy_types']),
                             'energy_right':list(opponent_payload['energy_types']),
                             'events':demo.log,
-                            'left':payload(),'right':opponent_payload}
+                            'left':player_payload,'right':opponent_payload}
                     except (RuleError, UnsupportedEffect, ValueError, IndexError) as exc:
                         st.error(f'Partida técnica interrompida: {exc}')
                 trace=st.session_state.get('debug_trace')
-                if trace and trace['left']==payload() and trace['right']==opponent_payload and trace.get('agent_mode')==agent_mode:
+                if (trace and trace['left']==player_payload and trace['right']==opponent_payload
+                        and trace.get('agent_mode')==agent_mode and trace['seed']==int(technical_seed)):
                     st.info(f'Depuração concluída: {trace["turns"]} meios-turnos; '
                             'veja o histórico abaixo. O resultado não estima competitividade.')
                     with st.expander('Histórico da partida',expanded=True):
@@ -1336,6 +1367,8 @@ if current_view == 'Duelo':
                     st.download_button('⬇️ Baixar replay JSON',
                                        json.dumps(trace,ensure_ascii=False,indent=2),
                                        file_name='duelo_debug.json',mime='application/json')
+                elif trace:
+                    st.info('A lista rival, seu deck, a IA ou a semente mudou. Rode uma nova partida para ver o replay da seleção atual.')
                 st.divider()
                 st.subheader('🧪 Lotes auditados · v0.9')
                 st.warning('Estes resultados medem o comportamento de uma IA experimental num '
@@ -1358,7 +1391,7 @@ if current_view == 'Duelo':
                         bar.progress(min(done / expected, 1.0),
                                      text=f'{done}/{expected} partidas processadas')
                     try:
-                        selected_left = payload()
+                        selected_left = player_payload
                         selected_right = opponent_payload
                         report_batch = run_technical_batch(
                             load_compiled_deck(selected_left, game_cards),
@@ -1378,7 +1411,10 @@ if current_view == 'Duelo':
                     finally:
                         bar.empty()
                 stored = st.session_state.get('technical_batch_v09')
-                if stored and stored['left'] == payload() and stored['right'] == opponent_payload and stored.get('agent_mode')==agent_mode:
+                if (stored and stored['left'] == player_payload and stored['right'] == opponent_payload
+                        and stored.get('agent_mode')==agent_mode
+                        and stored['report']['configured']==int(batch_n)
+                        and stored['report']['seed']==int(batch_seed)):
                     result = stored['report']
                     report_left, report_right = result['decks']['left'], result['decks']['right']
                     st.markdown('**Decks confirmados no lote**')
@@ -1433,6 +1469,12 @@ if current_view == 'Duelo':
                                 st.dataframe([{'Ataque':move,'Usos':n}
                                               for move,n in sorted(attacks.items(),key=lambda kv:(-kv[1],kv[0]))[:8]],
                                              use_container_width=True,hide_index=True)
+                                trainers = telemetry[side].get('trainers_by_name', {})
+                                st.caption(label + ' · Treinadores jogados')
+                                st.dataframe([{'Treinador': name, 'Usos': n}
+                                              for name, n in sorted(trainers.items(), key=lambda kv: (-kv[1], kv[0]))],
+                                             use_container_width=True, hide_index=True)
+                        st.caption('Um Treinador na lista pode não ser jogado: depende da compra, das condições do efeito e das decisões da IA.')
                     if result.get('duration_distribution'):
                         with st.expander('⏱️ Duração das partidas'):
                             st.dataframe([{'Meios-turnos':intervalo,'Partidas':qtde}
@@ -1474,6 +1516,8 @@ if current_view == 'Duelo':
                         json.dumps(result,ensure_ascii=False,indent=2),
                         file_name='lote_tecnico_v09.json', mime='application/json',
                         use_container_width=True)
+                elif stored:
+                    st.info('A configuração mudou. Execute um novo lote para testar a seleção atual.')
             else:
                 st.warning('Duelo técnico bloqueado: ainda há cartas ou efeitos aguardando auditoria.')
                 if player_pending:
@@ -1486,7 +1530,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Treinadores 2: novos efeitos de busca, cura e controle.')
+    st.caption('Correção do deck editado · inclui o Pacote Treinadores 2.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

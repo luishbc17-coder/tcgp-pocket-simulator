@@ -76,8 +76,7 @@ def compare_decks(left: dict, right: dict) -> dict:
     mirror = same_cards and sorted(left['energy_types']) == sorted(right['energy_types'])
     if mirror:
         warning = ('Confronto espelhado: ambos os lados usam as mesmas 20 cartas '
-                   'e os mesmos tipos de energia. Os resultados NÃO comparam '
-                   'Mega Altaria/Greninja com Hoopa/Mega Absol.')
+                   'e os mesmos tipos de energia. Este resultado não compara dois decks diferentes.')
     elif same_cards:
         warning = ('Mesmas cartas nos dois lados, mas energias diferentes. '
                    'Confirme se essa comparação era intencional.')
