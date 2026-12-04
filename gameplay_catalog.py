@@ -108,6 +108,9 @@ TRAINER_EFFECTS = {
     "Clemont's Backpack": ('clemonts_backpack', (
         "During this turn, attacks used by your Magneton or Heliolisk do +20 damage to your opponent's Pokémon.",
     )),
+    'Korrina': ('korrina', (
+        "During this turn, attacks used by your [F] Pokémon do +30 damage to your opponent's Active Pokémon ex.",
+    )),
     'Dawn': ('dawn_move_energy', (
         'Move an Energy from 1 of your Benched Pokémon to your Active Pokémon.',
     )),
@@ -215,10 +218,36 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    if (r['name'] == 'Riolu' and name == 'Fighting Fist' and cost == ('fighting',) and damage == 10
+            and _same_text(effect, "If your opponent's Active Pokémon is a Pokémon ex, this attack does 30 more damage.")):
+        return Attack(name, cost, damage, 'against_ex_plus_30')
+    if (r['name'] == 'Mega Lucario ex' and name == 'Fighting Pulse' and cost == ('fighting','fighting')
+            and damage == 90 and _same_text(effect, 'If this Pokémon has at least 1 extra [F] Energy attached, this attack does 50 more damage.')):
+        return Attack(name, cost, damage, 'extra_fighting_plus_50')
+    if (r['name'] == 'Hitmonlee' and name == 'Stretch Kick' and cost == ('fighting',)
+            and damage in (None,0) and _same_text(effect, "This attack does 30 damage to 1 of your opponent's Benched Pokémon.")):
+        return Attack(name, cost, 0, 'bench_only_30')
+    if (r['name'] == 'Bonsly' and name == 'Teary Attack' and not cost and damage == 10
+            and _same_text(effect, "During your opponent's next turn, attacks used by the Defending Pokémon do −30 damage.")):
+        return Attack(name, cost, damage, 'teary_attack')
+    if (r['name'] == 'Rockruff' and name == 'Signs of Evolution' and cost == ('fighting',)
+            and damage in (None,0) and _same_text(effect, 'Put a random card that evolves from Rockruff from your deck into your hand.')):
+        return Attack(name, cost, 0, 'search_rockruff_evolution')
     if (r['name'] == 'Mega Greninja ex' and name == 'Splash of Darkness' and damage == 100
             and cost == ('water', 'water') and _same_text(effect,
             "During your opponent's next turn, the Defending Pokémon can't retreat.")):
         return Attack(name, cost, damage, 'lock_retreat')
+    if (r['name'] == 'Cosmog' and name == 'Teleport' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Switch this Pokémon with 1 of your Benched Pokémon.')):
+        return Attack(name, cost, 0, 'teleport')
+    if (r['name'] == 'Meltan' and name == 'Amass' and cost == ('metal',)
+            and damage in (None, 0) and _same_text(effect,
+            'Take 1 [M] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return Attack(name, cost, 0, 'amass_metal_1')
+    if (r['name'] == 'Solgaleo ex' and name == 'Sol Breaker' and cost == ('metal','metal')
+            and damage == 120 and _same_text(effect, 'This Pokémon also does 10 damage to itself.')):
+        return Attack(name, cost, damage, 'recoil_10')
     if (r['name'] == 'Pupitar' and name == 'Amass' and cost == ('colorless',)
             and damage in (None, 0) and _same_text(effect,
             'Take 2 [F] Energy from your Energy Zone and attach it to this Pokémon.')):
@@ -424,6 +453,21 @@ def _recognize_ability(r: dict) -> str:
         return ''
     name = data.get('name')
     effect = data.get('effect')
+    if (r['name'] == 'Lucario' and name == 'Fighting Coach' and _same_text(effect,
+            "Attacks used by your [F] Pokémon do +20 damage to your opponent's Active Pokémon.")):
+        return 'fighting_coach'
+    if (r['name'] == 'Lycanroc ex' and name == 'Reflexive Retaliation' and _same_text(effect,
+            "If this Pokémon is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 30 damage to the Attacking Pokémon.")):
+        return 'reflexive_retaliation'
+    if (r['name'] == 'Solgaleo ex' and name == 'Rising Road' and _same_text(effect,
+            'Once during your turn, if this Pokémon is on your Bench, you may switch it with your Active Pokémon.')):
+        return 'rising_road'
+    if (r['name'] == 'Galarian Perrserker' and name == 'Dig Up' and _same_text(effect,
+            'Once during your turn, when you play this Pokémon from your hand to evolve 1 of your Pokémon, you may put 2 random Pokémon Tool cards from your discard pile into your hand.')):
+        return 'dig_up'
+    if (r['name'] == 'Melmetal' and name == 'Metal Scrum' and _same_text(effect,
+            "As long as this Pokémon is in play, all of your [M] Pokémon take −20 damage from attacks from your opponent's Pokémon. This effect doesn't stack.")):
+        return 'metal_scrum'
     if (r['name'] == 'Frogadier' and name == 'Sudden Duplication' and _same_text(effect,
             'Once during your turn, when you play this card from your hand to evolve 1 of your Pokémon, you may use this Ability. Put a random Frogadier from your deck onto your Bench.')):
         return 'sudden_duplication'
@@ -527,9 +571,18 @@ def compile_card(raw: dict) -> Card:
             if raw['name'] == 'Soothing Shore' and _same_text(raw.get('card_text'),
                     "At the end of each player's turn, that player heals 20 damage from each of their Pokémon that has any [W] Energy attached."):
                 return Card(raw['id'], raw['name'], kind, effect='soothing_shore')
+            if raw['name'] == 'Arena of Antiquity' and _same_text(raw.get('card_text'),
+                    "Attacks used by each [F] Pokémon in play (both yours and your opponent's) do +20 damage to the opponent's Active Pokémon ex."):
+                return Card(raw['id'], raw['name'], kind, effect='arena_of_antiquity')
             raise UnsupportedEffect(f"{raw['name']}: efeito de Stadium não reconhecido")
         if kind == 'tool':
             detail = raw.get('card_text')
+            if (raw['name'] == 'Rocky Helmet' and _same_text(detail,
+                    "If the Pokémon this card is attached to is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 20 damage to the Attacking Pokémon.")):
+                return Card(raw['id'], raw['name'], kind, effect='rocky_helmet')
+            if (raw['name'] == 'Metal Core Barrier' and _same_text(detail,
+                    "If this card is attached to 1 of your Pokémon, discard it at the end of your opponent's turn. The [M] Pokémon this card is attached to takes −50 damage from attacks from your opponent's Pokémon.")):
+                return Card(raw['id'], raw['name'], kind, effect='metal_core_barrier')
             if (raw['name'] == 'Light Ball' and _same_text(detail,
                     "Attacks used by the Pikachu ex this card is attached to do +30 damage to your opponent's Active Pokémon.")):
                 return Card(raw['id'], raw['name'], kind, effect='light_ball')

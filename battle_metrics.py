@@ -85,8 +85,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
                 stats[int(side)]['manual_energy'] += 1
             else:
                 stats[int(side)]['effect_energy'] += 1
-                if source == 'Amass':
-                    stats[int(side)]['amass_fighting_attached'] += 1
+                if source == 'Amass' and _energy in ('metal', 'fighting'):
+                    stats[int(side)][f'amass_{_energy}_attached'] += 1
                 if source in ('Electrocreation', 'Charge'):
                     key = 'electrocreation_attachments' if source == 'Electrocreation' else 'charge_attachments'
                     stats[int(side)][key] += 1
@@ -134,6 +134,20 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             counts['soothing_shore_heals'] += 1
             counts['soothing_shore_healed_hp'] += int(event.split(' heals ', 1)[1].split(' ', 1)[0])
             continue
+        if event.startswith(('P0 Rising Road:', 'P1 Rising Road:', 'P0 Teleport:', 'P1 Teleport:')):
+            key = 'rising_road_switches' if 'Rising Road:' in event else 'teleport_switches'
+            stats[int(event[1])][key] += 1
+            continue
+        if event.startswith(('P0 Dig Up:', 'P1 Dig Up:')):
+            stats[int(event[1])]['dig_up_tools_retrieved'] += int(event.split(' retrieves ',1)[1].split(' ',1)[0])
+            continue
+        if event.startswith(('P0 Metal Scrum:', 'P1 Metal Scrum:', 'P0 Metal Core Barrier:', 'P1 Metal Core Barrier:')):
+            key = 'metal_scrum' if 'Metal Scrum:' in event else 'metal_core_barrier'
+            if ' prevents ' in event:
+                stats[int(event[1])][key + '_damage_prevented'] += int(event.split(' prevents ',1)[1].split(' ',1)[0])
+            else:
+                stats[int(event[1])][key + '_expirations'] += 1
+            continue
         if event.startswith(('P0 Crushing Rampage:', 'P1 Crushing Rampage:')):
             stats[int(event[1])]['crushing_rampage_cards_discarded'] += int(event.split(' discards ',1)[1].split(' ',1)[0])
             continue
@@ -178,6 +192,23 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         if event.startswith(("P0 Clemont's Backpack:", "P1 Clemont's Backpack:")):
             stats[int(event[1])]['clemonts_backpack_uses'] += 1
+            continue
+        fighting = re.match(r'^P([01]) (Fighting Coach|Fighting Fist|Fighting Pulse|Korrina|Arena of Antiquity): \+(\d+)', event)
+        if fighting:
+            side, effect_name, amount = fighting.groups()
+            stats[int(side)][effect_name.lower().replace(' ', '_') + '_bonus_damage'] += int(amount)
+            continue
+        if event.startswith(('P0 Teary Attack:', 'P1 Teary Attack:')):
+            stats[int(event[1])]['teary_debuffs' if event.endswith('next turn') else 'teary_damage_reductions'] += 1
+            continue
+        if event.startswith(('P0 Stretch Kick:', 'P1 Stretch Kick:')):
+            stats[int(event[1])]['stretch_kick_bench_hits'] += 1
+            continue
+        if event.startswith(('P0 Signs of Evolution: 1', 'P1 Signs of Evolution: 1')):
+            stats[int(event[1])]['signs_of_evolution_hits'] += 1
+            continue
+        if event.startswith(('P0 Rocky Helmet:', 'P1 Rocky Helmet:', 'P0 Reflexive Retaliation:', 'P1 Reflexive Retaliation:')):
+            stats[int(event[1])]['rocky_helmet_hits' if 'Rocky Helmet' in event else 'reflexive_retaliation_hits'] += 1
             continue
         if event.startswith(('P0 Stiffen:', 'P1 Stiffen:')):
             stats[int(event[1])]['stiffen_uses'] += 1

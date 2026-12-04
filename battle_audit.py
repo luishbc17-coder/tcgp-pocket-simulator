@@ -9,7 +9,7 @@ from typing import Callable
 from battle_engine import Battle, InPlay, MAX_TURNS, RuleError
 
 # Increment when snapshots or audit invariants must ship with the engine.
-AUDIT_SCHEMA_VERSION = 2
+AUDIT_SCHEMA_VERSION = 3
 
 
 class StateInvariantError(RuleError):
@@ -64,6 +64,8 @@ def inspect_state(game: Battle) -> list[str]:
                 issues.append(f'P{i} invalid Burn state on {pokemon.card.name}')
             if type(pokemon.retreat_locked) is not bool or (pokemon.retreat_locked and pokemon is not player.active):
                 issues.append(f'P{i} invalid retreat lock on {pokemon.card.name}')
+            if type(pokemon.teary_reduction) is not bool or (pokemon.teary_reduction and pokemon is not player.active):
+                issues.append(f'P{i} invalid Teary Attack state on {pokemon.card.name}')
             if pokemon.status not in ('', 'asleep', 'paralyzed'):
                 issues.append(f'P{i} unknown status on {pokemon.card.name}')
             if pokemon.status == 'paralyzed' and pokemon is not player.active:
@@ -96,7 +98,7 @@ def snapshot(game: Battle, action: str) -> dict:
         return {
             'id': p.card.id, 'name': p.card.name, 'tags': list(p.card.tags),
             'types': [kind for kind in (p.card.element, p.card.second_type) if kind],
-            'retreat_locked': p.retreat_locked,
+            'retreat_locked': p.retreat_locked, 'teary_reduction': p.teary_reduction,
             'pre_evolutions': [c.name for c in p.pre_evolutions],
             'max_hp': p.max_hp, 'damage': p.damage,
             'hp_remaining': p.max_hp - p.damage,
@@ -113,9 +115,10 @@ def snapshot(game: Battle, action: str) -> dict:
         'stadium': game.stadium.name if game.stadium else None,
         'players': [{
             'points': p.points, 'turns_taken': p.turns_taken,
-            'trainer_locked': p.trainer_locked,
+            'trainer_locked': p.trainer_locked, 'korrina_boost': p.korrina_boost,
             'hand_count': len(p.hand), 'deck_count': len(p.deck),
             'discarded_energy': dict(p.energy_discard),
+            'discarded_tools': [card.name for card in p.discarded_tools],
             'active': pokemon_state(p.active),
             'bench': [pokemon_state(c) for c in p.bench],
         } for p in game.players],

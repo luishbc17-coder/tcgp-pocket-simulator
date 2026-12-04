@@ -66,8 +66,8 @@ class PlanningAgentV098(StrategicAgentV097):
             utility -= 30
         if attack.effect == 'discard_all_self_energy':
             utility -= 15 * len(attacker.energy)
-        if attack.effect in ('recoil_20', 'recoil_50'):
-            recoil = 50 if attack.effect == 'recoil_50' else 20
+        if attack.effect in ('recoil_10','recoil_20','recoil_50'):
+            recoil = int(attack.effect.rsplit('_',1)[1])
             utility -= recoil * 0.7
             if attacker.max_hp - attacker.damage <= recoil:
                 utility -= 170 + 35 * attacker.card.points
@@ -1185,6 +1185,10 @@ class PlanningAgentV0912(PlanningAgentV0911):
         clemont_bonus = 0
         if self._context_battle is not None:
             player = self._context_battle.players[self._context_battle.current]
+            if attack.damage > 0 and hasattr(self._context_battle, 'fighting_attack_bonuses'):
+                bonus = sum(amount for _, amount in self._context_battle.fighting_attack_bonuses(board[0], foe, player))
+                if bonus:
+                    attack = replace(attack, damage=attack.damage + bonus)
             if attack.effect == 'own_point_bonus_30':
                 attack = replace(attack, damage=attack.damage + 30 * player.points)
             if board[0].card.name in ('Magneton', 'Heliolisk'):
@@ -1314,8 +1318,10 @@ class PlanningAgentV0912(PlanningAgentV0911):
                                     survivors[0].energy.append('lightning')
                                 elif attack.effect=='water_snipe_130_discard':
                                     survivors[0].energy=[e for e in survivors[0].energy if e!='water']
-                                elif attack.effect in ('recoil_20','recoil_50'):
-                                    survivors[0].damage+=20 if attack.effect=='recoil_20' else 50
+                                elif attack.effect == 'amass_metal_1':
+                                    survivors[0].energy.append('metal')
+                                elif attack.effect in ('recoil_10','recoil_20','recoil_50'):
+                                    survivors[0].damage += int(attack.effect.rsplit('_',1)[1])
                             survivors[0].damage+=int(damage)
                             own_ko=survivors[0].damage>=survivors[0].max_hp
                             if own_ko and (foe.points+active.card.points>=3 or len(current)==1):
@@ -1511,8 +1517,14 @@ class PlanningAgentV0914(PlanningAgentV09121):
             value += 22 if attack.effect == 'poison_and_sleep' else 18
         if attack.effect == 'coin_paralyze' and not ko:
             value += 12
+        if attack.effect == 'teary_attack' and not ko:
+            value += 20
+        if attack.effect == 'search_rockruff_evolution':
+            value += 24
         if attack.effect == 'lock_retreat' and not ko:
             value += 9
+        if attack.effect == 'amass_metal_1':
+            value += max(2, 34 - 10*len(attacker.energy))
         if attack.effect == 'amass_fighting_2':
             value += max(3, 50 - 10*len(attacker.energy))
         if attack.effect == 'crushing_rampage' and not ko:

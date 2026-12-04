@@ -38,7 +38,7 @@ def verify_engine_compatibility() -> None:
             'Extraia o patch e envie todos os arquivos .py na raiz do GitHub; '
             'depois use Manage app → Reboot app.'
         )
-    if getattr(battle_audit, 'AUDIT_SCHEMA_VERSION', None) != 2:
+    if getattr(battle_audit, 'AUDIT_SCHEMA_VERSION', None) != 3:
         raise RuleError(
             'Versões incompatíveis — battle_audit.py desatualizado. '
             'Substitua esse arquivo pelo do pacote cumulativo e reinicie o app.'

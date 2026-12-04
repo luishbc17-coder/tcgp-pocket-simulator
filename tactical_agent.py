@@ -115,8 +115,8 @@ class TacticalAgent(RuleAgent):
             score += 10
         # Avoid a needless self-KO: scoring may secure 3 points, but that is
         # treated as a special case (simultaneous KOs are handled by the engine).
-        if attack.effect in ('recoil_20', 'recoil_50'):
-            recoil = 20 if attack.effect == 'recoil_20' else 50
+        if attack.effect in ('recoil_10', 'recoil_20', 'recoil_50'):
+            recoil = int(attack.effect.rsplit('_',1)[1])
             if attacker.damage + recoil >= attacker.max_hp:
                 score -= 150 if predicted >= remaining else 320
         return score
@@ -218,7 +218,7 @@ class TacticalAgent(RuleAgent):
                     target = p.active
                 else:
                     target = next((x for x in p.bench if x.card.has_type('darkness') and not x.tool), None)
-            elif card.effect in ('lucky_egg', 'giant_cape', 'eviolite'):
+            elif card.effect in ('lucky_egg', 'giant_cape', 'eviolite', 'rocky_helmet'):
                 if p.active and not p.active.tool and (card.effect != 'eviolite' or p.active.card.stage == 0):
                     target = p.active
                 else:
@@ -415,6 +415,7 @@ class TacticalAgent(RuleAgent):
         self._elegant_cape_when_useful(battle)
 
         # Avoid retreating unless the new Active can do something stronger.
+        self._rising_road_when_useful(battle)
         self._shifting_stream_when_useful(battle)
         destination = self._retreat_option(battle)
         if destination:
@@ -430,6 +431,7 @@ class TacticalAgent(RuleAgent):
                 battle.play_trainer(x_speed)
                 battle.retreat(candidate)
 
+        self._metal_barrier_when_useful(battle)
         # A newly promoted Water Active can receive energy from Vaporeon
         # after the retreat. Repeatable transfers stop once an attack is payable.
         self._water_transfer_when_useful(battle)
@@ -442,6 +444,7 @@ class TacticalAgent(RuleAgent):
                         any(battle.can_pay_energy(p.active,a) for a in p.active.card.attacks)):
                     battle.play_trainer(bag,option='boost')
 
+        self._korrina_when_useful(battle)
         self._dawn_when_useful(battle)
         self._dark_chase_when_useful(battle)
         self._clemonts_backpack_when_useful(battle)

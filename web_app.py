@@ -15,7 +15,7 @@ from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
 from card_support import build_support_index, coverage_summary
-from meta_gauntlet import build_gauntlet_plan, run_meta_gauntlet, MAX_GAMES_PER_OPPONENT
+from meta_gauntlet import build_gauntlet_plan, run_meta_gauntlet, MAX_GAMES_PER_OPPONENT, MAX_TOTAL_GAMES
 from meta_matrix import build_matrix_plan, run_meta_matrix, MAX_GAMES_PER_PAIR, MAX_TOTAL_MATRIX_GAMES
 from matrix_insights import score_interval, compare_matrix_policies, interesting_rounds
 from matrix_replay import replay_matrix_round
@@ -26,9 +26,9 @@ from strategic_agent import StrategicAgentV097
 from planning_agent import PlanningAgentV098, PlanningAgentV099, PlanningAgentV0910, PlanningAgentV0911, PlanningAgentV0913, PlanningAgentV0914
 from policy_duel import duel_policies
 from deck_identity import describe_selection, compare_decks
-from visual_theme import (CSS, VERSION, hero, section, is_pokemon, card_caption,
+from visual_theme import (CSS, VERSION, section, is_pokemon, card_caption,
                           deck_overview, matchup_preview, result_bars, status_pill, library_summary,
-                          matrix_rank_cards, matrix_pair_cards, matrix_heatmap)
+                          matrix_rank_cards, matrix_pair_cards, matrix_heatmap, compact_header)
 
 META = [entry['name'] for entry in DECKS.values()]
 ENERGIES = ['water', 'fire', 'grass', 'lightning', 'psychic', 'fighting', 'darkness', 'metal']
@@ -37,6 +37,13 @@ st.markdown(CSS, unsafe_allow_html=True)
 
 for key, default in {'counts':{},'deck_name':'Meu deck','energy':['water'],'saved_decks':{},'page':1}.items():
     if key not in st.session_state: st.session_state[key] = default
+# Preserve visible test settings when navigating away. Streamlit otherwise
+# cleans unrendered widget keys; that would make a saved report appear stale
+# just because the user opened their deck to inspect it.
+for widget_key in ('opponent_mode', 'preset_opponent', 'technical_seed', 'batch_n_v09', 'batch_seed_v09',
+                   'gauntlet_field_v093', 'gauntlet_mirror_v093', 'gauntlet_games_v093', 'gauntlet_seed_v093'):
+    if widget_key in st.session_state:
+        st.session_state[widget_key] = st.session_state[widget_key]
 if 'preset_opponent' not in st.session_state:
     # Altaria is typically the left deck; default to the intended opposing archetype.
     st.session_state.preset_opponent = 'hoopa_mega_absol'
@@ -113,16 +120,60 @@ if _imported_deck is not None:
     st.session_state.pop('deck_name_editor_v0933', None)
     st.session_state.pop('energy_editor_v0933', None)
 
-st.markdown(hero(len(cards), total()), unsafe_allow_html=True)
+# Five visible destinations. Native radios retain one route across reruns,
+# and sub-navigation only renders the active tool (no hidden simulations).
+NAV_ITEMS = ('Meu deck', 'Cartas', 'Duelo', 'Comparar', 'Mais')
+COMPARE_ITEMS = ('Contra vários', 'Matriz entre decks')
+TOOLS_ITEMS = ('Testar ideias', 'Diagnóstico', 'Sobre')
+
+def go_to(destination, comparison=None, tool=None):
+    st.session_state['main_view_v0933'] = destination
+    if comparison is not None:
+        st.session_state['compare_route'] = comparison
+    if tool is not None:
+        st.session_state['tools_route'] = tool
+
+def open_route_after_rerun(destination):
+    st.session_state['_next_lab_route'] = destination
+    st.rerun()
+
+# Keep a user's pre-update route when possible, without displaying retired labels.
+old_routes = {
+    '🔎 Cartas': ('Cartas', None, None),
+    '🧩 Meu deck': ('Meu deck', None, None),
+    '⚔️ Meta': ('Duelo', None, None),
+    '🏆 Matriz': ('Comparar', 'Matriz entre decks', None),
+    '🧪 Off-meta': ('Mais', None, 'Testar ideias'),
+    '⚙️ Motor': ('Mais', None, 'Diagnóstico'),
+    'ℹ️ Sobre': ('Mais', None, 'Sobre'),
+}
+pending_route = st.session_state.pop('_next_lab_route', None)
+if pending_route in NAV_ITEMS:
+    go_to(pending_route)
+elif st.session_state.get('main_view_v0933') in old_routes:
+    go_to(*old_routes[st.session_state['main_view_v0933']])
+
+st.markdown(compact_header(st.session_state.deck_name, total(), st.session_state.energy), unsafe_allow_html=True)
+with st.container(key='lab_navigation_v0933'):
+    primary = st.radio('Navegação principal', NAV_ITEMS, horizontal=True,
+                       label_visibility='collapsed', key='main_view_v0933')
+current_view = primary
+if primary == 'Comparar':
+    st.session_state.setdefault('compare_route', st.session_state.get('_compare_saved', COMPARE_ITEMS[0]))
+    with st.container(key='lab_compare_navigation'):
+        current_view = st.radio('Tipo de comparação', COMPARE_ITEMS, horizontal=True,
+                                key='compare_route', label_visibility='collapsed')
+    st.session_state['_compare_saved'] = current_view
+elif primary == 'Mais':
+    st.session_state.setdefault('tools_route', st.session_state.get('_tools_saved', TOOLS_ITEMS[0]))
+    with st.container(key='lab_tools_navigation'):
+        current_view = st.radio('Ferramentas', TOOLS_ITEMS, horizontal=True,
+                                key='tools_route', label_visibility='collapsed')
+    st.session_state['_tools_saved'] = current_view
 _notice = st.session_state.pop('_deck_transfer_notice', None)
 if _notice:
-    st.success(f'Deck «{_notice}» carregado com sucesso. Continue na Arena ou abra Meu deck para editar.')
-# Real, stateful navigation: unlike st.tabs, it does not rely on the frontend
-# keeping an active tab after a rerun or a staged deck import.
-NAV_ITEMS = ('🔎 Cartas', '🧩 Meu deck', '⚔️ Meta', '🧪 Off-meta', '🏆 Matriz', '⚙️ Motor', 'ℹ️ Sobre')
-with st.container(key='lab_navigation_v0933'):
-    current_view = st.radio('Navegação principal', NAV_ITEMS, horizontal=True,
-                            label_visibility='collapsed', key='main_view_v0933')
+    st.success(f'Deck «{_notice}» carregado. Você pode editar em Meu deck ou levar a lista para Duelo.')
+
 
 
 def save_deck_name():
@@ -164,7 +215,7 @@ def card_tile(card, location, support=None):
                 use_container_width=True)
 
 
-if current_view == '🔎 Cartas':
+if current_view == 'Cartas':
     st.markdown(section('Explore as cartas',
         'Busque por nome, filtre por expansão e adicione cartas ao seu deck.',
         'COLEÇÃO'), unsafe_allow_html=True)
@@ -259,10 +310,34 @@ if current_view == '🔎 Cartas':
                            on_click=next_page, disabled=page >= pages,
                            use_container_width=True)
 
-if current_view == '🧩 Meu deck':
-    st.markdown(section('Construa seu deck',
-        'Monte uma lista de 20 cartas e escolha a energia para testar na arena.',
-        'DECK BUILDER'), unsafe_allow_html=True)
+if current_view == 'Meu deck':
+    st.markdown(section('Monte seu deck',
+        'Comece com uma lista pronta, importe seu JSON ou adicione cartas do catálogo.',
+        'LISTA DE 20 CARTAS'), unsafe_allow_html=True)
+    actions = st.columns(2, gap='small')
+    actions[0].button('Adicionar cartas', key='builder_open_catalog',
+                      on_click=go_to, args=('Cartas',), use_container_width=True)
+    actions[1].button('Testar este deck', key='builder_open_duel', type='primary',
+                      on_click=go_to, args=('Duelo',), disabled=total()!=20,
+                      use_container_width=True)
+    with st.expander(f'📚 Biblioteca de decks — {len(DECKS)} listas de 20 cartas', expanded=(total()==0)):
+        st.caption('Comece com uma lista pronta ou ajuste uma lista que já usa. '
+                   'Decks novos são liberados somente após a verificação completa de seus efeitos.')
+        my_preset_slug = st.selectbox('Escolha o deck para importar', list(DECKS),
+                                     format_func=lambda slug: DECKS[slug]['name'],
+                                     key='preset_player_v092')
+        my_preset = get_preset(my_preset_slug)
+        st.markdown(library_summary(my_preset['name'], my_preset['energy_types'],
+                                    my_preset.get('release_stage','catalog_only'),
+                                    sum(my_preset['cards'].values())),
+                    unsafe_allow_html=True)
+        if st.button('🧩 Carregar lista no Meu deck', key='load_preset_v092',
+                     use_container_width=True):
+            try:
+                load_payload(my_preset)
+                st.rerun()
+            except (ValueError, KeyError, TypeError) as exc:
+                st.error(f'Não foi possível carregar este deck: {exc}')
     st.session_state.setdefault('deck_name_editor_v0933', st.session_state.deck_name)
     st.session_state.setdefault('energy_editor_v0933', list(st.session_state.energy))
     st.text_input('Nome do deck', key='deck_name_editor_v0933', on_change=save_deck_name)
@@ -293,7 +368,7 @@ if current_view == '🧩 Meu deck':
     if issues: st.warning(' | '.join(issues))
     else: st.success('Passou nas verificações estruturais disponíveis; legalidade completa ainda não confirmada.')
     st.download_button('⬇️ Exportar deck JSON',json.dumps(payload(),ensure_ascii=False,indent=2),file_name='meu_deck.json',mime='application/json',use_container_width=True)
-    uploaded=st.file_uploader('Importar deck JSON (v0.4–v0.9.3)',type=['json'])
+    uploaded=st.file_uploader('Importar deck (.json)',type=['json'])
     if uploaded and st.button('Importar arquivo'):
         try:
             load_payload(json.load(uploaded)); st.rerun()
@@ -301,7 +376,7 @@ if current_view == '🧩 Meu deck':
     st.divider()
     st.subheader('Decks salvos nesta sessão')
     st.caption('Estes slots são temporários: para guardar permanentemente, exporte o JSON. Não há armazenamento em nuvem.')
-    if st.button('💾 Salvar deck neste navegador'):
+    if st.button('💾 Salvar nesta sessão'):
         st.session_state.saved_decks[st.session_state.deck_name]=payload()
         st.success('Salvo na sessão atual.')
     for name,data in list(st.session_state.saved_decks.items()):
@@ -314,10 +389,10 @@ if current_view == '🧩 Meu deck':
             del st.session_state.saved_decks[name]; st.rerun()
 
 
-if current_view == '🏆 Matriz':
-    st.markdown(section('Matriz completa do meta',
+if current_view == 'Matriz entre decks':
+    st.markdown(section('Matriz entre decks',
         'Compare cada deck com todos os outros e identifique tendências do simulador.',
-        'ARENA · ROUND ROBIN'), unsafe_allow_html=True)
+        'COMPARAR · TODOS CONTRA TODOS'), unsafe_allow_html=True)
     st.caption('Resultados técnicos com IA heurística, não probabilidades reais do meta. '
                'O ranking atribui 1 ponto por vitória e meio ponto por empate, '
                'com o mesmo número de partidas por adversário.')
@@ -761,17 +836,17 @@ if current_view == '🏆 Matriz':
 
 
 
-if current_view == '🧪 Off-meta':
-    st.markdown(section('Laboratório off-meta',
+if current_view == 'Testar ideias':
+    st.markdown(section('Teste novas ideias de deck',
         'Escolha sua carta favorita, crie hipóteses de decks e teste somente as listas compatíveis.',
-        'PESQUISA · V0.9.14'), unsafe_allow_html=True)
+        'LABORATÓRIO · EXPERIMENTAL'), unsafe_allow_html=True)
     st.info('A IA ainda NÃO aprende nem inventa regras: esta etapa gera hipóteses a partir de '
             'listas existentes. Só recomenda desempenho após partidas realmente executadas.')
 
     # External data is a dated snapshot, not inferred from current local games.
     if 'limitless_snapshot_v0913' not in st.session_state:
         st.session_state['limitless_snapshot_v0913'] = default_snapshot()
-    with st.expander('📊 Referência externa — Play Limitless', expanded=True):
+    with st.expander('📊 Referência externa — Play Limitless', expanded=False):
         st.caption('Fonte: Play Limitless, Pokémon TCG Pocket. Retrato consultado em 19/11/2026; '
                    'não é atualização automática. A participação e o win rate da tabela pertencem '
                    'aos torneios, NÃO são resultados do nosso simulador.')
@@ -902,8 +977,7 @@ if current_view == '🧪 Off-meta':
                             if st.button('🧩 Carregar para editar',key=f"offmeta_load_{candidate['id']}"):
                                 try:
                                     load_payload(deck)
-                                    st.success('Deck enviado ao editor. Abra a aba Meu deck para editar.')
-                                    st.rerun()
+                                    open_route_after_rerun('Meu deck')
                                 except (ValueError,KeyError,TypeError) as exc:
                                     st.error(str(exc))
                             if st.button('⚔️ Simular esta hipótese',key=f"offmeta_sim_{candidate['id']}",
@@ -945,63 +1019,35 @@ if current_view == '🧪 Off-meta':
                                     file_name=f"offmeta_resultado_{candidate['id']}_v0913.json",
                                     mime='application/json',key=f"offmeta_report_{candidate['id']}")
 
-if current_view == '⚔️ Meta':
-    st.markdown(section('Arena de confrontos',
-        'Escolha seu oponente, confira os efeitos e investigue o comportamento da IA.',
-        'BATTLE LAB'), unsafe_allow_html=True)
-    st.caption('Os resultados são experimentais: a IA e o motor ainda não reproduzem todas as regras do jogo.')
-    st.button('🏆 Abrir matriz de confrontos', key='open_matrix_v094',
-        use_container_width=True,
-        on_click=lambda: st.session_state.__setitem__('main_view_v0933','🏆 Matriz'))
-    if st.session_state.get('_deck_transfer_notice_meta'):
-        st.success(st.session_state.pop('_deck_transfer_notice_meta'))
-    with st.expander(f'📚 Biblioteca de decks — {len(DECKS)} listas de 20 cartas', expanded=False):
-        st.caption('Escolha uma lista pronta e importe para Meu deck. '
-                   'Decks novos são liberados somente após a verificação completa de seus efeitos.')
-        my_preset_slug = st.selectbox('Escolha o deck para importar', list(DECKS),
-                                     format_func=lambda slug: DECKS[slug]['name'],
-                                     key='preset_player_v092')
-        my_preset = get_preset(my_preset_slug)
-        st.markdown(library_summary(my_preset['name'], my_preset['energy_types'],
-                                    my_preset.get('release_stage','catalog_only'),
-                                    sum(my_preset['cards'].values())),
-                    unsafe_allow_html=True)
-        if st.button('🧩 Carregar lista no Meu deck', key='load_preset_v092',
-                     use_container_width=True):
-            try:
-                load_payload(my_preset)
-                st.session_state['_deck_transfer_notice_meta'] = 'Deck carregado. Continue na Arena ou abra Meu deck para editar.'
-                st.rerun()
-            except (ValueError, KeyError, TypeError) as exc:
-                st.error(f'Não foi possível carregar este deck: {exc}')
-    policy_label = st.selectbox(
-        'Política da IA para este experimento',
-        ['Estratégica v0.9.7 — prioriza recursos e sobrevivência',
-         'Planejadora v0.9.14 — lote Água, self-play e controle de recuo (experimental)',
-         'Tática v0.9 — considera evoluções e melhores trocas',
-         'Clássica v0.8.4 — referência anterior'],
-        key='policy_choice_v09',
-        help='A mesma política controla os dois jogadores. Não é treinamento de modelo de IA.')
-    agent_mode = ('planning' if policy_label.startswith('Planejadora') else
-                  'strategic' if policy_label.startswith('Estratégica') else
-                  'tactical' if policy_label.startswith('Tática') else 'baseline')
-    st.caption('Planejadora v0.9.14 combina caminhos de energia, recuo e ataque com evolução/abilities legais; nenhum acesso a informação oculta e lote Água implementado com verificações de texto e regras.')
+def simulation_policy():
+    # Keep choice when switching destinations, including tools without the widget.
+    policies = ('Estratégica v0.9.7 — prioriza recursos e sobrevivência',
+                'Planejadora v0.9.14 — explora sequências de ações',
+                'Tática v0.9 — considera evoluções e trocas',
+                'Clássica v0.8.4 — referência anterior')
+    if st.session_state.get('policy_choice_v09') not in policies:
+        st.session_state['policy_choice_v09'] = st.session_state.get('_policy_saved', policies[0])
+    with st.expander('Configurações da simulação', expanded=False):
+        policy_label = st.selectbox('Política da IA', policies, key='policy_choice_v09',
+                                    help='A mesma política controla os dois jogadores.')
+    st.session_state['_policy_saved'] = policy_label
+    return {'Planejadora': 'planning', 'Estratégica': 'strategic',
+                  'Tática': 'tactical', 'Clássica': 'baseline'}[policy_label.split()[0]]
 
-    st.divider()
-    st.markdown(section('Meu deck × Todo o meta',
+if current_view == 'Contra vários':
+    st.markdown(section('Meu deck contra vários adversários',
         'Compare sua lista com todos os arquétipos cadastrados em uma única execução, '
         'sem simular cartas cujo efeito ainda esteja pendente.',
-        'GAUNTLET · EXPERIMENTAL'), unsafe_allow_html=True)
+        'SÉRIE · VÁRIOS ADVERSÁRIOS'), unsafe_allow_html=True)
+    agent_mode = simulation_policy()
     st.caption('As taxas exibidas refletem somente duelos técnicos executados com IA heurística. '
                'Adversários incompatíveis são identificados e excluídos dos percentuais.')
     st.markdown(f'**Seu deck atual:** {st.session_state.deck_name} · '
                 f'{total()}/20 cartas · Energia: {", ".join(st.session_state.energy)}')
-    if st.button('🧩 Usar Mega Altaria/Greninja para testar a Arena',
+    if st.button('🧩 Carregar Mega Altaria / Greninja de exemplo',
                  key='gauntlet_starter_deck_v0933', use_container_width=True):
         try:
             load_payload(get_preset('mega_altaria_greninja'))
-            st.session_state['_deck_transfer_notice_meta'] = (
-                'Mega Altaria/Greninja carregado. A Arena permanece selecionada.')
             st.rerun()
         except (ValueError, KeyError, TypeError) as exc:
             st.error(f'Não foi possível carregar o deck de referência: {exc}')
@@ -1020,8 +1066,9 @@ if current_view == '⚔️ Meta':
         key='gauntlet_field_v093')
     include_mirror = st.checkbox('Incluir confronto espelhado (se houver)',
         value=False, key='gauntlet_mirror_v093')
+    gauntlet_sizes = (25, 50, 100, 250)
     gauntlet_games = st.select_slider('Partidas por adversário compatível',
-        options=[25,50,100,250], value=100, key='gauntlet_games_v093')
+        options=gauntlet_sizes, value=100, key='gauntlet_games_v093')
     gauntlet_seed = st.number_input('Semente da série', min_value=0, max_value=2_000_000_000,
         value=20261116, step=1, key='gauntlet_seed_v093')
     gauntlet_player = payload()
@@ -1075,9 +1122,16 @@ if current_view == '⚔️ Meta':
             st.error(f'Falha na verificação do meta: {exc}')
     else:
         st.info('Escolha pelo menos um deck adversário para montar a série.')
-    can_run_gauntlet = bool(gauntlet_plan and gauntlet_plan['ready'] > 0)
-    if can_run_gauntlet:
+    gauntlet_ready = gauntlet_plan['ready'] if gauntlet_plan else 0
+    can_run_gauntlet = 0 < gauntlet_ready * int(gauntlet_games) <= MAX_TOTAL_GAMES
+    if gauntlet_ready:
         st.info(f'{gauntlet_plan["ready"]} confronto(s) disponível(is). Os decks pendentes serão ignorados, não contam como derrota.')
+    if gauntlet_ready * int(gauntlet_games) > MAX_TOTAL_GAMES:
+        suggested = max((n for n in gauntlet_sizes if n * gauntlet_ready <= MAX_TOTAL_GAMES), default=None)
+        detail = (f' Selecione {suggested} ou menos em Partidas por adversário compatível.'
+                  if suggested else ' Selecione menos adversários.')
+        st.warning(f'Limite por rodada: {MAX_TOTAL_GAMES} partidas. '
+                   f'Esta configuração pede {gauntlet_ready * int(gauntlet_games)}.' + detail)
     if st.button('▶ Simular apenas os confrontos compatíveis', use_container_width=True,
                  disabled=not can_run_gauntlet, key='run_gauntlet_v093'):
         bar = st.progress(0, text='Preparando confrontos auditados…')
@@ -1145,18 +1199,20 @@ if current_view == '⚔️ Meta':
         st.info('A configuração mudou desde o último teste. Execute novamente para atualizar os resultados.')
 
 
-    st.divider()
-    st.subheader('Duelo contra um adversário')
+
+if current_view == 'Duelo':
+    st.markdown(section('Duelo contra um adversário',
+        'Escolha uma lista rival e rode uma partida ou um lote contra ela.',
+        'SIMULAR · UM ADVERSÁRIO'), unsafe_allow_html=True)
+    agent_mode = simulation_policy()
+    if total() != 20:
+        st.info('Para liberar o teste, monte uma lista de 20 cartas em Meu deck.')
+        st.button('Montar meu deck', key='duel_open_builder', on_click=go_to, args=('Meu deck',))
     opponent_mode = st.radio('Deck adversário',
         ['Deck do meta','Importar JSON','Deck salvo na sessão','Espelhar meu deck (depuração)'],
         horizontal=False, key='opponent_mode')
     opponent_payload = None
     if opponent_mode == 'Deck do meta':
-        def choose_hoopa_opponent():
-            st.session_state.preset_opponent = 'hoopa_mega_absol'
-        st.button('⚔️ Selecionar Hoopa ex / Mega Absol ex como adversário',
-                  on_click=choose_hoopa_opponent, key='select_hoopa_v084',
-                  use_container_width=True)
         selected_slug = st.selectbox('Escolha o adversário', list(DECKS),
                                      format_func=lambda slug: DECKS[slug]['name'],
                                      key='preset_opponent')
@@ -1165,39 +1221,27 @@ if current_view == '⚔️ Meta':
                                     opponent_payload.get('release_stage','catalog_only'),
                                     sum(opponent_payload['cards'].values())),
                     unsafe_allow_html=True)
-        # Use a real source card image without generating or fabricating artwork.
-        featured_id = next((cid for cid in opponent_payload['cards']
-                            if cid in by_id and by_id[cid].get('image')
-                            and any(tag in by_id[cid]['name'].casefold()
-                                    for tag in ('mega', 'hoopa', 'suicune', 'miraidon', 'umbreon'))), None)
-        if featured_id:
-            st.image(by_id[featured_id]['image'], width=118,
-                     caption=by_id[featured_id]['name'])
-        audit_preset = verify_presets(cards)[selected_slug]
-        if audit_preset['ready_to_inspect']:
-            st.caption('Lista de 20 cartas com IDs correspondentes ao catálogo carregado.')
-        else:
-            st.error('A fonte do catálogo mudou: ' + ', '.join(audit_preset['missing_ids']) +
-                     ' · confira os IDs antes de executar qualquer teste.')
-        st.caption(opponent_payload['description'])
-        st.markdown(f'[Consultar lista de origem]({opponent_payload["source"]}) '
-                    f'· cartas verificadas até {opponent_payload["sample_through"]}.')
-        with st.expander('🃏 Ver as 20 cartas desta lista', expanded=False):
+        with st.expander('Ver cartas, fonte e opções da lista', expanded=False):
+            audit_preset = verify_presets(cards)[selected_slug]
+            if not audit_preset['ready_to_inspect']:
+                st.error('IDs ausentes do catálogo: ' + ', '.join(audit_preset['missing_ids']))
+            st.caption(opponent_payload['description'])
+            st.markdown(f'[Consultar lista de origem]({opponent_payload["source"]}) '
+                        f'· cartas verificadas até {opponent_payload["sample_through"]}.')
             st.dataframe([{'Qtd.': n, 'Carta': by_id[cid]['name'] if cid in by_id else cid,
                            'Expansão': cid.split('-')[0].upper(), 'ID': cid}
                           for cid,n in opponent_payload['cards'].items()],
                          use_container_width=True, hide_index=True)
-        st.download_button('⬇️ Baixar lista do adversário',
-                           json.dumps(opponent_payload,ensure_ascii=False,indent=2),
-                           file_name=f'{selected_slug}.json',mime='application/json',
-                           use_container_width=True)
-        if st.button('🧩 Copiar este deck para Meu deck',use_container_width=True):
-            try:
-                load_payload(opponent_payload)
-                st.session_state['_deck_transfer_notice_meta'] = 'Lista copiada. A aba Meta continuará aberta; selecione Meu deck quando quiser editar.'
-                st.rerun()
-            except ValueError as exc:
-                st.error(f'Não foi possível copiar a lista: {exc}')
+            st.download_button('⬇️ Baixar lista do adversário',
+                               json.dumps(opponent_payload,ensure_ascii=False,indent=2),
+                               file_name=f'{selected_slug}.json',mime='application/json',
+                               use_container_width=True)
+            if st.button('🧩 Copiar este deck para Meu deck', use_container_width=True):
+                try:
+                    load_payload(opponent_payload)
+                    open_route_after_rerun('Meu deck')
+                except ValueError as exc:
+                    st.error(f'Não foi possível copiar a lista: {exc}')
     elif opponent_mode == 'Importar JSON':
         opponent_file = st.file_uploader('Deck adversário exportado do TCG Pocket Lab (.json)',
                                          type=['json'], key='opponent_deck_json')
@@ -1238,7 +1282,6 @@ if current_view == '⚔️ Meta':
             preview_comparison = compare_decks(preview_left, preview_right)
             st.markdown(matchup_preview(preview_left, preview_right),
                         unsafe_allow_html=True)
-            st.caption('Os identificadores resumidos distinguem as composições reais dos decks.')
             if preview_comparison['warning']:
                 st.warning(preview_comparison['warning'])
             c1,c2 = st.columns(2, gap='small')
@@ -1276,7 +1319,7 @@ if current_view == '⚔️ Meta':
                                file_name='compatibilidade_decks_v08.json',
                                mime='application/json', use_container_width=True)
             st.divider()
-            st.subheader('Duelo técnico — 1 partida')
+            st.subheader('Simule uma partida e veja o histórico')
             st.caption('Execução apenas para depuração. A IA é básica, certas regras ainda '
                        'não estão modeladas e resultados não representam win rates reais.')
             player_id=describe_selection(payload(),'Meu deck').get('recognized_preset')
@@ -1512,9 +1555,9 @@ if current_view == '⚔️ Meta':
         st.info('Importe ou selecione um deck adversário para iniciar o diagnóstico.')
 
 
-if current_view == '⚙️ Motor':
+if current_view == 'Diagnóstico':
     st.subheader('Motor de regras — base v0.9.3.4, políticas de IA até v0.9.14')
-    st.caption('Pacote cumulativo: Tyranitar, Manectric e Dragonite.')
+    st.caption('Pacote cumulativo: Metal e navegação reorganizada.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, energia de tipo único, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA clássica, tática e estratégica selecionáveis, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')
@@ -1570,7 +1613,7 @@ if current_view == '⚙️ Motor':
         else:
             st.success(f'{diagnostic["completed"]}/{diagnostic["attempted"]} partidas técnicas concluídas sem exceções. Não representa win rate contra o meta.')
 
-if current_view == 'ℹ️ Sobre':
+if current_view == 'Sobre':
     st.markdown('**Fonte:** [PocketDecks v5](https://github.com/PocketDecks/pokemon-tcg-pocket-cards) — comunitária, não oficial; baseada em dados do Limitless.')
     st.markdown('**Versões da base:** `core` contém cartas distintas jogáveis (sem todas as variantes de arte); `gameplay` acrescenta dados de ataques, habilidades e treinadores. [Documentação de esquema](https://github.com/PocketDecks/pokemon-tcg-pocket-cards/blob/main/docs/payloads.md).')
     st.markdown('**Limitação central:** a leitura de texto de carta não executa automaticamente sua habilidade. Apenas handlers explicitamente auditados entram na simulação.')

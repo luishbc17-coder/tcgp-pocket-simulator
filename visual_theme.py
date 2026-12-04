@@ -115,13 +115,53 @@ CSS = r"""
 .lab-result-bar span {height:100%;display:block;background:linear-gradient(90deg,#8173ed,#ada2ff);border-radius:10px;}
 .lab-result-bar.alt span {background:linear-gradient(90deg,#339eae,#74d7d4);}
 .lab-results-note {margin-top:11px;font-size:.7rem;line-height:1.45;opacity:.69;}
-/* Stable mobile navigation: a single row which can scroll on narrow phones. */
-[class*='st-key-lab_navigation_v0933'] [role='radiogroup'] {
-  display:flex; flex-wrap:nowrap!important; overflow-x:auto; scrollbar-width:thin;
-  padding:2px 0 7px; gap:5px; overscroll-behavior-x:contain;
+/* Five visible destinations on mobile; native radios preserve keyboard navigation. */
+.lab-masthead {display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+  background:linear-gradient(135deg,#171f3c,#29355e 68%,#323360);
+  color:#fff;border:1px solid rgba(166,176,237,.28);border-radius:16px;
+  padding:12px 16px;margin:0 0 4px;}
+.lab-masthead h1 {font-size:1.15rem!important;line-height:1.2;margin:0;color:#fff;}
+.lab-masthead .lab-masthead-version {font-size:.68rem;letter-spacing:.03em;color:#d6defa;}
+.lab-active-context {min-width:0;display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+  border-radius:10px;background:rgba(255,255,255,.07);padding:5px 8px;font-size:.75rem;}
+.lab-active-context strong {overflow-wrap:anywhere;}
+.lab-active-context .lab-context-meta {opacity:.87;font-size:.68rem;}
+[class*='st-key-lab_navigation_v0933'] [role='radiogroup'],
+[class*='st-key-lab_compare_navigation'] [role='radiogroup'],
+[class*='st-key-lab_tools_navigation'] [role='radiogroup'] {
+  display:flex;flex-wrap:wrap!important;gap:6px;overflow:visible;padding:3px 0 7px;
 }
-[class*='st-key-lab_navigation_v0933'] [role='radiogroup'] label {
-  flex:0 0 auto; min-height:40px; padding:3px 6px; white-space:nowrap;
+[class*='st-key-lab_navigation_v0933'] [role='radiogroup'] label,
+[class*='st-key-lab_compare_navigation'] [role='radiogroup'] label,
+[class*='st-key-lab_tools_navigation'] [role='radiogroup'] label {
+  min-height:44px;margin:0;padding:4px 9px;white-space:nowrap;
+  border:1px solid rgba(128,141,176,.25);border-radius:10px;
+  background:var(--secondary-background-color);
+}
+[class*='st-key-lab_navigation_v0933'] label:has(input:checked),
+[class*='st-key-lab_compare_navigation'] label:has(input:checked),
+[class*='st-key-lab_tools_navigation'] label:has(input:checked) {
+  border-color:var(--lab-accent);background:rgba(141,124,245,.16);
+}
+[class*='st-key-lab_navigation_v0933'] [data-testid='stRadioOption']:focus-within {
+  outline:2px solid var(--lab-accent);outline-offset:2px;
+}
+@media(max-width:700px) {
+  .lab-masthead {gap:7px;padding:10px 12px;}
+  [class*='st-key-lab_navigation_v0933'] [role='radiogroup'] {
+    display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
+  }
+  [class*='st-key-lab_navigation_v0933'] [data-testid='stRadioOption'] {
+    min-width:0;padding:3px 2px;display:flex;align-items:center;justify-content:center;
+  }
+  [class*='st-key-lab_navigation_v0933'] [data-testid='stRadioOption'] > div {align-items:center;justify-content:center;width:100%;}
+  /* Hide the decorative circle, not the native radio input. */
+  [class*='st-key-lab_navigation_v0933'] [data-testid='stRadioOption'] > div > div:first-child:not([data-testid='stMarkdownContainer']) {
+    display:none;
+  }
+  [class*='st-key-lab_navigation_v0933'] [data-testid='stRadioOption'] p {
+    margin:0;font-size:clamp(.61rem,2.8vw,.77rem);text-align:center;
+  }
 }
 /* Native tabs stay scrollable on smaller phones and have larger touch targets. */
 [data-testid="stTabs"] [data-baseweb="tab-list"] {overflow-x:auto;overflow-y:hidden;
@@ -281,6 +321,20 @@ def energy_chips(energy_types) -> str:
         icon, label = ENERGY_META.get(energy, ('◆', str(energy)))
         chips.append(f'<span class="lab-chip energy">{safe(icon)} {safe(label)}</span>')
     return ''.join(chips) or '<span class="lab-chip">Selecione a energia</span>'
+
+
+def compact_header(deck_name: str, deck_count: int, energy_types) -> str:
+    """Small, escaped context visible across the workspace."""
+    energy_names = ', '.join(ENERGY_META.get(k, ('', str(k)))[1] for k in energy_types)
+    return (
+        '<header class="lab-masthead" aria-label="TCG Pocket Lab">'
+        '<div><h1>TCG Pocket Lab</h1>'
+        f'<span class="lab-masthead-version">Simulador não oficial · v{safe(VERSION)}</span></div>'
+        '<div class="lab-active-context">'
+        f'<strong>{safe(deck_name)}</strong>'
+        f'<span class="lab-context-meta">{int(deck_count)}/20 · {safe(energy_names or "sem Energia")}</span>'
+        '</div></header>'
+    )
 
 
 def hero(catalog_count: int, deck_count: int) -> str:

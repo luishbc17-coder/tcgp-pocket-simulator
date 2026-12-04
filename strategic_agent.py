@@ -187,7 +187,13 @@ class StrategicAgentV097(StrategicAgent):
             amount += 80
         elif attack.effect == 'fire_extra_2_plus_60' and attacker.energy.count('fire') >= 4:
             amount += 60
+        if attack.effect == 'against_ex_plus_30' and opponent.card.is_ex:
+            amount += 30
+        if attack.effect == 'extra_fighting_plus_50' and attacker.energy.count('fighting') >= 3:
+            amount += 50
         amount = Battle.light_ball_damage(attacker, amount)
+        if attacker.teary_reduction:
+            amount = max(0, amount - 30)
         if amount > 0 and attacker.card.has_type(opponent.card.weakness):
             amount += 20
         return Battle.attack_damage_after_tool(opponent, amount, attacker.card)
@@ -200,6 +206,10 @@ class StrategicAgentV097(StrategicAgent):
         ko = damage >= remaining and damage > 0
         # Score realized damage, with an explicit premium for taking prize points.
         value = 0.95 * min(damage, remaining) + (195 + 65 * max(0, opponent.card.points - 1) if ko else 0)
+        if attack.effect == 'teary_attack':
+            value += 20
+        if attack.effect == 'search_rockruff_evolution':
+            value += 24
         if attack.effect == 'stiffen':
             value += 14
         if attack.effect == 'draw_1':
@@ -221,6 +231,8 @@ class StrategicAgentV097(StrategicAgent):
             value -= 17 * len(attacker.energy)
         if attack.effect == 'discard_2_global_random':
             value += 3
+        if attack.effect == 'amass_metal_1':
+            value += max(2, 34 - 10*len(attacker.energy))
         if attack.effect == 'amass_fighting_2':
             value += max(3, 50 - 10*len(attacker.energy))
         if attack.effect == 'crushing_rampage' and not ko:
@@ -241,8 +253,8 @@ class StrategicAgentV097(StrategicAgent):
             value += 12
         if attack.effect == 'mirror_shot':
             value += 10
-        if attack.effect in ('recoil_20', 'recoil_50'):
-            recoil = 20 if attack.effect == 'recoil_20' else 50
+        if attack.effect in ('recoil_10', 'recoil_20', 'recoil_50'):
+            recoil = int(attack.effect.rsplit('_',1)[1])
             value -= recoil * 0.6
             if attacker.damage + recoil >= attacker.max_hp:
                 # One's own ex may hand out 2 or 3 points.  Avoid the recoil
@@ -352,6 +364,10 @@ class StrategicAgentV097(StrategicAgent):
                                   'target_slot':'active' if target is foe.active else 'bench'})
             else:
                 effective = attack
+                if attack.damage > 0:
+                    bonus = sum(value for _, value in battle.fighting_attack_bonuses(p.active, foe.active, p))
+                    if bonus:
+                        effective = replace(effective, damage=effective.damage + bonus)
                 if attack.effect == 'own_point_bonus_30':
                     effective = replace(attack, damage=attack.damage + 30 * p.points)
                 if p.active.card.name in ('Magneton','Heliolisk') and p.clemont_damage_bonus:
