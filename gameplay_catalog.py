@@ -123,6 +123,9 @@ TRAINER_EFFECTS = {
     'Eevee Bag': ('eevee_bag', (
         "Choose 1: ① During this turn, attacks used by your Pokémon that evolve from Eevee do +10 damage to your opponent's Active Pokémon. ② Heal 20 damage from each of your Pokémon that evolves from Eevee.",
     )),
+    'Sightseer': ('sightseer', (
+        'Look at the top 4 cards of your deck. Put all Stage 1 Pokémon you find there into your hand. Shuffle the other cards back into your deck.',
+    )),
     "Serena's Choice": ('serenas_choice', (
         'Look at the top 3 cards of your deck and put 1 of them into your hand. Shuffle back into your deck.',
     )),
@@ -237,6 +240,11 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and cost == ('water', 'water') and _same_text(effect,
             "During your opponent's next turn, the Defending Pokémon can't retreat.")):
         return Attack(name, cost, damage, 'lock_retreat')
+    rabbit = {'Scorbunny': (('colorless',),20), 'Buneary': (('colorless',),20),
+              'Lopunny': (('colorless',),40), 'Azumarill': (('psychic','colorless'),60)}
+    if (name == 'Rabbit Jumping' and rabbit.get(r['name']) == (cost, damage)
+            and _same_text(effect, f'Flip 2 coins. This attack does {damage} damage for each heads.')):
+        return Attack(name, cost, damage, 'rabbit_jumping')
     if (r['name'] == 'Cosmog' and name == 'Teleport' and cost == ('colorless',)
             and damage in (None, 0) and _same_text(effect,
             'Switch this Pokémon with 1 of your Benched Pokémon.')):
@@ -256,6 +264,21 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and cost == ('darkness','darkness','colorless','colorless') and damage == 180
             and _same_text(effect, 'Discard the top 2 cards of your deck.')):
         return Attack(name, cost, damage, 'crushing_rampage')
+    if (r['name'] == 'Combee' and name == 'Reckless Charge' and cost == ('grass',)
+            and damage == 30 and _same_text(effect, 'This Pokémon also does 10 damage to itself.')):
+        return Attack(name, cost, damage, 'recoil_10')
+    if (r['name'] == 'Vespiquen ex' and name == 'Chase Order' and cost == ('grass', 'grass')
+            and damage == 70 and _same_text(effect,
+            'You may discard 1 of your Benched Basic [G] Pokémon. If you do, this attack does 70 more damage.')):
+        return Attack(name, cost, damage, 'chase_order')
+    if (r['name'] == 'Shuckle ex' and name == 'Triple Slap' and cost == ('grass',)
+            and damage == 20 and _same_text(effect,
+            'Flip 3 coins. This attack does 20 damage for each heads.')):
+        return Attack(name, cost, damage, 'three_coins_20_each')
+    if (r['name'] == 'Teal Mask Ogerpon ex' and name == 'Energized Leaves' and cost == ('grass', 'grass')
+            and damage == 60 and _same_text(effect,
+            'If the amount of Energy attached to both Active Pokémon is 5 or more, this attack does 60 more damage.')):
+        return Attack(name, cost, damage, 'both_active_energy_5')
     if (r['name'] == 'Helioptile' and name == 'Thunder Shock' and cost == ('lightning',)
             and damage == 10 and _same_text(effect,
             "Flip a coin. If heads, your opponent's Active Pokémon is now Paralyzed.")):
@@ -286,7 +309,19 @@ def _recognize_attack(r: dict, raw_attack: dict):
             and cost == ('water', 'lightning', 'colorless', 'colorless', 'colorless')
             and _same_text(effect, "1 of your opponent's Pokémon is chosen at random. Do 250 damage to it.")):
         return Attack(name, cost, 0, 'draconic_meteor')
-    if (r['name'] == 'Grovyle' and name == 'Slicing Snipe' and cost == ('grass','grass')
+    if (r['name'] == 'Carbink' and name == 'Glittering Gift' and cost == ('psychic',)
+            and damage in (None, 0) and _same_text(effect,
+            'Choose 2 of your Benched Pokémon. For each of those Pokémon, take a [P] Energy from your Energy Zone and attach it to that Pokémon.')):
+        return Attack(name, cost, 0, 'zone_psychic_to_two_bench')
+    if (r['name'] == 'Mega Diancie ex' and name == 'Brilliant Storm' and cost == ('colorless',) * 3
+            and damage == 40 and _same_text(effect,
+            'This attack does 20 more damage for each [P] Energy attached to all of your Pokémon.')):
+        return Attack(name, cost, damage, 'psychic_board_plus_20')
+    if (r['name'] == 'Flutter Mane' and name == 'Hexing Flight' and cost == ('psychic', 'colorless')
+            and damage == 90 and _same_text(effect,
+            "If this Pokémon didn't move from the Bench to the Active Spot this turn, this attack does nothing.")):
+        return Attack(name, cost, damage, 'hexing_flight')
+    if (r['name'] == 'Grovyle'  and name == 'Slicing Snipe' and cost == ('grass','grass')
             and damage in (None, 0) and _same_text(effect,
             "This attack does 50 damage to 1 of your opponent's Benched Pokémon.")):
         return Attack(name, cost, 0, 'bench_only_50')
@@ -459,6 +494,9 @@ def _recognize_ability(r: dict) -> str:
     if (r['name'] == 'Lycanroc ex' and name == 'Reflexive Retaliation' and _same_text(effect,
             "If this Pokémon is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 30 damage to the Attacking Pokémon.")):
         return 'reflexive_retaliation'
+    if (r['name'] == 'Raboot' and name == 'Jumping Coach' and _same_text(effect,
+            'As long as this Pokémon is in play, flip 3 more coins for the Rabbit Jumping attack used by your Pokémon.')):
+        return 'jumping_coach'
     if (r['name'] == 'Solgaleo ex' and name == 'Rising Road' and _same_text(effect,
             'Once during your turn, if this Pokémon is on your Bench, you may switch it with your Active Pokémon.')):
         return 'rising_road'
@@ -468,6 +506,12 @@ def _recognize_ability(r: dict) -> str:
     if (r['name'] == 'Melmetal' and name == 'Metal Scrum' and _same_text(effect,
             "As long as this Pokémon is in play, all of your [M] Pokémon take −20 damage from attacks from your opponent's Pokémon. This effect doesn't stack.")):
         return 'metal_scrum'
+    if (r['name'] == 'Teal Mask Ogerpon ex' and name == 'Soothing Wind' and _same_text(effect,
+            "Each of your Pokémon that has any Energy attached recovers from all Special Conditions and can't be affected by any Special Conditions.")):
+        return 'soothing_wind'
+    if (r['name'] == 'Shuckle ex' and name == 'Solid Shell'
+            and _same_text(effect, 'This Pokémon takes −20 damage from attacks.')):
+        return 'fur_coat'
     if (r['name'] == 'Frogadier' and name == 'Sudden Duplication' and _same_text(effect,
             'Once during your turn, when you play this card from your hand to evolve 1 of your Pokémon, you may use this Ability. Put a random Frogadier from your deck onto your Bench.')):
         return 'sudden_duplication'
@@ -559,6 +603,12 @@ def compile_card(raw: dict) -> Card:
         else:
             raise UnsupportedEffect(f'{raw["name"]}: tipo {subtype} não implementado')
         if kind == 'stadium':
+            if raw['name'] == 'Peculiar Plaza' and _same_text(raw.get('card_text'),
+                    "The Retreat Cost of each [P] Pokémon in play (both yours and your opponent's) is 2 less."):
+                return Card(raw['id'], raw['name'], kind, effect='peculiar_plaza')
+            if raw['name'] == 'Starting Plains' and _same_text(raw.get('card_text'),
+                    "Each Basic Pokémon in play (both yours and your opponent's) gets +20 HP."):
+                return Card(raw['id'], raw['name'], kind, effect='starting_plains')
             if raw['name'] == 'Rainbow Cave' and _same_text(raw.get('card_text'),
                     'Once during each player\'s turn, that player may discard the Energy that has been generated in their Energy Zone. If they do, the next Energy is produced.'):
                 return Card(raw['id'], raw['name'], kind, effect='rainbow_cave')
@@ -568,6 +618,9 @@ def compile_card(raw: dict) -> Card:
             if raw['name'] == 'Hiking Trail' and _same_text(raw.get('card_text'),
                     "At the end of each player's turn, that player draws cards until they have 3 cards in their hand."):
                 return Card(raw['id'], raw['name'], kind, effect='hiking_trail')
+            if raw['name'] == 'Fragrant Forest' and _same_text(raw.get('card_text'),
+                    "Once during each player's turn, that player may put a random Basic [G] Pokémon from their deck into their hand."):
+                return Card(raw['id'], raw['name'], kind, effect='fragrant_forest')
             if raw['name'] == 'Soothing Shore' and _same_text(raw.get('card_text'),
                     "At the end of each player's turn, that player heals 20 damage from each of their Pokémon that has any [W] Energy attached."):
                 return Card(raw['id'], raw['name'], kind, effect='soothing_shore')
@@ -592,6 +645,9 @@ def compile_card(raw: dict) -> Card:
             if (raw['name'] == 'Deceptive Needle' and _same_text(detail,
                 "at the end of your turn, if the [ d ] pokémon this card is attached to is in the active spot, do 10 damage to your opponent's active pokémon")):
                 return Card(raw['id'],raw['name'],kind,effect='deceptive_needle')
+            if raw['name'] == 'Leaf Cape' and _same_text(detail,
+                    'The [G] Pokémon this card is attached to gets +30 HP.'):
+                return Card(raw['id'], raw['name'], kind, effect='leaf_cape')
             if raw['name'] == 'Elegant Cape' and _same_text(detail,
                     'The Stage 1 Pokémon this card is attached to gets +30 HP.'):
                 return Card(raw['id'], raw['name'], kind, effect='elegant_cape')

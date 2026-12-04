@@ -5,10 +5,7 @@ recorded seed and original seating and compares the recorded outcome.
 """
 from __future__ import annotations
 from battle_audit import AuditedBattle
-from batch_runner import verify_engine_compatibility
-from battle_engine import RuleAgent
-from tactical_agent import TacticalAgent
-from strategic_agent import StrategicAgentV097
+from batch_runner import MODE_AGENTS, verify_engine_compatibility
 from matchup_compatibility import load_compiled_deck
 from gameplay_catalog import evolution_line_map
 from deck_identity import describe_selection
@@ -39,16 +36,21 @@ def replay_matrix_round(report:dict, presets:dict[str,dict],
     if row['p0_deck'] not in (lid,rid) or row['p1_deck'] != (rid if row['p0_deck']==lid else lid):
         raise ValueError('Assentos e assinaturas do relatório não correspondem')
     mode=report['agent_mode']
-    if mode not in ('baseline','tactical','strategic'):
+    if mode not in MODE_AGENTS:
         raise ValueError('Política do relatório não suportada')
     verify_engine_compatibility()
-    battle=AuditedBattle(load_compiled_deck(a,gameplay),load_compiled_deck(b,gameplay),
+    rosters = (load_compiled_deck(a,gameplay),load_compiled_deck(b,gameplay))
+    battle=AuditedBattle(*rosters,
                          tuple(a['energy_types']),tuple(b['energy_types']),
                          seed=row['seed'],force_first=row['first_player'],
                          collect_trace=True)
-    agent={'baseline':RuleAgent,'tactical':TacticalAgent,'strategic':StrategicAgentV097}[mode](evolution_line_map(gameplay))
+    lines = evolution_line_map(gameplay)
+    agents = (MODE_AGENTS[mode](lines), MODE_AGENTS[mode](lines))
+    for agent, roster in zip(agents, rosters):
+        if hasattr(agent, 'configure_own_deck'):
+            agent.configure_own_deck(roster)
     while not battle.finished:
-        agent.play_turn(battle)
+        agents[battle.current].play_turn(battle)
     left_side=0 if row['p0_deck']==lid else 1
     outcome=('draw' if battle.winner is None else
              'left' if battle.winner==left_side else 'right')

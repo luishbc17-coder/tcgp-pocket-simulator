@@ -145,13 +145,14 @@ class TacticalAgent(RuleAgent):
         p = battle.players[battle.current]
         if not p.active or not p.active.can_retreat or p.retreated or not p.bench:
             return None
-        if len(p.active.energy) < battle.retreat_cost(p.active, p.bench, p.retreat_discount):
+        if len(p.active.energy) < battle.retreat_cost(p.active, p.bench, p.retreat_discount, getattr(battle, 'stadium', None)):
             return None
         foe = battle.players[1-battle.current].active
         if not foe:
             return None
         old = max((self.attack_utility(p.active, foe, p.bench, a)
-                   for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)), default=-30)
+                   for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)
+                   and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)), default=-30)
         targets = []
         for mon in p.bench:
             new = max((self.attack_utility(mon, foe, [x for x in p.bench if x is not mon] + [p.active], a)
@@ -200,7 +201,11 @@ class TacticalAgent(RuleAgent):
         for card in list(p.playable_hand()):
             if card.kind == 'stadium' and not p.stadium_used and (not battle.stadium or battle.stadium.name != card.name):
                 battle.play_stadium(card)
+                if battle.finished:
+                    battle.end_turn()
+                    return
                 break
+        self._fragrant_forest_when_useful(battle)
         # Trade a hand Pokémon with a random deck Pokémon via the exact
         # Pokémon Communication rule, not a selective hidden-deck peek.
         if not p.item_locked:
@@ -224,6 +229,9 @@ class TacticalAgent(RuleAgent):
                 else:
                     target = next((x for x in p.bench if not x.tool and
                                    (card.effect != 'eviolite' or x.card.stage == 0)), None)
+            elif card.effect == 'leaf_cape':
+                target = max((m for m in p.all_in_play() if not m.tool and m.card.has_type('grass')),
+                             key=lambda m: (m is p.active, m.card.points, len(m.energy)), default=None)
             elif card.effect == 'heavy_helmet':
                 target = max((m for m in p.all_in_play() if not m.tool and m.card.retreat >= 3),
                              key=lambda m: (m is p.active, m.card.stage), default=None)
@@ -374,6 +382,11 @@ class TacticalAgent(RuleAgent):
                     battle.play_trainer(card)
                     break
         for card in list(p.playable_hand()):
+            if card.effect == 'sightseer' and not p.supporter_used and any(
+                    candidate.kind == 'pokemon' and candidate.stage == 1 for candidate in p.deck):
+                battle.play_trainer(card)
+                break
+        for card in list(p.playable_hand()):
             if card.effect == 'serenas_choice' and not p.supporter_used and p.deck:
                 battle.play_trainer(card)
                 break
@@ -449,11 +462,22 @@ class TacticalAgent(RuleAgent):
         self._dark_chase_when_useful(battle)
         self._clemonts_backpack_when_useful(battle)
         if p.active and p.active.can_attack:
-            viable = [a for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)]
+            viable = [a for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)
+                      and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)]
             if viable:
-                battle.attack(self._choose_attack(battle, viable))
+                self._execute_attack(battle, viable)
                 return
         battle.end_turn()
+
+    def _execute_attack(self, battle: Battle, viable: list[Attack]):
+        self._execute_selected(battle, self._choose_attack(battle, viable))
+
+    def _execute_selected(self, battle: Battle, selected: Attack):
+        sacrifice = self._chase_order_sacrifice(battle, selected)
+        if sacrifice is None:
+            battle.attack(selected)
+        else:
+            battle.attack(selected, sacrifice=sacrifice)
 
     def _choose_attack(self, battle: Battle, viable: list[Attack]) -> Attack:
         player = battle.players[battle.current]

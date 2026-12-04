@@ -1,4 +1,4 @@
-"""TCG Pocket Lab v0.9.14: bounded sequence planning, preserved baselines, 51 sourced presets."""
+"""TCG Pocket Lab: deck analysis and audited technical simulations."""
 import json
 from collections import defaultdict
 import streamlit as st
@@ -17,13 +17,10 @@ from limitless_meta import default_snapshot, validate_snapshot, evaluate_referen
 from card_support import build_support_index, coverage_summary
 from meta_gauntlet import build_gauntlet_plan, run_meta_gauntlet, MAX_GAMES_PER_OPPONENT, MAX_TOTAL_GAMES
 from meta_matrix import build_matrix_plan, run_meta_matrix, MAX_GAMES_PER_PAIR, MAX_TOTAL_MATRIX_GAMES
-from matrix_insights import score_interval, compare_matrix_policies, interesting_rounds
+from matrix_insights import score_interval, interesting_rounds
 from matrix_replay import replay_matrix_round
 from deck_transfer import stage_transfer, apply_pending_transfer
-from batch_runner import run_technical_batch, compare_policies, MAX_BATCH_GAMES, verify_engine_compatibility
-from tactical_agent import TacticalAgent
-from strategic_agent import StrategicAgentV097
-from planning_agent import PlanningAgentV098, PlanningAgentV099, PlanningAgentV0910, PlanningAgentV0911, PlanningAgentV0913, PlanningAgentV0914
+from batch_runner import run_technical_batch, MAX_BATCH_GAMES, MODE_AGENTS, verify_engine_compatibility
 from policy_duel import duel_policies
 from deck_identity import describe_selection, compare_decks
 from visual_theme import (CSS, VERSION, section, is_pokemon, card_caption,
@@ -389,6 +386,20 @@ if current_view == 'Meu deck':
             del st.session_state.saved_decks[name]; st.rerun()
 
 
+# Keep internal IDs stable so the engine and historical replays stay compatible.
+SIMULATION_MODES = ('strategic', 'planning_v0915')
+POLICY_LABELS = {
+    'strategic': 'Estratégica v0.9.7',
+    'planning_v0915': 'Planejadora v0.9.15',
+    'planning': 'Planejadora v0.9.14 (referência)',
+}
+AB_MODES = ('planning_v0915', 'planning', 'strategic')
+
+def available_policy(key, modes, default):
+    # Migrate stale Streamlit choices after policies are hidden in the UI.
+    if key in st.session_state and st.session_state[key] not in modes:
+        st.session_state[key] = default
+
 if current_view == 'Matriz entre decks':
     st.markdown(section('Matriz entre decks',
         'Compare cada deck com todos os outros e identifique tendências do simulador.',
@@ -403,9 +414,9 @@ if current_view == 'Matriz entre decks':
         key='matrix_selected_v094')
     matrix_games = st.select_slider('Partidas por confronto',
         options=[20,40,100], value=20, key='matrix_games_v094')
+    available_policy('matrix_policy_v094', SIMULATION_MODES, 'strategic')
     matrix_policy = st.selectbox('Política usada pelos dois jogadores',
-        ['strategic','planning','tactical','baseline'],
-        format_func=lambda mode: {'planning':'Planejadora v0.9.14 (experimental)', 'strategic':'Estratégica v0.9.7', 'tactical':'Tática v0.9', 'baseline':'Clássica v0.8.4'}[mode],
+        SIMULATION_MODES, format_func=POLICY_LABELS.__getitem__,
         key='matrix_policy_v094')
     matrix_seed = st.number_input('Semente da matriz', min_value=0, max_value=2_000_000_000,
         step=1, value=20261116, key='matrix_seed_v094')
@@ -585,45 +596,6 @@ if current_view == 'Matriz entre decks':
                     data=json.dumps(replay,ensure_ascii=False,indent=2),
                     file_name='replay_matriz_v095.json',mime='application/json',
                     key='download_matrix_replay_v095',use_container_width=True)
-        st.markdown('### 🧠 Comparar IA clássica × tática')
-        st.caption('Mantém as listas e sementes iniciais. Diferenças são descritivas: '
-                   'as decisões podem alterar eventos aleatórios posteriores.')
-        if summary['ranking_complete'] and matrix_policy in ('baseline','tactical'):
-            if st.button('⚖️ Executar política alternativa para comparar',
-                         key='run_matrix_ab_v095',use_container_width=True):
-                other_mode='baseline' if matrix_policy=='tactical' else 'tactical'
-                bar_ab=st.progress(0,text='Simulando política alternativa…')
-                try:
-                    other_report=run_meta_matrix(matrix_field,cards,matrix_data,
-                        games_per_pair=int(matrix_games),seed=int(matrix_seed),
-                        agent_mode=other_mode,
-                        progress=lambda done,expected:bar_ab.progress(
-                            min(1.,done/expected),text=f'{done}/{expected} partidas')
-                            if expected else None)
-                    baseline=other_report if other_mode=='baseline' else matrix_report
-                    tactical=other_report if other_mode=='tactical' else matrix_report
-                    comparison=compare_matrix_policies(baseline,tactical)
-                    st.session_state['matrix_ab_report_v095']={
-                        'request':matrix_request,'data':comparison}
-                    bar_ab.progress(1.0,text='Comparação concluída')
-                except (RuleError,UnsupportedEffect,ValueError,IndexError,TypeError,
-                        KeyError,RuntimeError,AssertionError) as exc:
-                    st.error(f'Comparação não concluída: {type(exc).__name__}: {exc}')
-            ab_saved=st.session_state.get('matrix_ab_report_v095')
-            if ab_saved and ab_saved['request']==matrix_request:
-                comp=ab_saved['data']
-                st.dataframe([{'Deck':r['name'],
-                    'Clássica (%)':r['classic_score_pct'],
-                    'Tática (%)':r['tactical_score_pct'],
-                    'Diferença (p.p.)':r['delta_pp']} for r in comp['rows']],
-                    hide_index=True,use_container_width=True)
-                st.caption(comp['warning'])
-                st.download_button('⬇️ Comparação entre IAs (JSON)',
-                    data=json.dumps(comp,ensure_ascii=False,indent=2),
-                    file_name='comparacao_matriz_v095.json',mime='application/json',
-                    key='download_matrix_ab_v095',use_container_width=True)
-        else:
-            st.info('Comparação A/B clássica × tática disponível após matriz completa com uma dessas duas políticas. Para avaliar a estratégica, use Duelo entre IAs abaixo.')
         st.download_button('⬇️ Baixar matriz completa em JSON',
             data=json.dumps(matrix_report,ensure_ascii=False,indent=2),
             file_name='matriz_meta_v099.json',mime='application/json',
@@ -650,23 +622,21 @@ if current_view == 'Matriz entre decks':
 
 
     # Direct, mirror-deck policy duel isolates AI choices from deck strength.
-    with st.expander('🧠 Laboratório de decisões · IA contra IA · v0.9.14', expanded=False):
-        st.caption('🆕 IA Planejadora v0.9.14: self-play e proteção de recuos; busca limitada de sequências (energia, recuo e ataque), evolução/habilidades ordenadas e custo de sobrevivência. Compare com as referências históricas; experimental.')
-        st.caption('Duas IAs jogam entre si usando a MESMA lista, com posições e ordem '
-                   'de início equilibradas. Isso é mais útil para comparar políticas '
-                   'do que modificar a IA dos dois lados simultaneamente.')
+    with st.expander('🧠 Comparar IAs (A/B)', expanded=False):
+        st.caption('Duas IAs jogam entre si com o mesmo deck, alternando quem começa. '
+                   'A Planejadora v0.9.14 fica aqui como referência para medir o que mudou.')
         duel_slug = st.selectbox('Deck de referência para ambas as IAs',
             list(DECKS), format_func=lambda slug: DECKS[slug]['name'],
             key='direct_duel_deck_v098')
+        available_policy('direct_duel_a_v098', AB_MODES, 'planning_v0915')
+        available_policy('direct_duel_b_v098', AB_MODES, 'planning')
         duel_col1, duel_col2 = st.columns(2)
         with duel_col1:
-            ai_a = st.selectbox('IA A', ['planning','planning_v0913','planning_v09121','planning_v0912','planning_v0911','planning_v099','planning_v0910','strategic','planning_v098','strategic_v096','tactical','baseline'],
-                 format_func=lambda m:{'planning':'Planejadora 0.9.14','planning_v0913':'Planejadora anterior 0.9.13','planning_v09121':'Planejadora 0.9.12.1','planning_v0912':'Planejadora anterior 0.9.12','planning_v0911':'Planejadora anterior 0.9.11','planning_v099':'Planejadora anterior 0.9.9','planning_v0910':'Planejadora anterior 0.9.10','planning_v098':'Planejadora anterior 0.9.8','strategic':'Estratégica 0.9.7','strategic_v096':'Estratégica 0.9.6','tactical':'Tática','baseline':'Clássica'}[m],
-                 key='direct_duel_a_v098')
+            ai_a = st.selectbox('IA A', AB_MODES,
+                format_func=POLICY_LABELS.__getitem__, key='direct_duel_a_v098')
         with duel_col2:
-            ai_b = st.selectbox('IA B', ['planning_v0913','planning_v09121','planning_v0911','planning_v0912','planning_v099','planning_v0910','strategic','planning_v098','strategic_v096','tactical','baseline','planning'],
-                 format_func=lambda m:{'planning':'Planejadora 0.9.14','planning_v0913':'Planejadora anterior 0.9.13','planning_v09121':'Planejadora 0.9.12.1','planning_v0912':'Planejadora anterior 0.9.12','planning_v0911':'Planejadora anterior 0.9.11','planning_v099':'Planejadora anterior 0.9.9','planning_v0910':'Planejadora anterior 0.9.10','planning_v098':'Planejadora anterior 0.9.8','strategic':'Estratégica 0.9.7','strategic_v096':'Estratégica 0.9.6','tactical':'Tática','baseline':'Clássica'}[m],
-                 key='direct_duel_b_v098')
+            ai_b = st.selectbox('IA B', AB_MODES, index=1,
+                format_func=POLICY_LABELS.__getitem__, key='direct_duel_b_v098')
         duel_games = st.select_slider('Partidas do confronto entre IAs',
             options=[20,100,200,400],value=100,key='direct_duel_n_v098')
         duel_seed = st.number_input('Semente para comparação direta', min_value=0,
@@ -1020,19 +990,22 @@ if current_view == 'Testar ideias':
                                     mime='application/json',key=f"offmeta_report_{candidate['id']}")
 
 def simulation_policy():
-    # Keep choice when switching destinations, including tools without the widget.
-    policies = ('Estratégica v0.9.7 — prioriza recursos e sobrevivência',
-                'Planejadora v0.9.14 — explora sequências de ações',
-                'Tática v0.9 — considera evoluções e trocas',
-                'Clássica v0.8.4 — referência anterior')
-    if st.session_state.get('policy_choice_v09') not in policies:
-        st.session_state['policy_choice_v09'] = st.session_state.get('_policy_saved', policies[0])
+    # A separate saved value survives Streamlit removing off-screen widget state.
+    key = 'policy_choice_v09'
+    saved = st.session_state.get('_policy_saved', 'strategic')
+    if saved == 'Planejadora v0.9.15 — confirma nocautes e escolhe alvo':
+        saved = 'planning_v0915'
+    if saved not in SIMULATION_MODES:
+        saved = 'strategic'
+    if st.session_state.get(key) not in SIMULATION_MODES:
+        st.session_state[key] = saved
     with st.expander('Configurações da simulação', expanded=False):
-        policy_label = st.selectbox('Política da IA', policies, key='policy_choice_v09',
-                                    help='A mesma política controla os dois jogadores.')
-    st.session_state['_policy_saved'] = policy_label
-    return {'Planejadora': 'planning', 'Estratégica': 'strategic',
-                  'Tática': 'tactical', 'Clássica': 'baseline'}[policy_label.split()[0]]
+        mode = st.selectbox('Política da IA', SIMULATION_MODES, key=key,
+            format_func=POLICY_LABELS.__getitem__,
+            help='A mesma IA joga dos dois lados. A Estratégica prioriza recursos e '
+                 'sobrevivência; a Planejadora calcula sequências e confirma nocautes possíveis.')
+    st.session_state['_policy_saved'] = mode
+    return mode
 
 if current_view == 'Contra vários':
     st.markdown(section('Meu deck contra vários adversários',
@@ -1339,7 +1312,7 @@ if current_view == 'Duelo':
                             energy_left=tuple(payload()['energy_types']),
                             energy_right=tuple(opponent_payload['energy_types']),
                             line_map=evolution_line_map(game_cards),
-                            agent_cls={'baseline':None,'tactical':TacticalAgent,'strategic':StrategicAgentV097,'planning':PlanningAgentV0914}[agent_mode])
+                            agent_cls=MODE_AGENTS[agent_mode])
                         st.session_state['debug_trace']={
                             'agent_mode': agent_mode,
                             'seed':int(technical_seed), 'turns':demo.turn,
@@ -1501,50 +1474,6 @@ if current_view == 'Duelo':
                         json.dumps(result,ensure_ascii=False,indent=2),
                         file_name='lote_tecnico_v09.json', mime='application/json',
                         use_container_width=True)
-                with st.expander('🔁 Comparar IA clássica × tática (A/B experimental)'):
-                    st.caption('São 100 partidas por política, com os mesmos decks e sementes. '
-                               'Como ambos os jogadores usam a mesma política em cada lote e '
-                               'a sequência de eventos muda, o teste compara comportamento — '
-                               'não determina qual IA é mais forte.')
-                    if st.button('▶ Comparar 100 partidas por política', key='compare_policy_v09',
-                                 use_container_width=True):
-                        try:
-                            test_left, test_right = payload(), opponent_payload
-                            comparison = compare_policies(
-                                load_compiled_deck(test_left,game_cards),
-                                load_compiled_deck(test_right,game_cards),
-                                energy_left=tuple(test_left['energy_types']),
-                                energy_right=tuple(test_right['energy_types']),
-                                left_payload=test_left,right_payload=test_right,
-                                line_map=evolution_line_map(game_cards),
-                                games=100,seed=int(batch_seed))
-                            st.session_state['policy_compare_v09']={
-                                'left':test_left,'right':test_right,'report':comparison}
-                        except (RuleError,UnsupportedEffect,ValueError,IndexError,TypeError) as exc:
-                            st.error(f'Comparação interrompida: {exc}')
-                    pair=st.session_state.get('policy_compare_v09')
-                    if pair and pair['left']==payload() and pair['right']==opponent_payload:
-                        comparison=pair['report']
-                        st.dataframe([{'Política': 'Clássica' if key=='baseline' else 'Tática',
-                                       'Completas': item['completed'],
-                                       'Falhas': item['failed'],
-                                       'Média (meios-turnos)': item['average_half_turns'],
-                                       'Ataques (ambos os lados)': sum(item['telemetry'][z]['counts'].get('attacks',0) for z in ('left','right')),
-                                       'Evoluções': sum(item['telemetry'][z]['counts'].get('evolutions',0) for z in ('left','right')),
-                                       'Recuos': sum(item['telemetry'][z]['counts'].get('retreats',0) for z in ('left','right'))}
-                                      for key,item in comparison['policies'].items()],
-                                     use_container_width=True,hide_index=True)
-                        for policy_code, policy_data in comparison['policies'].items():
-                            st.markdown(result_bars(
-                                ('Clássica' if policy_code == 'baseline' else 'Tática') + ' · Meu deck',
-                                ('Clássica' if policy_code == 'baseline' else 'Tática') + ' · Adversário',
-                                policy_data['outcomes'], policy_data['completed']),
-                                unsafe_allow_html=True)
-                        st.download_button('⬇ Exportar comparação A/B (JSON)',
-                            json.dumps(comparison,ensure_ascii=False,indent=2),
-                            file_name='comparacao_politicas_v09.json',mime='application/json',
-                            use_container_width=True)
-
             else:
                 st.warning('Duelo técnico bloqueado: ainda há cartas ou efeitos aguardando auditoria.')
                 if player_pending:
@@ -1556,10 +1485,10 @@ if current_view == 'Duelo':
 
 
 if current_view == 'Diagnóstico':
-    st.subheader('Motor de regras — base v0.9.3.4, políticas de IA até v0.9.14')
-    st.caption('Pacote cumulativo: Metal e navegação reorganizada.')
+    st.subheader('Motor de regras e cobertura de cartas')
+    st.caption('Pacote cumulativo: três lotes e Planejadora v0.9.15.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
-    st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, energia de tipo único, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA clássica, tática e estratégica selecionáveis, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
+    st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, energia de tipo único, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')
     st.warning('Ainda não são universais: outras condições especiais além de Sono, Veneno, Queimadura e Paralisia; ferramentas, estádios e ataques ainda não auditados; Zona com vários tipos; estratégia avançada e validação independente de fidelidade. Nocautes simultâneos de ataques agora são resolvidos em grupo e testados. Não trate os lotes técnicos como win rates reais.')
     st.divider()

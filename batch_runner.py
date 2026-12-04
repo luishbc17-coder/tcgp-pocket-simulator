@@ -16,9 +16,13 @@ from deck_identity import describe_compiled, compare_decks
 from tactical_agent import TacticalAgent
 from strategic_agent import StrategicAgentV097
 from planning_agent import PlanningAgentV0914
+from tactical_finish import TacticalFinishAgent
 from battle_metrics import count_logged_actions, merge_telemetry, new_telemetry, serialize_telemetry, duration_distribution
 
 MAX_BATCH_GAMES = 1_000
+MODE_AGENTS = {'baseline': RuleAgent, 'tactical': TacticalAgent,
+               'strategic': StrategicAgentV097, 'planning': PlanningAgentV0914,
+               'planning_v0915': TacticalFinishAgent}
 
 
 def verify_engine_compatibility() -> None:
@@ -64,8 +68,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
         raise ValueError(f'games must be 1..{MAX_BATCH_GAMES}')
     if type(seed) is not int or seed < 0:
         raise ValueError('seed must be a nonnegative integer')
-    if agent_mode not in ('baseline', 'tactical', 'strategic', 'planning'):
-        raise ValueError('agent_mode must be baseline, tactical, strategic or planning')
+    if agent_mode not in MODE_AGENTS:
+        raise ValueError('Política de simulação inválida (agent_mode)')
     verify_engine_compatibility()
     left_e, right_e = tuple(energy_left), tuple(energy_right)
     validate_deck(left, left_e)
@@ -85,7 +89,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
     total_actions = 0
     total_turns = 0
     replay = None
-    agent_type = {'baseline':RuleAgent,'tactical':TacticalAgent,'strategic':StrategicAgentV097,'planning':PlanningAgentV0914}[agent_mode]
+    agent_type = MODE_AGENTS[agent_mode]
     telemetry = new_telemetry()
     start_time = monotonic()
     for idx in range(games):

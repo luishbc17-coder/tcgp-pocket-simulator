@@ -14,13 +14,14 @@ from battle_engine import Card, RuleAgent, RuleError, UnsupportedEffect, validat
 from batch_runner import verify_engine_compatibility
 from tactical_agent import TacticalAgent
 from strategic_agent import StrategicAgent, StrategicAgentV097
+from tactical_finish import TacticalFinishAgent
 from planning_agent import PlanningAgentV098, PlanningAgentV099, PlanningAgentV0910, PlanningAgentV0911, PlanningAgentV0912, PlanningAgentV09121, PlanningAgentV0913, PlanningAgentV0914
 from battle_metrics import count_logged_actions, new_telemetry, serialize_telemetry
 from matrix_insights import score_interval
 from duel_insights import duel_efficiency
 
 POLICIES = {'baseline':RuleAgent, 'tactical':TacticalAgent,
-            'strategic':StrategicAgentV097, 'strategic_v096':StrategicAgent, 'planning':PlanningAgentV0914, 'planning_v0913':PlanningAgentV0913, 'planning_v09121':PlanningAgentV09121, 'planning_v0912':PlanningAgentV0912, 'planning_v0911':PlanningAgentV0911, 'planning_v0910':PlanningAgentV0910, 'planning_v099':PlanningAgentV099, 'planning_v098':PlanningAgentV098}
+            'strategic':StrategicAgentV097, 'strategic_v096':StrategicAgent, 'planning':PlanningAgentV0914, 'planning_v0915':TacticalFinishAgent, 'planning_v0913':PlanningAgentV0913, 'planning_v09121':PlanningAgentV09121, 'planning_v0912':PlanningAgentV0912, 'planning_v0911':PlanningAgentV0911, 'planning_v0910':PlanningAgentV0910, 'planning_v099':PlanningAgentV099, 'planning_v098':PlanningAgentV098}
 MAX_HEAD_TO_HEAD_GAMES = 400
 
 

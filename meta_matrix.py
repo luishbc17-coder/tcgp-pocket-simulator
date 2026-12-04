@@ -12,7 +12,7 @@ from typing import Callable
 from battle_engine import RuleError, UnsupportedEffect
 from matchup_compatibility import inspect_deck, load_compiled_deck
 from deck_identity import describe_selection
-from batch_runner import run_technical_batch
+from batch_runner import MODE_AGENTS, run_technical_batch
 from gameplay_catalog import evolution_line_map
 from meta_decks import DECKS as REGISTERED_DECKS
 
@@ -134,7 +134,7 @@ def run_meta_matrix(presets: dict[str, dict], core: list[dict],
         raise ValueError(f'Partidas por confronto devem ser 1–{MAX_GAMES_PER_PAIR}')
     if type(seed) is not int or seed < 0:
         raise ValueError('Semente deve ser um inteiro não negativo')
-    if agent_mode not in ('baseline', 'tactical', 'strategic', 'planning'):
+    if agent_mode not in MODE_AGENTS:
         raise ValueError('Política de IA inválida')
     plan = build_matrix_plan(presets, core, gameplay)
     if plan['ready_pairs'] * games_per_pair > MAX_TOTAL_MATRIX_GAMES:

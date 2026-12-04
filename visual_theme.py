@@ -1,4 +1,4 @@
-"""Presentation-only helpers for TCG Pocket Lab v0.9.5.
+"""Presentation-only helpers for TCG Pocket Lab.
 
 Keep this module free from Streamlit and battle engine imports so user-facing
 markup is independently testable. Never trust deck/card display strings as HTML.
@@ -6,7 +6,7 @@ markup is independently testable. Never trust deck/card display strings as HTML.
 from __future__ import annotations
 from html import escape
 
-VERSION = '0.9.14'
+VERSION = '0.9.15'
 ENERGY_META = {
     'water': ('💧', 'Água'),
     'fire': ('🔥', 'Fogo'),

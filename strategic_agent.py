@@ -110,7 +110,7 @@ class StrategicAgent(TacticalAgent):
                 or not p.active.can_retreat):
             return None
         active = p.active
-        if len(active.energy) < battle.retreat_cost(active, p.bench, p.retreat_discount):
+        if len(active.energy) < battle.retreat_cost(active, p.bench, p.retreat_discount, getattr(battle, 'stadium', None)):
             return None
         # Use public attached energy and attacks; never assume a future hidden
         # attachment. Only current known incoming lethality is used.
@@ -171,6 +171,10 @@ class StrategicAgentV097(StrategicAgent):
                          bench_count: int) -> float:
         """Public-state attack estimate, not a simulated random outcome."""
         amount = float(attack.damage)
+        if attack.effect == 'both_active_energy_5' and len(attacker.energy) + len(opponent.energy) >= 5:
+            amount += 60
+        if attack.effect == 'three_coins_20_each':
+            amount = 30.0  # expected, not sampled
         if attack.effect == 'water_snipe_130_discard':
             amount = 130.0
         elif attack.effect == 'bench_plus_30':
@@ -201,6 +205,13 @@ class StrategicAgentV097(StrategicAgent):
     @staticmethod
     def attack_utility(attacker: InPlay, opponent: InPlay, bench: list[InPlay],
                        attack: Attack) -> float:
+        if attack.effect == 'rabbit_jumping':
+            damage, ko = Battle.rabbit_jump_forecast(attacker, opponent, attack, [attacker, *bench])
+            return 0.95 * damage + ko * (195 + 65 * max(0, opponent.card.points - 1))
+        if attack.effect == 'psychic_board_plus_20':
+            from dataclasses import replace
+            power = sum(mon.energy.count('psychic') for mon in [attacker, *bench])
+            attack = replace(attack, damage=attack.damage + 20 * power)
         damage = StrategicAgentV097.predicted_damage(attacker, opponent, attack, len(bench))
         remaining = opponent.max_hp - opponent.damage
         ko = damage >= remaining and damage > 0
@@ -214,7 +225,7 @@ class StrategicAgentV097(StrategicAgent):
             value += 14
         if attack.effect == 'draw_1':
             value += 28
-        if attack.effect == 'zone_water_to_two_bench':
+        if attack.effect in ('zone_water_to_two_bench', 'zone_psychic_to_two_bench'):
             value += 32*min(2,len(bench))
         if attack.effect in ('crackly_toss', 'splashy_toss'):
             value += 38 if any(mon.card.stage == 0 for mon in bench) else 0

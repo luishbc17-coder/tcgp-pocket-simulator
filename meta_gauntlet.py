@@ -11,7 +11,7 @@ from typing import Callable
 from battle_engine import RuleError, UnsupportedEffect
 from matchup_compatibility import inspect_deck, load_compiled_deck
 from deck_identity import describe_selection, compare_decks
-from batch_runner import run_technical_batch
+from batch_runner import MODE_AGENTS, run_technical_batch
 from gameplay_catalog import evolution_line_map
 from limitless_meta import evaluate_reference_coverage
 
@@ -76,7 +76,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
         raise ValueError(f'Partidas por adversário devem ser 1–{MAX_GAMES_PER_OPPONENT}')
     if type(seed) is not int or seed < 0:
         raise ValueError('Semente deve ser um inteiro não negativo')
-    if agent_mode not in ('baseline', 'tactical', 'strategic', 'planning'):
+    if agent_mode not in MODE_AGENTS:
         raise ValueError('Política de IA inválida')
     plan = build_gauntlet_plan(player_payload, opponents, core, gameplay, include_mirror)
     runnable = [r for r in plan['opponents'] if r['status'] == 'ready']

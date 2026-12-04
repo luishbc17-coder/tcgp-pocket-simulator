@@ -41,6 +41,11 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[last_turn_owner]['turns_without_attack'] += 1
 
     for event in events:
+        finish = re.match(r'^P([01]) IA tática: ', event)
+        if finish:
+            side = int(finish.group(1))
+            stats[side]['tactical_verified_finishes' if 'vitória imediata' in event else 'tactical_point_trade_overrides'] += 1
+            continue
         match = TURN.match(event)
         if match:
             finish_turn()
@@ -148,6 +153,17 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             else:
                 stats[int(event[1])][key + '_expirations'] += 1
             continue
+        if event.startswith(('P0 Rabbit Jumping:', 'P1 Rabbit Jumping:')):
+            side = int(event[1])
+            _, rolls = event.split(': ', 1)
+            heads, tosses = rolls.split(' heads out of ', 1)
+            stats[side]['rabbit_jumping_heads'] += int(heads)
+            stats[side]['rabbit_jumping_coins'] += int(tosses)
+            stats[side]['rabbit_jumping_bonus_coins'] += int(tosses) - 2
+            continue
+        if event.startswith(('P0 Sightseer:', 'P1 Sightseer:')):
+            stats[int(event[1])]['sightseer_stage1_drawn'] += int(event.split(' takes ',1)[1].split(' ',1)[0])
+            continue
         if event.startswith(('P0 Crushing Rampage:', 'P1 Crushing Rampage:')):
             stats[int(event[1])]['crushing_rampage_cards_discarded'] += int(event.split(' discards ',1)[1].split(' ',1)[0])
             continue
@@ -167,7 +183,20 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
         if event.startswith(('P0 Terminating Tail:', 'P1 Terminating Tail:')):
             counts = stats[int(event[1])]
             counts['terminating_tail_discards'] += 1
-            counts['terminating_tail_poison_applications'] += 1
+            if event.endswith('now Poisoned'):
+                counts['terminating_tail_poison_applications'] += 1
+            continue
+        if event.startswith(('P0 Chase Order: discards', 'P1 Chase Order: discards')):
+            stats[int(event[1])]['chase_order_discards'] += 1
+            continue
+        if event.startswith(('P0 Fragrant Forest: puts ', 'P1 Fragrant Forest: puts ')):
+            stats[int(event[1])]['fragrant_forest_searches'] += 1
+            continue
+        if event.startswith(('P0 Energized Leaves: +60', 'P1 Energized Leaves: +60')):
+            stats[int(event[1])]['energized_leaves_bonuses'] += 1
+            continue
+        if event.startswith(('P0 Soothing Wind:', 'P1 Soothing Wind:')):
+            stats[int(event[1])]['soothing_wind_actions'] += 1
             continue
         if event.startswith(('P0 Slicing Snipe:', 'P1 Slicing Snipe:', 'P0 Jump Blues:', 'P1 Jump Blues:')):
             counts = stats[int(event[1])]

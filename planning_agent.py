@@ -1159,6 +1159,13 @@ class PlanningAgentV0912(PlanningAgentV0911):
 
     def _score_board_attack(self, board, foe, attack, foe_bench=()):
         # Read the actual public board for bonuses, not the opponent's hidden cards.
+        if attack.effect == 'rabbit_jumping':
+            stadium = getattr(self._context_battle, 'stadium', None)
+            bonus = 10 if stadium and stadium.effect == 'training_area' and board[0].card.stage == 1 else 0
+            damage, ko = Battle.rabbit_jump_forecast(board[0], foe, attack, board, bonus=bonus)
+            remaining = foe.max_hp - foe.damage
+            return (min(damage, remaining - int(ko < 1)), 0.9 * damage +
+                    ko * (150 + 55 * max(0, foe.card.points-1)), ko == 1)
         if (attack.effect == 'lightning_board_4_plus_70'
                 and sum(mon.energy.count('lightning') for mon in board) >= 4):
             attack = replace(attack, damage=attack.damage + 70)
@@ -1197,6 +1204,12 @@ class PlanningAgentV0912(PlanningAgentV0911):
                     attack = replace(attack, damage=attack.damage + clemont_bonus)
         if attack.effect == 'both_benches_times_20':
             attack = replace(attack, damage=20 * (len(board) - 1 + len(foe_bench)), effect='')
+        if attack.effect == 'psychic_board_plus_20':
+            power = sum(mon.energy.count('psychic') for mon in board)
+            attack = replace(attack, damage=attack.damage + 20 * power)
+        if (attack.effect == 'hexing_flight' and
+                board[0].entered_active_at != getattr(self._context_battle, 'turn', None)):
+            return 0.0, 0.0, False
         dmg, value, ko = self._attack_effect_value(board[0], foe, attack, len(board) - 1)
         if attack.effect == 'snipe_all_bench_10':
             for mon in foe_bench:
@@ -1241,18 +1254,19 @@ class PlanningAgentV0912(PlanningAgentV0911):
             # Enumerate only *legal* retreats after any planned attachment.
             retreat_opts=[None]
             if allow_retreat and not p.retreated and p.active.can_retreat and p.bench:
-                cost=Battle.retreat_cost(board[0],board[1:],p.retreat_discount)
+                cost=Battle.retreat_cost(board[0],board[1:],p.retreat_discount, getattr(self._context_battle,'stadium',None))
                 if len(board[0].energy)>=cost:
                     retreat_opts.extend(range(1,min(len(board),self.MAX_OWN_BRANCHES)))
             for retreat in retreat_opts:
                 current=[self._clone(m) for m in board]
                 retreat_payment=0
                 if retreat is not None:
-                    retreat_payment=Battle.retreat_cost(current[0],current[1:],p.retreat_discount)
+                    retreat_payment=Battle.retreat_cost(current[0],current[1:],p.retreat_discount, getattr(self._context_battle,'stadium',None))
                     # Real retreat spends Energy from old Active, and the
                     # promoted Bench becomes the new Active.
                     current[0].energy=current[0].energy[retreat_payment:]
                     active=current.pop(retreat)
+                    active.entered_active_at=getattr(self._context_battle,'turn',-1)
                     current.insert(0,active)
                 active=current[0]
                 attacks=[atk for atk in active.card.attacks if self._payable(active,atk)
@@ -1546,7 +1560,7 @@ class PlanningAgentV0914(PlanningAgentV09121):
             value += 18  # utility only; whether an eligible card is found is not projected
         if attack.effect == 'draw_1':
             value += 28  # public utility estimate; actual draw remains hidden
-        elif attack.effect == 'zone_water_to_two_bench':
+        elif attack.effect in ('zone_water_to_two_bench', 'zone_psychic_to_two_bench'):
             value += 32 * min(2, bench_count)  # never invent bench targets
         return damage, value, ko
 

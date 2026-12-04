@@ -107,6 +107,7 @@ def snapshot(game: Battle, action: str) -> dict:
             'mirror_shot_pending': p.mirror_shot_pending,
             'cursed_jewel_turn': p.cursed_jewel_turn, 'stiffened': p.stiffened,
             'entered_at': p.entered_at, 'evolved_at': p.evolved_at,
+            'entered_active_at': p.entered_active_at, 'starting_plains': p.starting_plains,
         }
     return {
         'action': action, 'half_turn': game.turn, 'active_player': game.current,
