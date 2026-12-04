@@ -133,11 +133,7 @@ class TacticalAgent(RuleAgent):
         p = battle.players[battle.current]
         if not p.active or p.active.status == 'asleep' or p.retreated or not p.bench:
             return None
-        boat = int(bool(p.active.tool and p.active.tool.effect == 'inflatable_boat'
-                        and p.active.card.element == 'water'))
-        boat += int(bool(p.active.tool and p.active.tool.effect == 'small_balloon'
-                        and p.active.card.stage == 0))
-        if len(p.active.energy) + p.retreat_discount + boat < p.active.card.retreat:
+        if len(p.active.energy) < battle.retreat_cost(p.active, p.bench, p.retreat_discount):
             return None
         foe = battle.players[1-battle.current].active
         if not foe:
@@ -178,32 +174,32 @@ class TacticalAgent(RuleAgent):
         battle.begin_turn()
 
         # Search and set up only while a Bench slot exists.
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if (card.effect == 'pokeball' and not p.item_locked and len(p.bench) < 3
                     and any(c.kind == 'pokemon' and c.stage == 0 for c in p.deck)):
                 battle.play_trainer(card)
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.kind == 'pokemon' and card.stage == 0 and len(p.bench) < 3:
                 battle.bench_basic(card, trigger_bench_ability=(card.ability == 'legendary_drive' and sum(len(x.energy) for x in p.all_in_play()) >= 2))
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'field_blower' and not p.item_locked and any(x.tool for x in foe.all_in_play()):
                 battle.play_trainer(card)
 
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.kind == 'stadium' and not p.stadium_used and (not battle.stadium or battle.stadium.name != card.name):
                 battle.play_stadium(card)
                 break
         # Trade a hand Pokémon with a random deck Pokémon via the exact
         # Pokémon Communication rule, not a selective hidden-deck peek.
         if not p.item_locked:
-            trade=next((c for c in p.hand if c.effect=='pokemon_communication'),None)
-            if trade and any(c.kind=='pokemon' for c in p.hand if c is not trade) and \
+            trade=next((c for c in p.playable_hand() if c.effect=='pokemon_communication'),None)
+            if trade and any(c.kind=='pokemon' for c in p.playable_hand() if c is not trade) and \
                     any(c.kind=='pokemon' for c in p.deck):
                 battle.play_trainer(trade)
 
         # Tool attachment: Deceptive Needle has an effect only on a Darkness
         # Pokemon in the Active Spot; don't waste it on a non-Dark Pokemon.
-        for card in [c for c in list(p.hand) if c.kind == 'tool']:
+        for card in [c for c in list(p.playable_hand()) if c.kind == 'tool']:
             target = None
             if card.effect == 'deceptive_needle':
                 if p.active and p.active.card.element == 'darkness' and not p.active.tool:
@@ -216,6 +212,8 @@ class TacticalAgent(RuleAgent):
                 else:
                     target = next((x for x in p.bench if not x.tool and
                                    (card.effect != 'eviolite' or x.card.stage == 0)), None)
+            elif card.effect == 'light_ball':
+                target = next((m for m in p.all_in_play() if m.card.name == 'Pikachu ex' and not m.tool), None)
             elif card.effect == 'small_balloon':
                 if p.active and p.active.card.stage == 0 and not p.active.tool:
                     target = p.active
@@ -235,10 +233,10 @@ class TacticalAgent(RuleAgent):
         if evolution_hook is not None:
             evolution_hook(battle)
         else:
-            for candy in [c for c in list(p.hand) if c.effect == 'rare_candy' and not p.item_locked]:
+            for candy in [c for c in list(p.playable_hand()) if c.effect == 'rare_candy' and not p.item_locked]:
                 made = False
                 for mon in p.all_in_play():
-                    for evo in list(p.hand):
+                    for evo in list(p.playable_hand()):
                         if (evo.stage == 2 and p.turns_taken > 1
                             and self.line_map.get(evo.evolves_from.casefold(), '').casefold() == mon.card.name.casefold()
                             and mon.entered_at != battle.turn and mon.evolved_at != battle.turn):
@@ -247,7 +245,7 @@ class TacticalAgent(RuleAgent):
                             break
                     if made:
                         break
-            for evo in sorted(list(p.hand), key=lambda c: c.stage, reverse=True):
+            for evo in sorted(list(p.playable_hand()), key=lambda c: c.stage, reverse=True):
                 for mon in p.all_in_play():
                     if (evo.stage in (1, 2) and evo.stage == mon.card.stage + 1
                         and evo.evolves_from.casefold() == mon.card.name.casefold()
@@ -258,7 +256,7 @@ class TacticalAgent(RuleAgent):
         if battle.finished:
             battle.end_turn()
             return
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if (card.effect == 'flame_patch' and not p.item_locked and p.active
                     and p.active.card.element == 'fire' and p.energy_discard['fire'] > 0):
                 battle.play_trainer(card)
@@ -283,6 +281,9 @@ class TacticalAgent(RuleAgent):
                             return
                 elif mon.card.ability == 'volt_charge' and p.energy_types == ('lightning',):
                     battle.use_ability(mon)
+                elif (mon.card.ability == 'electrocreation' and p.energy_types == ('lightning',)
+                      and p.active and p.active.card.element == 'lightning'):
+                    battle.use_ability(mon)
                 elif (mon.card.ability == 'ice_maker' and p.energy_types == ('water',)
                       and p.active and p.active.card.element == 'water'):
                     battle.use_ability(mon)
@@ -293,7 +294,7 @@ class TacticalAgent(RuleAgent):
         # Misty is a Supporter: spend it to accelerate an own Water Pokémon
         # with a not-yet-payable attack. Coin results come only from Battle.rng.
         if not p.supporter_used and p.energy_types==('water',):
-            misty=next((c for c in p.hand if c.effect=='misty'),None)
+            misty=next((c for c in p.playable_hand() if c.effect=='misty'),None)
             water=[mon for mon in p.all_in_play() if mon.card.element=='water']
             targets=[mon for mon in water if not any(battle.can_pay_energy(mon,a)
                       for a in mon.card.attacks)]
@@ -307,24 +308,24 @@ class TacticalAgent(RuleAgent):
         # Supporters with specific eligibility: only spend them when useful.
         # Wally accelerates Stage 2 Pokémon with genuine Colorless Energy.
         if not p.supporter_used:
-            wally = next((c for c in p.hand if c.effect == 'wally_colorless'), None)
+            wally = next((c for c in p.playable_hand() if c.effect == 'wally_colorless'), None)
             stage2 = [mon for mon in p.all_in_play() if mon.card.stage == 2]
             if wally and stage2:
                 target = max(stage2, key=lambda mon:(mon is p.active, -len(mon.energy)))
                 battle.play_trainer(wally, target=target)
         # Turo recycles a badly damaged Future Pokémon (no points awarded).
         if not p.supporter_used:
-            turo = next((c for c in p.hand if c.effect == 'professor_turo'), None)
+            turo = next((c for c in p.playable_hand() if c.effect == 'professor_turo'), None)
             candidates = [mon for mon in p.bench if 'future' in mon.card.tags
                           and mon.damage >= max(30, mon.max_hp // 2)]
             if turo and candidates:
                 target = max(candidates,key=lambda mon:(mon.damage / mon.max_hp, -len(mon.energy)))
                 battle.play_trainer(turo, target=target)
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'research' and not p.supporter_used and len(p.hand) <= 5 and p.deck:
                 battle.play_trainer(card)
                 break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.kind == 'pokemon' and card.stage == 0 and len(p.bench) < 3:
                 battle.bench_basic(card, trigger_bench_ability=(card.ability == 'legendary_drive' and sum(len(x.energy) for x in p.all_in_play()) >= 2))
         if not p.energy_used and not (battle.turn == 0 and battle.first == i):
@@ -337,13 +338,13 @@ class TacticalAgent(RuleAgent):
 
         # A damaged opponent on Bench can be pulled into the Active spot if it
         # improves attack utility. No switching solely because Cyrus is in hand.
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'cyrus' and not p.supporter_used:
                 target = self._choose_cyrus_target(battle)
                 if target:
                     battle.play_trainer(card, target=target)
                     break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if (card.effect == 'blues_provocation' and not p.supporter_used and foe.bench
                 and any(mon.card.name in ('Venusaur','Charizard','Blastoise','Pidgeot') for mon in p.all_in_play())):
                 target = min(foe.bench,key=lambda x:(x.max_hp-x.damage,x.card.points))
@@ -352,16 +353,16 @@ class TacticalAgent(RuleAgent):
                     self.attack_utility(p.active,foe.active,p.bench,a) + 15 for a in p.active.card.attacks):
                     battle.play_trainer(card,target=target)
                     break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'sabrina' and not p.supporter_used and foe.bench and foe.active:
                 if len(foe.active.energy)>=2 and max(len(x.energy) for x in foe.bench)<len(foe.active.energy):
                     battle.play_trainer(card)
                     break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'serenas_choice' and not p.supporter_used and p.deck:
                 battle.play_trainer(card)
                 break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect in ('lisia','clemont','may') and not p.supporter_used and p.deck:
                 match = {'lisia': lambda x: x.kind=='pokemon' and x.stage==0 and x.hp<=50,
                          'clemont': lambda x: x.name in ('Magneton','Heliolisk',"Clemont's Backpack"),
@@ -369,23 +370,23 @@ class TacticalAgent(RuleAgent):
                 if any(match(x) for x in p.deck):
                     battle.play_trainer(card)
                     break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'copycat' and not p.supporter_used and p.deck:
                 if len(foe.hand) >= len(p.hand) + 2:
                     battle.play_trainer(card)
                     break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'center_lady' and not p.supporter_used:
-                targets = [x for x in p.all_in_play() if x.damage >= 30 or x.status]
+                targets = [x for x in p.all_in_play() if x.damage >= 30 or x.has_special_condition]
                 if targets:
                     target = max(targets, key=lambda x: (x.damage, x is p.active))
                     battle.play_trainer(card, target=target)
                     break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'mars' and not p.supporter_used and len(foe.hand) > max(0, 3 - foe.points):
                 battle.play_trainer(card)
                 break
-        for card in list(p.hand):
+        for card in list(p.playable_hand()):
             if card.effect == 'lucky_ice_pop' and not p.item_locked and p.active and p.active.damage >= 20:
                 battle.play_trainer(card)
                 break
@@ -394,14 +395,14 @@ class TacticalAgent(RuleAgent):
         destination = self._retreat_option(battle)
         if destination:
             battle.retreat(destination)
-        elif any(c.effect == 'x_speed' for c in p.hand) and not p.item_locked and p.active and p.bench:
+        elif any(c.effect == 'x_speed' for c in p.playable_hand()) and not p.item_locked and p.active and p.bench:
             # Use X Speed only when it enables a desirable retreat.
             old_discount = p.retreat_discount
             p.retreat_discount += 1
             candidate = self._retreat_option(battle)
             p.retreat_discount = old_discount
             if candidate:
-                x_speed = next(c for c in p.hand if c.effect == 'x_speed')
+                x_speed = next(c for c in p.playable_hand() if c.effect == 'x_speed')
                 battle.play_trainer(x_speed)
                 battle.retreat(candidate)
 
@@ -409,7 +410,7 @@ class TacticalAgent(RuleAgent):
         # after the retreat. Repeatable transfers stop once an attack is payable.
         self._water_transfer_when_useful(battle)
         if not p.item_locked:
-            for bag in [c for c in list(p.hand) if c.effect=='eevee_bag']:
+            for bag in [c for c in list(p.playable_hand()) if c.effect=='eevee_bag']:
                 line=[mon for mon in p.all_in_play() if mon.card.evolves_from.casefold()=='eevee']
                 if sum(min(20,mon.damage) for mon in line)>=20:
                     battle.play_trainer(bag,option='heal')
@@ -417,6 +418,8 @@ class TacticalAgent(RuleAgent):
                         any(battle.can_pay_energy(p.active,a) for a in p.active.card.attacks)):
                     battle.play_trainer(bag,option='boost')
 
+        self._dawn_when_useful(battle)
+        self._dark_chase_when_useful(battle)
         if p.active and p.active.status != 'asleep':
             viable = [a for a in p.active.card.attacks if battle.can_pay_energy(p.active, a)]
             if viable:

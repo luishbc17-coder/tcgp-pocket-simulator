@@ -11,6 +11,15 @@ ATTACK = re.compile(r'^P([01]) (.+?) uses (.+?), (\d+) damage')
 DIVING = re.compile(r'^P([01]) (.+?) Diving Icicles: discards')
 TRAINER = re.compile(r'^P([01]) plays (.+)$')
 ENERGY = re.compile(r'^P([01]) ([^:]+): \+1 (grass|fire|water|lightning|psychic|fighting|darkness|metal|colorless) to ')
+DARKNESS_EFFECT = re.compile(r'^P([01]) (Dawn|Cursed Jewel|Villainous Delivery):')
+DARKNESS_COUNTERS = {'Dawn': 'dawn_transfers', 'Cursed Jewel': 'cursed_jewel_triggers',
+                     'Villainous Delivery': 'villainous_delivery_retreats'}
+LIGHTNING_EFFECT = re.compile(r'^P([01]) (Light Ball|High-Voltage Cannon|Voltaic Bullet|Thundertail):')
+LIGHTNING_COUNTERS = {'Light Ball': 'light_ball_boosts', 'High-Voltage Cannon': 'high_voltage_bonuses',
+                      'Voltaic Bullet': 'voltaic_bench_hits', 'Thundertail': 'thundertail_discards'}
+CONTROL_EFFECT = re.compile(r'^P([01]) (Dark Chase|Find a Friend|Leap Over|Clean Hit):')
+CONTROL_COUNTERS = {'Dark Chase': 'dark_chase_switches', 'Find a Friend': 'find_a_friend_searches',
+                    'Leap Over': 'leap_over_bench_hits', 'Clean Hit': 'clean_hit_bonuses'}
 TURN = re.compile(r'^Turn \d+, P([01])$')
 EVOLUTION = re.compile(r'^P([01]) (?:evolves |Rare Candy:)')
 KO = re.compile(r'^P[01] (?:Active|Bench|bench)?\s?KO .+; P([01]) score (\d+)$')
@@ -76,6 +85,9 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
                 stats[int(side)]['manual_energy'] += 1
             else:
                 stats[int(side)]['effect_energy'] += 1
+                if source in ('Electrocreation', 'Charge'):
+                    key = 'electrocreation_attachments' if source == 'Electrocreation' else 'charge_attachments'
+                    stats[int(side)][key] += 1
             continue
         match = EVOLUTION.match(event)
         if match:
@@ -86,6 +98,57 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             continue
         # New Water-batch effects are counted only when their *observed log*
         # exists. Transfers are NOT Zone attachments and Checkup is NOT attack.
+        if event.startswith('Pokémon Checkup: Poison -> P'):
+            victim = int(event.split('-> P', 1)[1][0])
+            stats[1-victim]['poison_ticks'] += 1
+            continue
+        if event.startswith('Pokémon Checkup: Burn -> P'):
+            victim = int(event.split('-> P', 1)[1][0])
+            stats[1-victim]['burn_ticks'] += 1
+            continue
+        if event.startswith(('P0 Mega Burning:', 'P1 Mega Burning:', 'P0 Sunny Scorching:', 'P1 Sunny Scorching:')):
+            if event.endswith(' now Burned'):
+                stats[int(event[1])]['burn_applications'] += 1
+            elif event.endswith(' discards 1 Fire Energy'):
+                stats[int(event[1])]['mega_burning_discards'] += 1
+            continue
+        if event.startswith(('P0 Tongue Whip:', 'P1 Tongue Whip:')):
+            stats[int(event[1])]['tongue_whip_hits'] += 1
+            continue
+        if event.startswith(('P0 Flame Patch:', 'P1 Flame Patch:')):
+            stats[int(event[1])]['flame_patch_recoveries'] += 1
+            continue
+        if event.startswith(('P0 Stiffen:', 'P1 Stiffen:')):
+            stats[int(event[1])]['stiffen_uses'] += 1
+            continue
+        if event.startswith(('P0 Hiking Trail: draws ', 'P1 Hiking Trail: draws ')):
+            stats[int(event[1])]['hiking_trail_draw_events'] += 1
+            stats[int(event[1])]['hiking_trail_cards_drawn'] += int(event.split(' draws ', 1)[1].split(' ', 1)[0])
+            continue
+        if event.startswith(('P0 Twilight Poison:', 'P1 Twilight Poison:')):
+            stats[int(event[1])]['twilight_poison_applications'] += 1
+            continue
+        if event.startswith(('P0 Astonish: heads, reveals', 'P1 Astonish: heads, reveals')):
+            stats[int(event[1])]['astonish_shuffles'] += 1
+            continue
+        if event.startswith(('P0 Labyrinth of Shadows:', 'P1 Labyrinth of Shadows:')):
+            stats[int(event[1])]['labyrinth_locks'] += 1
+            continue
+        match = CONTROL_EFFECT.match(event)
+        if match:
+            side, name = match.groups()
+            stats[int(side)][CONTROL_COUNTERS[name]] += 1
+            continue
+        match = LIGHTNING_EFFECT.match(event)
+        if match:
+            side, name = match.groups()
+            stats[int(side)][LIGHTNING_COUNTERS[name]] += 1
+            continue
+        match = DARKNESS_EFFECT.match(event)
+        if match:
+            side, name = match.groups()
+            stats[int(side)][DARKNESS_COUNTERS[name]] += 1
+            continue
         if event.startswith(('P0 Wash Out:', 'P1 Wash Out:')):
             stats[int(event[1])]['wash_out_transfers'] += 1
             continue

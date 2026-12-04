@@ -8,6 +8,7 @@ response. No new card effects or move legality is implemented here.
 from __future__ import annotations
 from collections import Counter
 from copy import copy
+from dataclasses import replace
 from battle_engine import Attack, Battle, InPlay, Player, Card
 from strategic_agent import StrategicAgentV097
 
@@ -61,6 +62,8 @@ class PlanningAgentV098(StrategicAgentV097):
         utility += (4 if attack.effect == 'heal_self_30' else 0)
         if attack.effect == 'water_snipe_130_discard':
             utility += 28 - 8 * attacker.energy.count('water')
+        if attack.effect == 'discard_2_lightning':
+            utility -= 30
         if attack.effect == 'discard_all_self_energy':
             utility -= 15 * len(attacker.energy)
         if attack.effect in ('recoil_20', 'recoil_50'):
@@ -1031,7 +1034,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                         evo.evolves_from.casefold()==mon.card.name.casefold())
                 if normal:
                     available.append((idx,evo,None))
-                if (evo.stage==2 and mon.card.stage==0 and not p.item_locked and
+                if (evo.stage==2 and mon.card.stage==0 and not (p.item_locked or p.trainer_locked) and
                     self.line_map.get(evo.evolves_from.casefold(),'').casefold()==mon.card.name.casefold()):
                     candy=next((c for c in p.hand if c.effect=='rare_candy'),None)
                     if candy:
@@ -1105,6 +1108,10 @@ class PlanningAgentV0912(PlanningAgentV0911):
             elif ability=='volt_charge' and p.energy_types==('lightning',):
                 battle.use_ability(mon)
                 self._turn_sequence_events.append({'kind':'ability','name':ability})
+            elif (ability=='electrocreation' and p.energy_types==('lightning',) and p.active
+                  and p.active.card.element=='lightning'):
+                battle.use_ability(mon)
+                self._turn_sequence_events.append({'kind':'ability','name':ability})
             elif (ability=='ice_maker' and p.energy_types==('water',) and p.active
                   and p.active.card.element=='water'):
                 battle.use_ability(mon)
@@ -1122,8 +1129,8 @@ class PlanningAgentV0912(PlanningAgentV0911):
         for atk in enemy.card.attacks:
             if not self._payable(enemy,atk):
                 continue
-            if atk.effect=='snipe_20_bench':
-                damage=20
+            if atk.effect in ('snipe_20_bench', 'snipe_10_bench', 'bench_only_30'):
+                damage={'snipe_20_bench':20, 'snipe_10_bench':10, 'bench_only_30':30}[atk.effect]
             elif atk.effect=='water_snipe_130_discard':
                 damage=130
             else:
@@ -1131,6 +1138,22 @@ class PlanningAgentV0912(PlanningAgentV0911):
             threat=max(threat, min(remain,damage)*0.23 +
                        (85+mon.card.points*30 if remain<=damage else 0))
         return threat
+
+    def _score_board_attack(self, board, foe, attack, foe_bench=()):
+        # Read the actual public board for bonuses, not the opponent's hidden cards.
+        if (attack.effect == 'lightning_board_4_plus_70'
+                and sum(mon.energy.count('lightning') for mon in board) >= 4):
+            attack = replace(attack, damage=attack.damage + 70)
+        if attack.effect == 'both_benches_times_20':
+            attack = replace(attack, damage=20 * (len(board) - 1 + len(foe_bench)), effect='')
+        dmg, value, ko = self._attack_effect_value(board[0], foe, attack, len(board) - 1)
+        if attack.effect == 'bench_only_30' and foe_bench:
+            def bench_value(mon):
+                damage = Battle.attack_damage_after_tool(mon, 30, board[0].card)
+                remain = mon.max_hp - mon.damage
+                return min(damage, remain) + (100 + 45 * mon.card.points if damage >= remain else 0)
+            value += max(map(bench_value, foe_bench))
+        return dmg, value, ko
 
     def _sequence_options(self,p,foe,allow_energy=True,allow_retreat=True):
         """Beam search on cloned in-play Pokémon; returns scored public plans.
@@ -1157,14 +1180,14 @@ class PlanningAgentV0912(PlanningAgentV0911):
             # Enumerate only *legal* retreats after any planned attachment.
             retreat_opts=[None]
             if allow_retreat and not p.retreated and p.active.status!='asleep' and p.bench:
-                cost=self._retreat_cost(board[0],p.retreat_discount)
+                cost=Battle.retreat_cost(board[0],board[1:],p.retreat_discount)
                 if len(board[0].energy)>=cost:
                     retreat_opts.extend(range(1,min(len(board),self.MAX_OWN_BRANCHES)))
             for retreat in retreat_opts:
                 current=[self._clone(m) for m in board]
                 retreat_payment=0
                 if retreat is not None:
-                    retreat_payment=self._retreat_cost(current[0],p.retreat_discount)
+                    retreat_payment=Battle.retreat_cost(current[0],current[1:],p.retreat_discount)
                     # Real retreat spends Energy from old Active, and the
                     # promoted Bench becomes the new Active.
                     current[0].energy=current[0].energy[retreat_payment:]
@@ -1175,7 +1198,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                          and active.status!='asleep']
                 if not attacks:
                     attacks=[None]
-                immediate=max((self._attack_effect_value(active,enemy,atk,len(current)-1)[1]
+                immediate=max((self._score_board_attack(current,enemy,atk,foe.bench)[1]
                                for atk in attacks if atk is not None),default=0)
                 setup=0.0
                 if attach is not None:
@@ -1194,7 +1217,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
         for opt in shortlisted:
             current=opt['board'];active=current[0]
             for attack in opt['attacks']:
-                dmg,value,ko=(self._attack_effect_value(active,enemy,attack,len(current)-1)
+                dmg,value,ko=(self._score_board_attack(current,enemy,attack,foe.bench)
                               if attack is not None else (0.0,0.0,False))
                 # Guaranteed victory by public score / opponent no Bench.
                 if ko and (p.points+enemy.card.points>=3 or not foe.bench):
@@ -1207,9 +1230,13 @@ class PlanningAgentV0912(PlanningAgentV0911):
                     if not ko:
                         rivals[0].damage+=int(dmg)
                     future_paths=[]
+                    reply_target = self._clone(active)
+                    reply_target.stiffened = bool(attack and attack.effect == 'stiffen')
                     for rival in rivals:
+                        # The rival's shield (if any) expires after our attack.
+                        rival.stiffened = False
                         for harm_value,damage,reply_ko,reply_name in self._opponent_threat(
-                                  active,rival,len(current)-1,len(foe.bench)):
+                                  reply_target,rival,len(current)-1,len(foe.bench)):
                             survivors=[self._clone(m) for m in current]
                             # Apply only supported, public self-costs to the
                             # projected board. Do not claim spent Energy can
@@ -1217,6 +1244,13 @@ class PlanningAgentV0912(PlanningAgentV0911):
                             if attack is not None:
                                 if attack.effect=='discard_all_self_energy':
                                     survivors[0].energy=[]
+                                elif attack.effect=='discard_fire_1_burn':
+                                    survivors[0].energy.remove('fire')
+                                elif attack.effect=='discard_2_lightning':
+                                    for _ in range(2):
+                                        survivors[0].energy.remove('lightning')
+                                elif attack.effect=='zone_lightning_to_self' and zone=='lightning':
+                                    survivors[0].energy.append('lightning')
                                 elif attack.effect=='water_snipe_130_discard':
                                     survivors[0].energy=[e for e in survivors[0].energy if e!='water']
                                 elif attack.effect in ('recoil_20','recoil_50'):
@@ -1412,6 +1446,17 @@ class PlanningAgentV0914(PlanningAgentV09121):
 
     def _attack_effect_value(self, attacker, foe, attack, bench_count):
         damage, value, ko = super()._attack_effect_value(attacker, foe, attack, bench_count)
+        if attack.effect in ('poison_and_sleep', 'trainer_lock_next_turn'):
+            value += 22 if attack.effect == 'poison_and_sleep' else 18
+        if attack.effect == 'discard_fire_1_burn':
+            value += (0 if foe.burned or ko else 20) - 12
+        elif (attack.effect == 'burn_if_stadium' and not foe.burned and not ko
+              and self._context_battle is not None and getattr(self._context_battle, 'stadium', None)):
+            value += 20
+        if attack.effect == 'astonish_shuffle':
+            value += 12  # random disruption, no peek at the opponent's hand
+        if attack.effect == 'search_colorless_1':
+            value += 18  # utility only; whether an eligible card is found is not projected
         if attack.effect == 'draw_1':
             value += 28  # public utility estimate; actual draw remains hidden
         elif attack.effect == 'zone_water_to_two_bench':

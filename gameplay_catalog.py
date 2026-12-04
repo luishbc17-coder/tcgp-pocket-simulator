@@ -105,6 +105,9 @@ def _is_one_of(source, *references):
 # Explicit reference transcriptions of the PocketDecks v5 English game text.
 # Multiple entries are accepted only where the wording is mechanically identical.
 TRAINER_EFFECTS = {
+    'Dawn': ('dawn_move_energy', (
+        'Move an Energy from 1 of your Benched Pokémon to your Active Pokémon.',
+    )),
     'Misty': ('misty', (
         'Choose 1 of your [ W ] Pokémon, and flip a coin until you get tails. For each heads, take a [ W ] Energy from your Energy Zone and attach it to that Pokémon.',
     )),
@@ -205,6 +208,31 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    if (r['name'] == 'Frigibax' and name == 'Stiffen' and cost == ('water',)
+            and damage in (None, 0) and _same_text(effect,
+            "During your opponent's next turn, this Pokémon takes −20 damage from attacks.")):
+        return Attack(name, cost, 0, 'stiffen')
+    if (r['name'] == 'Gastly' and name == 'Astonish' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Flip a coin. If heads, your opponent reveals a random card from their hand and shuffles it into their deck.')):
+        return Attack(name, cost, 0, 'astonish_shuffle')
+    if (r['name'] == 'Pidgey' and name == 'Find a Friend' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Put 1 random [C] Pokémon from your deck into your hand.')):
+        return Attack(name, cost, 0, 'search_colorless_1')
+    if ((r['name'], name, cost) in (('Absol', 'Leap Over', ('darkness',)),
+                                            ('Heatmor', 'Tongue Whip', ('fire',)))
+            and damage in (None, 0) and _same_text(effect,
+            "This attack does 30 damage to 1 of your opponent's Benched Pokémon.")):
+        return Attack(name, cost, 0, 'bench_only_30')
+    if (r['name'] == 'Tadbulb' and name == 'Charge' and cost == ('colorless',)
+            and damage in (None, 0) and _same_text(effect,
+            'Take a [L] Energy from your Energy Zone and attach it to this Pokémon.')):
+        return Attack(name, cost, 0, 'zone_lightning_to_self')
+    if (r['name'] == 'Mega Sableye ex' and name == 'Cursed Jewel' and damage == 80
+            and cost == ('darkness', 'colorless') and _same_text(effect,
+            "During your opponent's next turn, if this Pokémon is damaged by an attack, do 40 damage to the Attacking Pokémon.")):
+        return Attack(name, cost, damage, 'cursed_jewel')
     if (r['name'] == 'Eevee' and name == 'Collect' and cost == ('colorless',)
             and damage in (None, 0) and _same_text(effect, 'Draw a card.')):
         return Attack(name, cost, 0, 'draw_1')
@@ -229,10 +257,18 @@ def _recognize_attack(r: dict, raw_attack: dict):
         return Attack(name, cost, damage, 'heal_self_30')
     if _same_text(effect, 'Flip a coin. If heads, this attack does 30 more damage.'):
         return Attack(name, cost, damage, 'coin_bonus_30')
+    if (r['name'] == 'Mega Blaziken ex' and name == 'Mega Burning' and damage == 120
+            and cost == ('fire', 'fire') and _same_text(effect,
+            "Discard a [R] Energy from this Pokémon. Your opponent's Active Pokémon is now Burned.")):
+        return Attack(name, cost, damage, 'discard_fire_1_burn')
+    if (r['name'] == 'Castform Sunny Form' and name == 'Sunny Scorching' and damage == 30
+            and cost == ('fire',) and _same_text(effect,
+            "If a Stadium is in play, your opponent's Active Pokémon is now Burned.")):
+        return Attack(name, cost, damage, 'burn_if_stadium')
     if (r['name'] == 'Suicune ex' and name == 'Crystal Waltz'
         and damage == 20 and cost == ('water','water')
         and _same_text(effect, "This attack does 20 damage for each Benched Pokémon (both yours and your opponent's).")):
-        return Attack(name, cost, damage, 'both_benches_plus_20')
+        return Attack(name, cost, damage, 'both_benches_times_20')
     if (r['name'] == 'Entei ex' and name == 'Blazing Beatdown'
         and damage == 60 and cost == ('fire','fire')
         and _is_one_of(effect,
@@ -255,6 +291,34 @@ def _recognize_attack(r: dict, raw_attack: dict):
         and cost == ('darkness','darkness','darkness')
         and _same_text(effect, 'Discard all Energy from this Pokémon.')):
         return Attack(name,cost,damage,'discard_all_self_energy')
+    if (r['name'] == 'Zeraora' and name == 'Thunderbolt' and damage == 90
+            and cost == ('lightning', 'lightning')
+            and _same_text(effect, 'Discard all Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_all_self_energy')
+    if (r['name'] == 'Pikachu ex' and name == 'Thundertail' and damage == 130
+            and cost == ('lightning', 'lightning', 'colorless')
+            and _same_text(effect, 'Discard 2 [L] Energy from this Pokémon.')):
+        return Attack(name, cost, damage, 'discard_2_lightning')
+    if (r['name'] == 'Raikou ex' and name == 'Voltaic Bullet' and damage == 60
+            and cost == ('lightning', 'lightning') and _same_text(effect,
+            "This attack also does 10 damage to 1 of your opponent's Benched Pokémon.")):
+        return Attack(name, cost, damage, 'snipe_10_bench')
+    if (r['name'] == 'Bellibolt ex' and name == 'High-Voltage Cannon' and damage == 70
+            and cost == ('lightning', 'lightning') and _same_text(effect,
+            'If you have 4 or more [L] Energy in play, this attack does 70 more damage.')):
+        return Attack(name, cost, damage, 'lightning_board_4_plus_70')
+    if (r['name'] == 'Gengar' and name == 'Twilight Poison' and damage == 50
+            and cost == ('darkness',) and _same_text(effect,
+            "Your opponent's Active Pokémon is now Poisoned and Asleep.")):
+        return Attack(name, cost, damage, 'poison_and_sleep')
+    if (r['name'] == 'Mega Gengar ex' and name == 'Labyrinth of Shadows' and damage == 120
+            and cost == ('darkness', 'darkness', 'darkness', 'colorless') and _same_text(effect,
+            "During your opponent's next turn, they can't play any Trainer cards from their hand.")):
+        return Attack(name, cost, damage, 'trainer_lock_next_turn')
+    if (r['name'] == 'Pidgeot' and name == 'Clean Hit' and damage == 40
+            and cost == ('colorless',) and _same_text(effect,
+            "If your opponent's Active Pokémon is an Evolution Pokémon, this attack does 80 more damage.")):
+        return Attack(name, cost, damage, 'evolution_plus_80')
     if (r['name'] == 'Umbreon' and name == 'Moonlit Raid' and damage == 30
         and cost == ('darkness',)
         and _same_text(effect, "If your opponent's Active Pokémon is a Basic Pokémon, this attack does 50 more damage.")):
@@ -295,6 +359,16 @@ def _recognize_ability(r: dict) -> str:
         return ''
     name = data.get('name')
     effect = data.get('effect')
+    if (r['name'] == 'Umbreon ex' and name == 'Dark Chase' and _same_text(effect,
+            "Once during your turn, if this Pokémon is in the Active Spot, you may switch in 1 of your opponent's Benched Pokémon that has damage on it to the Active Spot.")):
+        return 'dark_chase'
+    if (r['name'] == 'Pawmot' and name == 'Electrocreation' and _same_text(effect,
+            'Once during your turn, you may take a [L] Energy from your Energy Zone and attach it to the [L] Pokémon in the Active Spot.')):
+        return 'electrocreation'
+    if (r['name'] == 'Bombirdier' and name == 'Villainous Delivery'
+            and _same_text(effect,
+            "As long as this Pokémon is on your Bench, your Active [D] Pokémon's Retreat Cost is 1 less.")):
+        return 'villainous_delivery'
     if (r['name'] == 'Glaceon ex' and name == 'Snowy Terrain'
             and _same_text(effect,
             "During Pokémon Checkup, if this Pokémon is in the Active Spot, do 10 damage to your opponent's Active Pokémon.")):
@@ -376,9 +450,15 @@ def compile_card(raw: dict) -> Card:
             if raw['name'] == 'Training Area' and _same_text(raw.get('card_text'),
                     "Attacks used by Stage 1 Pokémon in play (both yours and your opponent's) do +10 damage to the opponent's Active Pokémon."):
                 return Card(raw['id'], raw['name'], kind, effect='training_area')
+            if raw['name'] == 'Hiking Trail' and _same_text(raw.get('card_text'),
+                    "At the end of each player's turn, that player draws cards until they have 3 cards in their hand."):
+                return Card(raw['id'], raw['name'], kind, effect='hiking_trail')
             raise UnsupportedEffect(f"{raw['name']}: efeito de Stadium não reconhecido")
         if kind == 'tool':
             detail = raw.get('card_text')
+            if (raw['name'] == 'Light Ball' and _same_text(detail,
+                    "Attacks used by the Pikachu ex this card is attached to do +30 damage to your opponent's Active Pokémon.")):
+                return Card(raw['id'], raw['name'], kind, effect='light_ball')
             if (raw['name'] == 'Lucky Egg' and _same_text(detail,
                 "if the pokémon this card is attached to is knocked out by damage from an attack from your opponent's pokémon, draw cards until you have 5 cards in your hand")):
                 return Card(raw['id'],raw['name'],kind,effect='lucky_egg')

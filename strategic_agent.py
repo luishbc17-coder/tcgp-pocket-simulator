@@ -109,11 +109,7 @@ class StrategicAgent(TacticalAgent):
                 or p.active.status == 'asleep'):
             return None
         active = p.active
-        boat = int(bool(active.tool and active.tool.effect == 'inflatable_boat'
-                        and active.card.element == 'water'))
-        boat += int(bool(active.tool and active.tool.effect == 'small_balloon'
-                         and active.card.stage == 0))
-        if len(active.energy) + p.retreat_discount + boat < active.card.retreat:
+        if len(active.energy) < battle.retreat_cost(active, p.bench, p.retreat_discount):
             return None
         # Use public attached energy and attacks; never assume a future hidden
         # attachment. Only current known incoming lethality is used.
@@ -178,27 +174,22 @@ class StrategicAgentV097(StrategicAgent):
             amount = 130.0
         elif attack.effect == 'bench_plus_30':
             amount += 30 * bench_count
-        elif attack.effect == 'both_benches_plus_20':
-            amount += 20 * bench_count  # opponent bench unknown to this scorer
+        elif attack.effect == 'both_benches_times_20':
+            amount = 20 * bench_count  # conservative without opponent bench count
         elif attack.effect == 'coin_bonus_30':
             amount += 15  # fair coin expectation
         elif attack.effect == 'lightning_each_plus_20':
             amount += 20 * attacker.energy.count('lightning')
         elif attack.effect == 'basic_plus_50' and opponent.card.stage == 0:
             amount += 50
+        elif attack.effect == 'evolution_plus_80' and opponent.card.stage > 0:
+            amount += 80
         elif attack.effect == 'fire_extra_2_plus_60' and attacker.energy.count('fire') >= 4:
             amount += 60
+        amount = Battle.light_ball_damage(attacker, amount)
         if amount > 0 and attacker.card.element and opponent.card.weakness == attacker.card.element:
             amount += 20
-        if (attacker.card.name.casefold().endswith(' ex') and
-                opponent.card.ability == 'safeguard_ex'):
-            return 0.0
-        if opponent.card.ability == 'fur_coat':
-            amount = max(0, amount - 20)
-        if (opponent.tool is not None and opponent.tool.effect == 'eviolite'
-                and opponent.card.stage == 0):
-            amount = max(0, amount - 20)
-        return amount
+        return Battle.attack_damage_after_tool(opponent, amount, attacker.card)
 
     @staticmethod
     def attack_utility(attacker: InPlay, opponent: InPlay, bench: list[InPlay],
@@ -208,6 +199,8 @@ class StrategicAgentV097(StrategicAgent):
         ko = damage >= remaining and damage > 0
         # Score realized damage, with an explicit premium for taking prize points.
         value = 0.95 * min(damage, remaining) + (195 + 65 * max(0, opponent.card.points - 1) if ko else 0)
+        if attack.effect == 'stiffen':
+            value += 14
         if attack.effect == 'draw_1':
             value += 28
         if attack.effect == 'zone_water_to_two_bench':
@@ -221,6 +214,8 @@ class StrategicAgentV097(StrategicAgent):
             value -= 17 * len(attacker.energy)
         if attack.effect == 'discard_2_global_random':
             value += 3
+        if attack.effect == 'discard_fire_1_burn':
+            value += (0 if opponent.burned else 22) - 13
         if attack.effect == 'discard_opponent_supporter':
             value += 14
         if attack.effect == 'heal_self_30':
