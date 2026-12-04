@@ -53,6 +53,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             'Steel Apron':'steel_apron_condition_protections',
             'Disguise':'disguise_activations',
             'Lum Berry':'lum_berry_cures',
+            'Clear Veil':'clear_veil_preventions',
+            'Lucky Mittens':'lucky_mittens_resolutions',
             'Poison Barb':'poison_barb_poisonings',
             'Rescue Scarf':'rescue_scarf_resolutions',
             'Big Air Balloon':'big_air_balloon_retreats',
@@ -306,6 +308,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[int(event[1])]['piercing_spin_bench_hits'] += 1
             continue
         trainer_activity = (
+            (' Genome Converter Y: moves ', 'genome_converter_y_moves'),
+            (' Psychic Blaster: ', 'psychic_blaster_uses'),
             (' Lusamine: recovers ', 'lusamine_plays'),
             (' Volkner: recovers ', 'volkner_plays'),
             (' Lt. Surge: moves ', 'lt_surge_moves'),
@@ -319,6 +323,8 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             (' Red Card: P', 'red_card_uses'),
             (' Giovanni: +10 damage', 'giovanni_boosts'),
             (' Blaine: +30 damage', 'blaine_boosts'),
+            (' Lorelei: +30 damage to opposing Active', 'lorelei_active_boosts'),
+            (' Lorelei: +30 damage to opposing Bench', 'lorelei_bench_boosts'),
             (' Nemona: +80 damage', 'nemona_boosts'),
             (' Koga returns ', 'koga_returns'),
             (' Ilima returns ', 'ilima_returns'),

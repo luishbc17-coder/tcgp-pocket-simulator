@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from copy import copy
 from dataclasses import replace
-from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, Card
+from battle_engine import ALL_BENCH_HIT, TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, Card
 from strategic_agent import StrategicAgentV097
 
 
@@ -69,8 +69,9 @@ class PlanningAgentV098(StrategicAgentV097):
                 and self.predicted_damage(attacker, replace(foe, disguise_spent=True), attack, bench_count) > 0):
             utility += 16
         utility += (12 if attack.effect == 'item_lock_next_turn' or
-                    (attack.effect == 'sleep_active' and getattr(foe, 'ability', foe.card.ability) != 'immunity') else 0)
-        if attack.effect == 'soothing_lullaby' and foe.ability != 'immunity' and not ko:
+                    (attack.effect == 'sleep_active' and not Battle.clear_veil_applies(foe)
+                     and getattr(foe, 'ability', foe.card.ability) != 'immunity') else 0)
+        if attack.effect == 'soothing_lullaby' and not Battle.clear_veil_applies(foe) and foe.ability != 'immunity' and not ko:
             utility += 25
         if attack.effect == 'supernatural_feather':
             utility -= 12
@@ -1165,10 +1166,12 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 continue
             if atk.effect in ('snipe_20_bench', 'snipe_10_bench', 'bench_only_30', 'bench_only_50'):
                 damage={'snipe_20_bench':20, 'snipe_10_bench':10, 'bench_only_30':30, 'bench_only_50':50}[atk.effect]
-            elif atk.effect == 'snipe_all_bench_10':
-                damage = 10
+            elif atk.effect in ALL_BENCH_HIT:
+                damage = ALL_BENCH_HIT[atk.effect]
             elif atk.effect=='water_snipe_130_discard':
                 damage=130
+            elif atk.effect=='ice_blade':
+                damage=atk.damage
             else:
                 continue
             threat=max(threat, min(remain,damage)*0.23 +
@@ -1182,6 +1185,16 @@ class PlanningAgentV0912(PlanningAgentV0911):
             known = [*(m.card for m in board), *(player.hand if player is not None else ())]
             attack = replace(attack, damage=20 * sum(Battle.has_puppy_pile(c) for c in known))
         # Read the actual public board for bonuses, not the opponent's hidden cards.
+        if attack.effect == 'psychic_blaster':
+            battle = self._context_battle
+            owner = battle.players[battle.current] if battle else None
+            damage, ko = Battle.psychic_blaster_forecast(board[0], foe,
+                will=bool(owner and owner.will_pending),
+                defense_bench=tuple(foe_bench), stadium=getattr(battle, 'stadium', None),
+                supporter=owner.active_damage_supporter if owner else '')
+            remaining = foe.max_hp - foe.damage
+            return (min(damage, remaining - int(ko < 1)),
+                    0.9 * damage + ko * (150 + 55 * max(0, foe.card.points-1)), ko == 1)
         if attack.effect == 'rabbit_jumping':
             stadium = getattr(self._context_battle, 'stadium', None)
             bonus = 10 if stadium and stadium.effect == 'training_area' and board[0].card.stage == 1 else 0
@@ -1258,9 +1271,9 @@ class PlanningAgentV0912(PlanningAgentV0911):
             dmg, chance_ko = Battle.continuous_steps_forecast(board[0], foe, attack, stadium=getattr(self._context_battle, 'stadium', None))
             value = 0.9 * dmg + chance_ko * (150 + 55 * max(0, foe.card.points - 1))
             ko = False  # no finite target HP makes this guaranteed
-        if attack.effect == 'snipe_all_bench_10':
+        if attack.effect in ALL_BENCH_HIT:
             for mon in foe_bench:
-                amount = Battle.attack_damage_after_tool(mon, 10 + clemont_bonus, board[0].card)
+                amount = Battle.attack_damage_after_tool(mon, ALL_BENCH_HIT[attack.effect] + clemont_bonus, board[0].card)
                 remaining = mon.max_hp - mon.damage
                 value += min(amount, remaining) + (100 + 45 * mon.card.points if amount >= remaining else 0)
         if attack.effect in ('crackly_toss', 'splashy_toss', 'toasty_toss'):
@@ -1268,6 +1281,12 @@ class PlanningAgentV0912(PlanningAgentV0911):
             preferred = (any(m.card.has_type('fire') for m in eligible) if attack.effect == 'toasty_toss'
                          else any(m.card.name == 'Dratini' for m in eligible))
             value += 42 if preferred else 23 if eligible else 0
+        if attack.effect == 'ice_blade' and foe_bench:
+            for mon in foe_bench:
+                amount = Battle.attack_damage_after_tool(mon, attack.damage, board[0].card)
+                remain = mon.max_hp-mon.damage
+                value = max(value, 0.9 * min(amount, remain) +
+                            (150 + 55 * max(0, mon.card.points-1) if amount >= remain else 0))
         if attack.effect in ('bench_only_30','bench_only_50') and foe_bench:
             base = 50 if attack.effect == 'bench_only_50' else 30
 
@@ -1362,7 +1381,8 @@ class PlanningAgentV0912(PlanningAgentV0911):
                         # The rival's shield (if any) expires after our attack.
                         rival.stiffened = False
                         rival.scorching_guard = False
-                        rival.stompy_jammed = bool(not ko and attack and attack.effect == 'stompy_jammer')
+                        rival.stompy_jammed = bool(not ko and attack and attack.effect == 'stompy_jammer'
+                                                   and not Battle.clear_veil_applies(rival))
                         for harm_value,damage,reply_ko,reply_name in self._opponent_threat(
                                   reply_target,rival,len(current)-1,len(foe.bench)):
                             survivors=[self._clone(m) for m in current]
@@ -1592,15 +1612,16 @@ class PlanningAgentV0914(PlanningAgentV09121):
             damage, chance_ko = Battle.slam_forecast(attacker, foe, stadium=getattr(self._context_battle, 'stadium', None))
             return damage, 0.9 * damage + chance_ko * (150 + 55 * max(0, foe.card.points-1)), False
         damage, value, ko = super()._attack_effect_value(attacker, foe, attack, bench_count)
-        if attack.effect in ('poison_and_sleep', 'trainer_lock_next_turn'):
+        if (attack.effect == 'trainer_lock_next_turn' or
+                (attack.effect == 'poison_and_sleep' and not Battle.clear_veil_applies(foe))):
             value += 22 if attack.effect == 'poison_and_sleep' else 18
-        if attack.effect == 'coin_paralyze' and not ko:
+        if attack.effect == 'coin_paralyze' and not Battle.clear_veil_applies(foe) and not ko:
             value += 12
-        if attack.effect == 'severe_gas' and not foe.poisoned:
+        if attack.effect == 'severe_gas' and not Battle.clear_veil_applies(foe) and not foe.poisoned:
             value += 18
-        if attack.effect == 'teary_attack' and not ko:
+        if attack.effect == 'teary_attack' and not Battle.clear_veil_applies(foe) and not ko:
             value += 20
-        if attack.effect == 'confuse_active' and foe.status != 'confused' and not ko:
+        if attack.effect == 'confuse_active' and not Battle.clear_veil_applies(foe) and foe.status != 'confused' and not ko:
             value += 18
         if attack.effect == 'fantasia_force' and not ko:
             value += 36
@@ -1613,7 +1634,7 @@ class PlanningAgentV0914(PlanningAgentV09121):
                 value += 18
         if attack.effect == 'call_family_basic' and bench_count < 3:
             value += 32
-        if attack.effect == 'lock_retreat' and not ko:
+        if attack.effect == 'lock_retreat' and not Battle.clear_veil_applies(foe) and not ko:
             value += 9
         if attack.effect == 'amass_metal_1':
             value += max(2, 34 - 10*len(attacker.energy))

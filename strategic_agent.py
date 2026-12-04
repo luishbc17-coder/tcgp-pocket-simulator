@@ -7,7 +7,7 @@ It is an experimental deterministic policy, not trained or optimal AI.
 from __future__ import annotations
 from dataclasses import replace
 from collections import Counter
-from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, Card, InPlay, Player, RuleAgent
+from battle_engine import ALL_BENCH_HIT, TYPED_SELF_DISCARD, Attack, Battle, Card, InPlay, Player, RuleAgent
 from tactical_agent import TacticalAgent
 
 
@@ -90,7 +90,7 @@ class StrategicAgent(TacticalAgent):
             score += 0.4 * min(attacker.damage,30)
         if attack.effect == 'item_lock_next_turn':
             score += 12
-        if attack.effect == 'sleep_active':
+        if attack.effect == 'sleep_active' and not Battle.clear_veil_applies(opponent):
             score += 10
         return score
 
@@ -170,6 +170,8 @@ class StrategicAgentV097(StrategicAgent):
     def predicted_damage(attacker: InPlay, opponent: InPlay, attack: Attack,
                          bench_count: int, *, stadium: Card | None = None) -> float:
         """Public-state attack estimate, not a simulated random outcome."""
+        if attack.effect == 'psychic_blaster':
+            return Battle.psychic_blaster_forecast(attacker, opponent, stadium=stadium)[0]
         if attack.effect == 'continuous_steps':
             return Battle.continuous_steps_forecast(attacker, opponent, attack, stadium=stadium)[0]
         amount = float(attack.damage + attacker.insatiable_striking_bonus(attack))
@@ -230,6 +232,9 @@ class StrategicAgentV097(StrategicAgent):
     @staticmethod
     def attack_utility(attacker: InPlay, opponent: InPlay, bench: list[InPlay],
                        attack: Attack) -> float:
+        if attack.effect == 'psychic_blaster':
+            damage, ko = Battle.psychic_blaster_forecast(attacker, opponent)
+            return 0.95 * damage + ko * (195 + 65 * max(0, opponent.card.points - 1))
         if attack.effect == 'slam_20_twice':
             damage, chance_ko = Battle.slam_forecast(attacker, opponent)
             return 0.95 * damage + chance_ko * (195 + 65 * max(0, opponent.card.points - 1))
@@ -248,20 +253,21 @@ class StrategicAgentV097(StrategicAgent):
         ko = damage >= remaining and damage > 0
         # Score realized damage, with an explicit premium for taking prize points.
         value = 0.95 * min(damage, remaining) + (195 + 65 * max(0, opponent.card.points - 1) if ko else 0)
-        if attack.effect == 'severe_gas' and not opponent.poisoned:
+        if attack.effect == 'severe_gas' and not Battle.clear_veil_applies(opponent) and not opponent.poisoned:
             value += 18
-        if attack.effect == 'stompy_jammer' and not ko:
+        if attack.effect == 'stompy_jammer' and not Battle.clear_veil_applies(opponent) and not ko:
             value += 12
         if opponent.disguise_ready and StrategicAgentV097.predicted_damage(
                 attacker, replace(opponent, disguise_spent=True), attack, len(bench)) > 0:
             value += 16
-        if attack.effect == 'soothing_lullaby' and opponent.ability != 'immunity' and not ko:
+        if attack.effect == 'soothing_lullaby' and not Battle.clear_veil_applies(opponent) and opponent.ability != 'immunity' and not ko:
             value += 28
         if attack.effect == 'supernatural_feather':
             value -= 12
-        if attack.effect == 'teary_attack':
+        if attack.effect == 'teary_attack' and not Battle.clear_veil_applies(opponent):
             value += 20
-        if (attack.effect == 'confuse_active' and opponent.status != 'confused'
+        if (attack.effect == 'confuse_active' and not Battle.clear_veil_applies(opponent)
+                and opponent.status != 'confused'
                 and getattr(opponent, 'ability', opponent.card.ability) != 'immunity' and not ko):
             value += 18
         if attack.effect == 'fantasia_force' and not ko:
@@ -316,22 +322,22 @@ class StrategicAgentV097(StrategicAgent):
         if attack.effect == 'earthquake':
             value -= Battle.earthquake_bench_penalty(attacker, bench)
         if attack.effect == 'discard_grass_1_poison':
-            value += (0 if opponent.poisoned else 15) - 13
+            value += (0 if opponent.poisoned or Battle.clear_veil_applies(opponent) else 15) - 13
         if attack.effect == 'discard_fire_1_burn':
-            value += (0 if opponent.burned else 22) - 13
+            value += (0 if opponent.burned or Battle.clear_veil_applies(opponent) else 22) - 13
         if attack.effect == 'discard_opponent_supporter':
             value += 14
         if attack.effect == 'sunny_wind':
             value += 0.6 * min(20, attacker.damage)
         if attack.effect == 'heal_self_30':
             value += 0.8 * min(30, attacker.damage)
-        if attack.effect == 'coin_paralyze':
+        if attack.effect == 'coin_paralyze' and not Battle.clear_veil_applies(opponent):
             value += 12
-        if attack.effect == 'sleep_active':
+        if attack.effect == 'sleep_active' and not Battle.clear_veil_applies(opponent):
             value += 13
         if attack.effect == 'item_lock_next_turn':
             value += 12
-        if attack.effect == 'mirror_shot':
+        if attack.effect == 'mirror_shot' and not Battle.clear_veil_applies(opponent):
             value += 10
         if attack.effect in ('recoil_10', 'recoil_20', 'recoil_50'):
             recoil = int(attack.effect.rsplit('_',1)[1])
@@ -427,7 +433,13 @@ class StrategicAgentV097(StrategicAgent):
         foe = battle.players[1-battle.current]
         evaluated = []
         for attack in viable:
-            if attack.effect == 'water_snipe_130_discard':
+            if attack.effect == 'psychic_blaster':
+                damage, ko = battle.psychic_blaster_forecast(p.active, foe.active,
+                    will=p.will_pending or self._reserve_will_for_psychic_blaster(battle),
+                    defense_bench=tuple(foe.bench), stadium=battle.stadium, supporter=p.active_damage_supporter)
+                score = 0.95 * damage + ko * (195 + 65 * max(0, foe.active.card.points - 1))
+                evaluated.append({'name':attack.name,'score':round(score,2)})
+            elif attack.effect == 'water_snipe_130_discard':
                 # The engine automatically selects the weakest-health target,
                 # including Bench.  Bench damage does not apply Weakness.
                 target = min(foe.all_in_play(), key=lambda x:(x.max_hp-x.damage,x.card.points))
@@ -467,9 +479,9 @@ class StrategicAgentV097(StrategicAgent):
                         score += 195 + 65 * max(0, foe.active.card.points - 1)
                     elif projected < remaining <= original:
                         score -= 195 + 65 * max(0, foe.active.card.points - 1)
-                if attack.effect == 'snipe_all_bench_10':
+                if attack.effect in ALL_BENCH_HIT:
                     for mon in foe.bench:
-                        amount = Battle.attack_damage_after_tool(mon, 10 + p.clemont_damage_bonus, p.active.card)
+                        amount = Battle.attack_damage_after_tool(mon, ALL_BENCH_HIT[attack.effect] + p.clemont_damage_bonus, p.active.card)
                         remaining = mon.max_hp - mon.damage
                         score += min(amount, remaining) + (100 + 45 * mon.card.points if amount >= remaining else 0)
                 evaluated.append({'name':attack.name,'score':round(score,2)})

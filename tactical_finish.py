@@ -6,12 +6,12 @@ run Checkup or forecast the opponent's actions; a proof ends at attack KOs.
 from copy import copy
 from dataclasses import dataclass
 
-from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, RuleError
+from battle_engine import ALL_BENCH_HIT, TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, RuleError
 from planning_agent import PlanningAgentV0914
 
 
 _TARGETED = frozenset({
-    'water_snipe_130_discard', 'snipe_10_bench', 'snipe_20_bench', 'bench_only_30', 'bench_only_50',
+    'water_snipe_130_discard', 'ice_blade', 'snipe_10_bench', 'snipe_20_bench', 'bench_only_30', 'bench_only_50',
 })
 # Conservative allowlist. Effects requiring hidden info, a flip, a random
 # roll, or inference about a future turn are delegated to the old policy.
@@ -24,7 +24,7 @@ _SAFE = _TARGETED | frozenset({
     'trainer_lock_next_turn', 'stiffen', 'discard_fire_1_burn',
     'brick_break', 'stompy_jammer', 'severe_gas', 'fire_fang_incineroar', 'scar_charged_smash', 'brave_buddies', 'gold_breaker', 'feisty_flames', 'enhanced_blade', 'power_press_fighting', 'exciting_voltage',
     'burn_if_stadium', 'lock_retreat', 'discard_grass_1_poison',
-    'snipe_all_bench_10', 'own_point_bonus_30', 'against_ex_plus_30',
+    *ALL_BENCH_HIT, 'own_point_bonus_30', 'against_ex_plus_30',
     'extra_fighting_plus_50', 'teary_attack', 'psychic_board_plus_20', 'hexing_flight', 'both_active_energy_5', 'stadium_plus_40',
 })
 
@@ -61,6 +61,7 @@ class _AttackPreview(Battle):
                 retreat_discount=p.retreat_discount if own else 0,
                 eevee_attack_bonus=getattr(p,'eevee_attack_bonus',0) if own else 0,
                 korrina_boost=getattr(p,'korrina_boost',False) if own else False,
+                active_damage_supporter=p.active_damage_supporter if own else '',
                 clemont_damage_bonus=getattr(p,'clemont_damage_bonus',0) if own else 0,
             ))
         self.current = turn
@@ -93,7 +94,7 @@ class Proof:
         )
 
 
-def _one(real: Battle, attack: Attack, slot=None, *, retreat=None, attach=None):
+def _one(real: Battle, attack: Attack, slot=None, *, retreat=None, attach=None, attack_supporter=None):
     if attack.effect not in _SAFE or real.finished:
         return None
     view = _AttackPreview(real)
@@ -109,6 +110,8 @@ def _one(real: Battle, attack: Attack, slot=None, *, retreat=None, attach=None):
             # Fall back to the regular planner in that case.
             return None
         target = foe.all_in_play()[slot] if slot is not None else None
+        if attack_supporter is not None:
+            own.active_damage_supporter = attack_supporter
         view.attack(attack, target=target)
     except (RuleError, _NonDeterministic, IndexError):
         return None
@@ -120,7 +123,7 @@ def _one(real: Battle, attack: Attack, slot=None, *, retreat=None, attach=None):
 def _choices(battle, available, *, retreat=None, attach=None, include_default=False):
     foe = battle.players[1-battle.current]
     for attack in available:
-        if attack.effect == 'water_snipe_130_discard':
+        if attack.effect in ('water_snipe_130_discard', 'ice_blade'):
             slots = list(range(len(foe.all_in_play())))
         elif attack.effect in _TARGETED:
             slots = list(range(1,len(foe.all_in_play())))
@@ -180,6 +183,16 @@ class TacticalFinishAgent(PlanningAgentV0914):
         win=next((x for x in proofs if x.result=='win'),None)
         if win:
             return self._play_proof(battle, win)
+        lorelei = self._lorelei_target_ko(battle, viable)
+        if lorelei:
+            attack, supporter, target = lorelei
+            foes = battle.players[1-battle.current].all_in_play()
+            slot = next((j for j, mon in enumerate(foes) if mon is target), None)
+            boosted_proof = _one(battle, attack, slot, attack_supporter=supporter.effect)
+            if boosted_proof is not None and boosted_proof.own_points > 0 and boosted_proof.result != 'loss' and (
+                    not proofs or boosted_proof.rank() > max(proof.rank() for proof in proofs)):
+                battle.play_trainer(supporter)
+                return self._play_proof(battle, boosted_proof)
         boosted = self._damage_supporter_ko(battle, viable, allow_tempo=True)
         if boosted:
             attack, supporter = boosted

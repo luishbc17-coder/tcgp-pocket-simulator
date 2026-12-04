@@ -10,7 +10,7 @@ from gameplay_catalog import GAMEPLAY_URL, audit_core_cards, audit_gameplay_reco
 from engine_diagnostics import run_smoke_checks
 from matchup_compatibility import parse_payload, inspect_matchup, inspect_deck, load_compiled_deck
 from battle_engine import play_fixture_match, RuleError, UnsupportedEffect
-from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, get_preset, verify_presets
+from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, MEWTWO_Y_BATCH_SLUGS, MEWTWO_Y_DECK_SLUGS, get_preset, verify_presets
 from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
@@ -324,10 +324,12 @@ if current_view == 'Meu deck':
                    'Decks novos são liberados somente após a verificação completa de seus efeitos.')
         folders = {
             'Todos': tuple(DECKS),
+            'Mega Mewtwo Y ex': MEWTWO_Y_DECK_SLUGS,
+            'Novos do lote Mewtwo Y': MEWTWO_Y_BATCH_SLUGS,
             'Treinadores 40': NEW_TRAINER_SLUGS,
             'Arquivo Treinadores 20': ARCHIVED_TRAINER_SLUGS,
             'Biblioteca anterior': tuple(slug for slug in DECKS
-                if slug not in NEW_TRAINER_SLUGS and slug not in ARCHIVED_TRAINER_SLUGS),
+                if slug not in NEW_TRAINER_SLUGS and slug not in ARCHIVED_TRAINER_SLUGS and slug not in MEWTWO_Y_BATCH_SLUGS),
         }
         folder = st.selectbox('Grupo de decks', tuple(folders), key='preset_deck_folder_tr40')
         available_my_presets = folders[folder] or folders['Todos']
@@ -422,13 +424,14 @@ if current_view == 'Matriz entre decks':
                'com o mesmo número de partidas por adversário.')
     st.caption(f'{len(DECKS)} listas na biblioteca. A matriz aceita até 16 por vez; '
                'os atalhos selecionam grupos menores para caber no limite de partidas.')
-    shortcuts = st.columns(5, gap='small', wrap=True)
+    shortcuts = st.columns(6, gap='small', wrap=True)
     groups = (
         ('Selecionar os 15 do torneio', 'matrix_select_torneio15', TOURNAMENT_BATCH_SLUGS),
         ('Selecionar Lote A', 'matrix_select_dupla_A', DOUBLE_BATCH_SLUGS['A']),
         ('Selecionar Lote B', 'matrix_select_dupla_B', DOUBLE_BATCH_SLUGS['B']),
         ('Treinadores 20', 'matrix_select_tr20', TRAINER20_BATCH_SLUGS),
-        ('15 novos do lote', 'matrix_select_tr40', NEW_TRAINER_SLUGS[:15]),
+        ('15 do Treinadores 40', 'matrix_select_tr40', NEW_TRAINER_SLUGS[:15]),
+        ('Mega Mewtwo Y', 'matrix_select_mmy', MEWTWO_Y_DECK_SLUGS[:15]),
     )
     for col, (label, shortcut_key, slugs) in zip(shortcuts, groups):
         col.button(label, key=shortcut_key, on_click=lambda selection=slugs: st.session_state.update(
@@ -1555,7 +1558,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Treinadores 40 · inclui as 25 listas arquivadas e todos os novos decks aptos do recorte.')
+    st.caption('Pacote Mega Mewtwo Y ex · Genome Converter Y e outros cinco Treinadores.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

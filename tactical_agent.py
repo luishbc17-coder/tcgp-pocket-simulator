@@ -262,7 +262,7 @@ class TacticalAgent(RuleAgent):
                              key=lambda m: (m.card.points, m.damage), default=None)
             elif card.effect == 'leftovers':
                 target = next((m for m in p.all_in_play() if m.tool is None), None)
-            elif card.effect in ('poison_barb','rescue_scarf','big_air_balloon'):
+            elif card.effect in ('poison_barb','rescue_scarf','big_air_balloon','clear_veil','lucky_mittens'):
                 target = self._new_tool_target(battle, card.effect)
             elif card.effect in ('lum_berry','sitrus_berry'):
                 target = self._berry_target(battle, card.effect)
@@ -394,7 +394,9 @@ class TacticalAgent(RuleAgent):
                 battle.play_trainer(turo, target=target)
         for card in list(p.playable_hand()):
             if (card.effect == 'research' and not p.supporter_used and len(p.hand) <= 5 and p.deck
-                    and self._damage_supporter_ko(battle) is None and self._barry_attack(battle) is None):
+                    and self._damage_supporter_ko(battle) is None and self._barry_attack(battle) is None
+                    and not self._reserve_will_for_psychic_blaster(battle)
+                    and self._lorelei_target_ko(battle) is None):
                 battle.play_trainer(card)
                 break
         for card in list(p.playable_hand()):
@@ -406,7 +408,7 @@ class TacticalAgent(RuleAgent):
             return
         self._rainbow_when_useful(battle)
         if not p.energy_used and not (battle.turn == 0 and battle.first == i):
-            target = self.select_energy_target(p)
+            target = self._psychic_blaster_energy_target(battle) or self.select_energy_target(p)
             if target is not None:
                 battle.attach(target)
                 if battle.finished:
@@ -535,6 +537,7 @@ class TacticalAgent(RuleAgent):
                 battle.equip_tool(tool, target)
         self._korrina_when_useful(battle)
         self._elemental_switch_when_useful(battle)
+        self._genome_converter_when_useful(battle)
         self._dawn_when_useful(battle)
         self._guzma_when_useful(battle)
         if battle.finished:
@@ -580,12 +583,23 @@ class TacticalAgent(RuleAgent):
             battle.end_turn()
 
     def _execute_attack(self, battle: Battle, viable: list[Attack]):
+        if self._execute_lorelei_target_ko(battle, viable):
+            return
         selected = self._choose_attack(battle, viable)
         boosted = self._damage_supporter_ko(battle, viable, allow_tempo=True)
         if boosted:
             selected, supporter = boosted
             battle.play_trainer(supporter)
         self._execute_selected(battle, selected)
+
+    def _execute_lorelei_target_ko(self, battle: Battle, viable: list[Attack]) -> bool:
+        action = self._lorelei_target_ko(battle, viable)
+        if action is None:
+            return False
+        attack, supporter, target = action
+        battle.play_trainer(supporter)
+        battle.attack(attack, target=target)
+        return True
 
     def _execute_selected(self, battle: Battle, selected: Attack):
         self._will_when_useful(battle, selected)
