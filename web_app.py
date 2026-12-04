@@ -10,7 +10,7 @@ from gameplay_catalog import GAMEPLAY_URL, audit_core_cards, audit_gameplay_reco
 from engine_diagnostics import run_smoke_checks
 from matchup_compatibility import parse_payload, inspect_matchup, inspect_deck, load_compiled_deck
 from battle_engine import play_fixture_match, RuleError, UnsupportedEffect
-from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, get_preset, verify_presets
+from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, get_preset, verify_presets
 from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
@@ -411,11 +411,12 @@ if current_view == 'Matriz entre decks':
                'com o mesmo número de partidas por adversário.')
     st.caption(f'{len(DECKS)} listas na biblioteca. Compare cada lote em separado '
                'para ficar dentro do limite de partidas.')
-    shortcuts = st.columns(3, gap='small')
+    shortcuts = st.columns(4, gap='small', wrap=True)
     groups = (
         ('Selecionar os 15 do torneio', 'matrix_select_torneio15', TOURNAMENT_BATCH_SLUGS),
         ('Selecionar Lote A', 'matrix_select_dupla_A', DOUBLE_BATCH_SLUGS['A']),
         ('Selecionar Lote B', 'matrix_select_dupla_B', DOUBLE_BATCH_SLUGS['B']),
+        ('Treinadores 20', 'matrix_select_tr20', TRAINER20_BATCH_SLUGS),
     )
     for col, (label, shortcut_key, slugs) in zip(shortcuts, groups):
         col.button(label, key=shortcut_key, on_click=lambda selection=slugs: st.session_state.update(
@@ -1539,7 +1540,7 @@ if current_view == 'Duelo':
 
 if current_view == 'Diagnóstico':
     st.subheader('Motor de regras e cobertura de cartas')
-    st.caption('Pacote Torneio + Lotes A e B · inclui os 15 anteriores, os Treinadores 1 e 2 e a correção do deck editado.')
+    st.caption('Pacote Treinadores 20 · inclui as atualizações anteriores.')
     st.caption('Motor executável em testes técnicos; não é um simulador competitivo validado. A v1.0 ficará reservada para fidelidade e interface aprimoradas.')
     st.markdown('**Implementado:** mão inicial com Pokémon Básico, 20 cartas, banco de 3, compra, Zona com até três tipos de Energia, evolução, Doce Raro, recuo, ataques de dano fixo, fraqueza, nocaute, pontuação, IA Estratégica e Planejadora v0.9.15, lote auditado até 1.000 partidas, alternância de jogador inicial e replay por semente.')
     st.markdown('**Efeitos técnicos implementados:** Mega Altaria, Greninja, Hoopa ex, Mega Absol ex, Entei/Suicune (Legendary Pulse), Baxcalibur (Ice Maker), Magneton (Volt Charge), Charmeleon (Ignition), ataques Crystal Waltz, Blazing Beatdown, Crimson Dive e Diving Icicles (Chien-Pao ex), Stiffen (Frigibax), Hiking Trail, Mega Burning (Mega Blaziken ex), Tongue Whip (Heatmor), Sunny Scorching (Castform Forma Solar), Queimadura, Sudden Duplication (Frogadier), Shifting Stream (Greninja ex), Splash of Darkness (Mega Greninja ex), Soothing Shore, Slicing Snipe (Grovyle), Terminating Tail (Mega Sceptile ex), Jump Blues (Pheromosa), Double Headbutt (Furfrou), Serena’s Choice, Eviolite, Giant Cape, Inflatable Boat, Chingling, Darkrai ex, Swablu (Sono), Copycat, Cyrus, Mars, X Speed, Lucky Ice Pop, Lucky Egg, Deceptive Needle, Field Blower, Repel e Pokémon Center Lady. A correspondência é feita pelo texto registrado no catálogo.')

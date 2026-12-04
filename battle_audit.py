@@ -112,6 +112,7 @@ def snapshot(game: Battle, action: str) -> dict:
             'disguise_ready': p.disguise_ready,
             'types': [kind for kind in (p.card.element, p.card.second_type) if kind],
             'retreat_locked': p.retreat_locked, 'teary_reduction': p.teary_reduction,
+            'goozooka_retreat_tax': p.goozooka_retreat_tax,
             'ability_suppressed': p.ability_suppressed, 'insatiable_striking_turn': p.insatiable_striking_turn,
             'pre_evolutions': [c.name for c in p.pre_evolutions],
             'max_hp': p.max_hp, 'damage': p.damage,

@@ -193,6 +193,8 @@ class TacticalAgent(RuleAgent):
             battle.end_turn()
             return
         self._celestic_town_elder_when_useful(battle)
+        self._four_trainer_items_when_useful(battle)
+        self._gladion_when_useful(battle)
         self._random_trainer_search_when_useful(battle)
 
         # Search and set up only while a Bench slot exists.
@@ -212,7 +214,8 @@ class TacticalAgent(RuleAgent):
 
         self._targeted_search_supporter_when_useful(battle)
         for card in list(p.playable_hand()):
-            if card.kind == 'stadium' and not p.stadium_used and (not battle.stadium or battle.stadium.name != card.name):
+            if (card.kind == 'stadium' and not p.stadium_used and (not battle.stadium or battle.stadium.name != card.name)
+                    and self._stadium_is_worth_playing(battle, card)):
                 battle.play_stadium(card)
                 if battle.finished:
                     battle.end_turn()
@@ -234,7 +237,7 @@ class TacticalAgent(RuleAgent):
         # Pokemon in the Active Spot; don't waste it on a non-Dark Pokemon.
         for card in [c for c in list(p.playable_hand()) if c.kind == 'tool']:
             target = None
-            if card.effect == 'deceptive_needle':
+            if card.effect in ('deceptive_needle', 'dark_pendant'):
                 if p.active and p.active.card.has_type('darkness') and not p.active.tool:
                     target = p.active
                 else:
@@ -256,6 +259,8 @@ class TacticalAgent(RuleAgent):
                              key=lambda m: (m.card.points, m.damage), default=None)
             elif card.effect == 'leftovers':
                 target = next((m for m in p.all_in_play() if m.tool is None), None)
+            elif card.effect in ('lum_berry','sitrus_berry'):
+                target = self._berry_target(battle, card.effect)
             elif card.effect == 'leaf_cape':
                 target = max((m for m in p.all_in_play() if not m.tool and m.card.has_type('grass')),
                              key=lambda m: (m is p.active, m.card.points, len(m.energy)), default=None)
@@ -379,7 +384,7 @@ class TacticalAgent(RuleAgent):
                 battle.play_trainer(turo, target=target)
         for card in list(p.playable_hand()):
             if (card.effect == 'research' and not p.supporter_used and len(p.hand) <= 5 and p.deck
-                    and self._damage_supporter_ko(battle) is None):
+                    and self._damage_supporter_ko(battle) is None and self._barry_attack(battle) is None):
                 battle.play_trainer(card)
                 break
         for card in list(p.playable_hand()):
@@ -480,7 +485,9 @@ class TacticalAgent(RuleAgent):
         self._rising_road_when_useful(battle)
         self._shifting_stream_when_useful(battle)
         self._full_heal_when_useful(battle)
+        self._malasada_when_useful(battle)
         self._budding_expeditioner_when_useful(battle)
+        self._skyla_when_useful(battle)
         self._leaf_retreat_when_useful(battle)
         destination = self._retreat_option(battle)
         if destination:
@@ -522,22 +529,33 @@ class TacticalAgent(RuleAgent):
         if battle.finished:
             battle.end_turn()
             return
+        self._poke_mart_guy_when_useful(battle)
         self._max_repel_when_useful(battle)
+        self._pokemon_flute_when_useful(battle)
         self._rocket_boss_when_useful(battle)
         self._red_card_when_useful(battle)
         self._silver_when_useful(battle)
         self._dark_chase_when_useful(battle)
+        self._disruption_when_useful(battle)
         self._kids_room_when_useful(battle)
         self._energy_plunder_when_useful(battle)
         self._watch_over_when_useful(battle)
         self._clemonts_backpack_when_useful(battle)
         self._full_heal_when_useful(battle)
         self._potion_when_useful(battle)
+        self._super_potion_when_useful(battle)
         self._draw_refresh_when_useful(battle)
         if p.active and p.active.can_attack:
-            viable = [a for a in battle.available_attacks(p.active, p.all_in_play()) if battle.can_pay_energy(p.active, a, foe.active)
+            viable = [a for a in battle.available_attacks(p.active, p.all_in_play())
+                      if battle.can_pay_energy(p.active, a, foe.active, attack_supporter=p.active_damage_supporter)
                       and battle.has_attack_resources(p,a)
                       and (a.effect != 'hexing_flight' or p.active.entered_active_at == battle.turn)]
+            barry = self._barry_attack(battle)
+            if barry and self._damage_supporter_ko(battle, viable) is None:
+                attack, supporter = barry
+                battle.play_trainer(supporter)
+                self._execute_selected(battle, attack)
+                return
             if viable:
                 self._execute_attack(battle, viable)
                 return
@@ -546,7 +564,7 @@ class TacticalAgent(RuleAgent):
 
     def _execute_attack(self, battle: Battle, viable: list[Attack]):
         selected = self._choose_attack(battle, viable)
-        boosted = self._damage_supporter_ko(battle, viable)
+        boosted = self._damage_supporter_ko(battle, viable, allow_tempo=True)
         if boosted:
             selected, supporter = boosted
             battle.play_trainer(supporter)

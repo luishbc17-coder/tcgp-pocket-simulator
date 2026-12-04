@@ -22,7 +22,7 @@ _SAFE = _TARGETED | frozenset({
     'discard_all_self_energy', 'cursed_jewel', 'discard_2_lightning', *TYPED_SELF_DISCARD,
     'lightning_board_4_plus_70', 'evolution_plus_80', 'poison_and_sleep',
     'trainer_lock_next_turn', 'stiffen', 'discard_fire_1_burn',
-    'brick_break', 'stompy_jammer', 'severe_gas',
+    'brick_break', 'stompy_jammer', 'severe_gas', 'fire_fang_incineroar', 'scar_charged_smash', 'brave_buddies', 'gold_breaker', 'feisty_flames', 'enhanced_blade',
     'burn_if_stadium', 'lock_retreat', 'discard_grass_1_poison',
     'snipe_all_bench_10', 'own_point_bonus_30', 'against_ex_plus_30',
     'extra_fighting_plus_50', 'teary_attack', 'psychic_board_plus_20', 'hexing_flight', 'both_active_energy_5', 'stadium_plus_40',
@@ -56,6 +56,7 @@ class _AttackPreview(Battle):
                 deck=[], energy_types=p.energy_types if own else (),
                 active=board[0] if board else None, bench=board[1:], points=p.points,
                 energy_used=p.energy_used if own else False, retreated=p.retreated if own else False,
+                supporter_used=p.supporter_used if own else False,
                 zone_energy=getattr(p,'zone_energy',None) if own else None,
                 retreat_discount=p.retreat_discount if own else 0,
                 eevee_attack_bonus=getattr(p,'eevee_attack_bonus',0) if own else 0,
@@ -179,7 +180,7 @@ class TacticalFinishAgent(PlanningAgentV0914):
         win=next((x for x in proofs if x.result=='win'),None)
         if win:
             return self._play_proof(battle, win)
-        boosted = self._damage_supporter_ko(battle, viable)
+        boosted = self._damage_supporter_ko(battle, viable, allow_tempo=True)
         if boosted:
             attack, supporter = boosted
             battle.play_trainer(supporter)

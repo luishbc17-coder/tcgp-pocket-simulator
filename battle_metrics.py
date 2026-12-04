@@ -52,6 +52,10 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             'Protective Poncho':'protective_poncho_preventions',
             'Steel Apron':'steel_apron_condition_protections',
             'Disguise':'disguise_activations',
+            'Lum Berry':'lum_berry_cures',
+            'Sitrus Berry':'sitrus_berry_heals',
+            'Big Malasada':'big_malasada_resolutions',
+            'Super Potion':'super_potion_heals',
             'Soothing Lullaby':'soothing_lullaby_sleeps',
             'Soothing Lullaby check':'soothing_lullaby_checks',
             'Supernatural Feather':'supernatural_feather_resolutions',
@@ -299,12 +303,18 @@ def count_logged_actions(events: list[str]) -> dict[int, dict]:
             stats[int(event[1])]['piercing_spin_bench_hits'] += 1
             continue
         trainer_activity = (
+            (' Bounded Field: Weakness ×2', 'bounded_field_doubles'),
+            (' Dark Pendant: P', 'dark_pendant_shuffles'),
             (' Mesagoza: finds ', 'mesagoza_searches'),
             (' Elemental Switch: moves ', 'elemental_switch_moves'),
             (' Electric Generator: heads', 'electric_generator_heads'),
             (' Electric Generator: tails', 'electric_generator_tails'),
             (' Red Card: P', 'red_card_uses'),
             (' Giovanni: +10 damage', 'giovanni_boosts'),
+            (' Blaine: +30 damage', 'blaine_boosts'),
+            (' Cynthia: +50 damage', 'cynthia_boosts'),
+            (' Hau: +30 damage', 'hau_boosts'),
+            (' Barry: saves ', 'barry_discounts'),
             (' Red: +20 damage', 'red_supporter_boosts'),
         )
         event_kind = next((key for marker, key in trainer_activity

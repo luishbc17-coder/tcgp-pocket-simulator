@@ -49,10 +49,11 @@ class PlanningAgentV098(StrategicAgentV097):
     def _attack_effect_value(self, attacker: InPlay, foe: InPlay,
                              attack: Attack, bench_count: int) -> tuple[float, float, bool]:
         """Expected (not sampled) direct active damage, utility and KO flag."""
-        dmg = self.predicted_damage(attacker, foe, attack, bench_count)
+        stadium = getattr(self._context_battle, 'stadium', None)
+        dmg = self.predicted_damage(attacker, foe, attack, bench_count, stadium=stadium)
         if attack.effect == 'tail_strike':
-            low = self.predicted_damage(attacker, foe, replace(attack, effect=''), bench_count)
-            high = self.predicted_damage(attacker, foe, replace(attack, damage=attack.damage + 20, effect=''), bench_count)
+            low = self.predicted_damage(attacker, foe, replace(attack, effect=''), bench_count, stadium=stadium)
+            high = self.predicted_damage(attacker, foe, replace(attack, damage=attack.damage + 20, effect=''), bench_count, stadium=stadium)
             hp = foe.max_hp - foe.damage
             chance = (int(low >= hp) + int(high >= hp)) / 2
             mean = (min(low, hp) + min(high, hp)) / 2
@@ -1189,7 +1190,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
         if attack.effect == 'rabbit_jumping':
             stadium = getattr(self._context_battle, 'stadium', None)
             bonus = 10 if stadium and stadium.effect == 'training_area' and board[0].card.stage == 1 else 0
-            damage, ko = Battle.rabbit_jump_forecast(board[0], foe, attack, board, bonus=bonus)
+            damage, ko = Battle.rabbit_jump_forecast(board[0], foe, attack, board, bonus=bonus, stadium=stadium)
             remaining = foe.max_hp - foe.damage
             return (min(damage, remaining - int(ko < 1)), 0.9 * damage +
                     ko * (150 + 55 * max(0, foe.card.points-1)), ko == 1)
@@ -1218,7 +1219,9 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 remaining = mon.max_hp - mon.damage
                 for hits in range(1, rolls + 1):
                     weight = comb(rolls, hits) * chance ** hits * (1 - chance) ** (rolls - hits)
-                    nominal = hits * unit + (20 if index == 0 and board[0].card.has_type(mon.card.weakness) else 0)
+                    nominal = (Battle.weakness_damage(hits * unit, board[0].card, mon.card,
+                                                      getattr(self._context_battle, 'stadium', None))
+                               if index == 0 else hits * unit)
                     amount = Battle.attack_damage_after_tool(mon, nominal, board[0].card)
                     would_ko = amount >= remaining
                     value += weight * (0.9 * min(amount, remaining) + (150 + 45 * mon.card.points if would_ko else 0))
@@ -1257,7 +1260,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
         if attack.effect == 'earthquake':
             value -= Battle.earthquake_bench_penalty(board[0], board[1:])
         if attack.effect == 'continuous_steps':
-            dmg, chance_ko = Battle.continuous_steps_forecast(board[0], foe, attack)
+            dmg, chance_ko = Battle.continuous_steps_forecast(board[0], foe, attack, stadium=getattr(self._context_battle, 'stadium', None))
             value = 0.9 * dmg + chance_ko * (150 + 55 * max(0, foe.card.points - 1))
             ko = False  # no finite target HP makes this guaranteed
         if attack.effect == 'snipe_all_bench_10':
@@ -1591,7 +1594,7 @@ class PlanningAgentV0914(PlanningAgentV09121):
 
     def _attack_effect_value(self, attacker, foe, attack, bench_count):
         if attack.effect == 'slam_20_twice':
-            damage, chance_ko = Battle.slam_forecast(attacker, foe)
+            damage, chance_ko = Battle.slam_forecast(attacker, foe, stadium=getattr(self._context_battle, 'stadium', None))
             return damage, 0.9 * damage + chance_ko * (150 + 55 * max(0, foe.card.points-1)), False
         damage, value, ko = super()._attack_effect_value(attacker, foe, attack, bench_count)
         if attack.effect in ('poison_and_sleep', 'trainer_lock_next_turn'):

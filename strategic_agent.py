@@ -7,7 +7,7 @@ It is an experimental deterministic policy, not trained or optimal AI.
 from __future__ import annotations
 from dataclasses import replace
 from collections import Counter
-from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, InPlay, Player, RuleAgent
+from battle_engine import TYPED_SELF_DISCARD, Attack, Battle, Card, InPlay, Player, RuleAgent
 from tactical_agent import TacticalAgent
 
 
@@ -168,10 +168,10 @@ class StrategicAgentV097(StrategicAgent):
 
     @staticmethod
     def predicted_damage(attacker: InPlay, opponent: InPlay, attack: Attack,
-                         bench_count: int) -> float:
+                         bench_count: int, *, stadium: Card | None = None) -> float:
         """Public-state attack estimate, not a simulated random outcome."""
         if attack.effect == 'continuous_steps':
-            return Battle.continuous_steps_forecast(attacker, opponent, attack)[0]
+            return Battle.continuous_steps_forecast(attacker, opponent, attack, stadium=stadium)[0]
         amount = float(attack.damage + attacker.insatiable_striking_bonus(attack))
         if attack.effect == 'mega_burst':
             amount *= sum(e in ('fire', 'lightning') for e in attacker.energy)
@@ -205,6 +205,14 @@ class StrategicAgentV097(StrategicAgent):
             amount += 80
         elif attack.effect == 'fire_extra_2_plus_60' and attacker.energy.count('fire') >= 4:
             amount += 60
+        if attack.effect == 'feisty_flames' and attacker.damage > 0:
+            amount += 70
+        if attack.effect == 'enhanced_blade' and attacker.tool is not None:
+            amount += 30
+        if attack.effect == 'scar_charged_smash' and attacker.damage > 0:
+            amount += 60
+        if attack.effect == 'gold_breaker' and opponent.card.is_ex:
+            amount += 90
         if attack.effect == 'against_ex_plus_30' and opponent.card.is_ex:
             amount += 30
         if attack.effect == 'extra_fighting_plus_50' and attacker.energy.count('fighting') >= 3:
@@ -212,8 +220,7 @@ class StrategicAgentV097(StrategicAgent):
         amount = Battle.light_ball_damage(attacker, amount)
         if attacker.teary_reduction:
             amount = max(0, amount - 30)
-        if amount > 0 and attacker.card.has_type(opponent.card.weakness):
-            amount += 20
+        amount = Battle.weakness_damage(amount, attacker.card, opponent.card, stadium)
         return amount if attack.effect == 'brick_break' else Battle.attack_damage_after_tool(opponent, amount, attacker.card)
 
     @staticmethod
@@ -422,8 +429,8 @@ class StrategicAgentV097(StrategicAgent):
                 target = min(foe.all_in_play(), key=lambda x:(x.max_hp-x.damage,x.card.points))
                 remain = target.max_hp-target.damage
                 damage = 130
-                if target is foe.active and p.active.card.has_type(target.card.weakness):
-                    damage += 20
+                if target is foe.active:
+                    damage = Battle.weakness_damage(damage, p.active.card, target.card, battle.stadium)
                 damage = Battle.attack_damage_after_tool(target,damage,p.active.card)
                 score = (0.95*min(damage,remain) + (195+65*max(0,target.card.points-1)
                          if damage > 0 and damage >= remain else 0)
@@ -444,6 +451,15 @@ class StrategicAgentV097(StrategicAgent):
                 if p.active.card.name in ('Magneton','Heliolisk') and p.clemont_damage_bonus:
                     effective = replace(effective, damage=effective.damage + p.clemont_damage_bonus)
                 score = self.attack_utility(p.active, foe.active, p.bench, effective)
+                if battle.stadium and battle.stadium.effect == 'bounded_field':
+                    remaining = foe.active.max_hp - foe.active.damage
+                    original = self.predicted_damage(p.active, foe.active, effective, len(p.bench))
+                    projected = self.predicted_damage(p.active, foe.active, effective, len(p.bench), stadium=battle.stadium)
+                    score += 0.95 * (min(projected, remaining) - min(original, remaining))
+                    if original < remaining <= projected:
+                        score += 195 + 65 * max(0, foe.active.card.points - 1)
+                    elif projected < remaining <= original:
+                        score -= 195 + 65 * max(0, foe.active.card.points - 1)
                 if attack.effect == 'snipe_all_bench_10':
                     for mon in foe.bench:
                         amount = Battle.attack_damage_after_tool(mon, 10 + p.clemont_damage_bonus, p.active.card)
