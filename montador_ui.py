@@ -7,7 +7,7 @@ import requests
 import streamlit as st
 
 from battle_engine import RuleError, UnsupportedEffect
-from deck_lab import composition_report, completion_options
+from deck_lab import composition_report, completion_options, SCREEN_RIVALS
 from matchup_compatibility import inspect_deck
 from meta_gauntlet import run_meta_gauntlet
 from visual_theme import section
@@ -36,8 +36,14 @@ def _show_report(report):
             st.write('• '+str(issue))
     if analytical and analytical.get('completed', 0):
         cols=st.columns(2)
-        cols[0].metric('Causou dano até o 2º turno próprio',_rate(analytical.get('damage_by_turn_2')))
-        cols[1].metric('Só 1 Básico na mão inicial',_rate(analytical.get('opening_only_one_basic')))
+        focus = ', '.join(report.get('focus_names',()))
+        if focus:
+            st.markdown(f'**Pokémon em foco: {focus}**')
+            cols[0].metric('Foco em jogo até o 3º turno',_rate(analytical.get('focus_play_by_turn_3')))
+            cols[1].metric('Foco atacou até o 3º turno',_rate(analytical.get('focus_attack_by_turn_3')))
+        else:
+            cols[0].metric('Causou dano até o 2º turno próprio',_rate(analytical.get('damage_by_turn_2')))
+            cols[1].metric('Só 1 Básico na mão inicial',_rate(analytical.get('opening_only_one_basic')))
         st.caption(f'{analytical.get("completed",0)} situações válidas de {analytical.get("trials",0)}; '
                    f'{analytical.get("failed",0)} falhas. Turnos próprios são os turnos de quem usa o deck.')
         lines = [('Ataque até o 1º turno', 'attack_by_turn_1'), ('Ataque até o 2º turno', 'attack_by_turn_2'),
@@ -45,6 +51,14 @@ def _show_report(report):
                  ('Dano até o 2º turno', 'damage_by_turn_2'), ('Dano até o 3º turno', 'damage_by_turn_3'),
                  ('Banco até o 2º turno', 'bench_by_turn_2'),
                  ('Só 1 Básico na mão inicial', 'opening_only_one_basic')]
+        if focus:
+            focus_lines = [('Foco em jogo até o 2º turno','focus_play_by_turn_2'),
+                           ('Foco em jogo até o 3º turno','focus_play_by_turn_3'),
+                           ('Foco atacou até o 3º turno','focus_attack_by_turn_3'),
+                           ('Ataque do foco causou dano até o 3º turno','focus_attack_damage_by_turn_3')]
+            if report.get('focus_snowy'):
+                focus_lines.append(('Terreno Nevado causou dano até o 3º turno','focus_snowy_by_turn_3'))
+            lines = focus_lines + lines
         st.dataframe([{'Situação':label,
                        'Geral':_rate(analytical.get(key)),
                        'Começando':_rate((analytical.get('first') or {}).get(key)),
@@ -68,13 +82,17 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
     st.session_state.setdefault('deck_lab_name', active_payload['name'] or 'Meu rascunho')
     st.session_state.setdefault('deck_lab_energy', list(active_payload['energy_types']))
+    def clear_draft():
+        st.session_state[DRAFT] = {}
+        st.session_state['deck_lab_focus'] = []
     def copy_current():
         st.session_state[DRAFT] = dict(active_payload['cards'])
         st.session_state['deck_lab_name'] = active_payload['name'] or 'Meu rascunho'
         st.session_state['deck_lab_energy'] = list(active_payload['energy_types'])
+        st.session_state['deck_lab_focus'] = []
     starter, reset = st.columns(2)
     starter.button('Copiar Meu deck', on_click=copy_current, width='stretch', key='deck_lab_copy')
-    reset.button('Limpar cartas do rascunho', on_click=lambda:st.session_state.update({DRAFT:{}}),
+    reset.button('Limpar cartas do rascunho', on_click=clear_draft,
                  width='stretch', key='deck_lab_reset')
     draft = st.session_state[DRAFT]
     name = st.text_input('Nome do rascunho', key='deck_lab_name', max_chars=100)
@@ -129,7 +147,23 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     with seed_col:
         seed=int(st.number_input('Semente das situações', min_value=0, max_value=2_000_000_000,
                                  step=1, value=20261204,key='deck_lab_seed'))
-    spec=(current,int(trials),seed)
+    pokemon = [cid for cid in draft if by_id.get(cid,{}).get('type') == 'Pokémon']
+    if '_deck_lab_next_focus' in st.session_state:
+        st.session_state['deck_lab_focus'] = st.session_state.pop('_deck_lab_next_focus')
+    prior_focus = st.session_state.get('deck_lab_focus') or []
+    valid_prior = [cid for cid in prior_focus if cid in pokemon]
+    if prior_focus != valid_prior:
+        st.session_state['deck_lab_focus'] = valid_prior
+    selected_focus = st.multiselect('Pokémon em foco (opcional)', pokemon,
+        format_func=lambda cid:f'{by_id[cid]["name"]} · {cid.upper()}', key='deck_lab_focus')
+    effective_focus = tuple(selected_focus) if selected_focus else None
+    automatic = tuple(cid for cid in pokemon if by_id[cid].get('stage') not in ('Basic',None,''))
+    if not automatic:
+        automatic = tuple(pokemon) if n_cards < 20 or len({by_id[cid]['name'] for cid in pokemon})==1 else ()
+    analysis_focus = effective_focus if effective_focus is not None else automatic
+    st.caption('O foco é medido separadamente de outros Pokémon. Sem seleção, o Montador prioriza as evoluções do rascunho ao sugerir.')
+    screen_rivals = [k for k in SCREEN_RIVALS if k in presets]
+    spec=(current,int(trials),seed,effective_focus)
     diagnose, suggest=st.columns(2)
     do_report=diagnose.button('Diagnosticar rascunho', key='deck_lab_diagnose',
                               disabled=not (draft and energy), width='stretch')
@@ -137,21 +171,23 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                               disabled=not (draft and energy and n_cards<20), width='stretch')
     if n_cards<20:
         st.caption('O rascunho incompleto recebe um diagnóstico de estrutura. Nas sugestões com 20 cartas, '
-                   'a IA mede o ritmo em situações de abertura antes de apresentar as opções.')
+                   'o Montador testa se o plano funciona na abertura e tria os finalistas em partidas completas '
+                   'contra os rivais de referência disponíveis.')
     if do_report or do_options:
         try:
-            with st.spinner('Analisando as cartas e as situações…'):
+            with st.spinner('Analisando a linha principal e testando as sugestões…'):
                 gameplay=get_gameplay()
                 if do_report:
-                    report=composition_report(draft,energy,core,gameplay,trials=int(trials),seed=seed)
+                    report=composition_report(draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus)
                     st.session_state['deck_lab_report']=(spec,report)
                 if do_options:
                     if not do_report:
                         st.session_state['deck_lab_report']=(spec,composition_report(
-                            draft,energy,core,gameplay,trials=int(trials),seed=seed))
+                            draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
                     options=completion_options(draft,energy,core,gameplay,
                         candidate_decks=tuple(get_preset(slug) for slug in presets),
-                        trials=int(trials),seed=seed,limit=3)
+                        screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
+                        trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus)
                     st.session_state['deck_lab_options']=(spec,options)
         except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
             st.error(f'Não foi possível analisar: {exc}')
@@ -160,18 +196,31 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     if report_state and report_state[0]==spec:
         _show_report(report_state[1])
     if options_state and options_state[0]==spec:
+        st.caption('A triagem usa poucas partidas por rival, com a IA Estratégica nos dois lados. '
+                   'Serve para descartar opções frágeis; confirme em outra semente e com mais partidas.')
         if not options_state[1]:
             st.warning('Nenhuma opção compatível preservou todas as escolhas. '
                        'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
         for i, option in enumerate(options_state[1],1):
             with st.expander(f'Opção {i}: {option["name"]}', expanded=i==1):
                 st.write(option['rationale'])
+                for role in option.get('roles',()):
+                    st.write('• '+role)
                 st.dataframe([{'Adicionar':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q}
                               for cid,q in option['added'].items()], width='stretch',hide_index=True)
+                screen = option.get('screen')
+                if screen:
+                    st.metric('Vitórias na triagem', f'{screen["wins"]}/{screen["games"]}')
+                    st.dataframe([{'Rival':row['name'],'Vitórias':row['wins'],'Derrotas':row['losses'],
+                                  'Empates':row['draws']} for row in screen['rivals']],
+                                 width='stretch', hide_index=True)
+                else:
+                    st.caption('Sem resultado comparável na triagem por adversários.')
                 _show_report(option['diagnosis'])
                 if st.button('Aplicar ao rascunho',key=f'deck_lab_apply_{i}'):
                     proposed=dict(option['cards'])
                     if sum(proposed.values())==20 and all(proposed.get(cid,0)>=qty for cid,qty in draft.items()):
+                        st.session_state['_deck_lab_next_focus'] = option['diagnosis']['focus_ids']
                         st.session_state[DRAFT]=proposed
                         st.rerun()
                     st.error('Esta opção não preserva todas as cartas ou não soma 20.')
@@ -180,11 +229,11 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         st.divider()
         st.subheader('Validação em partidas completas')
         st.caption('Aqui há um adversário real do simulador. A abertura rápida acima não substitui este teste.')
-        default_rivals=[k for k in ('mega_altaria_greninja','hoopa_mega_absol','suicune_baxcalibur') if k in presets]
+        default_rivals=screen_rivals
         chosen=st.multiselect('Adversários do teste', list(presets), default=default_rivals,
                               max_selections=5, format_func=lambda slug:presets[slug]['name'],
                               key='deck_lab_rivals')
-        games=st.select_slider('Partidas por adversário de teste', options=[4,8,16,32], value=8,
+        games=st.select_slider('Partidas por adversário de teste', options=[4,8,16,32,64,128], value=32,
                                key='deck_lab_full_games')
         contest=(current,list(chosen),games,seed)
         if st.button('Testar rascunho em partidas', disabled=not chosen, key='deck_lab_duel'):
@@ -209,6 +258,11 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         if tested and tested[0]==contest:
             out=tested[1]
             st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. IA Estratégica dos dois lados.')
+            if out['completed']:
+                rate = out['outcomes']['left']/out['completed']
+                st.metric('Vitórias nestes confrontos', f'{out["outcomes"]["left"]}/{out["completed"]} ({_rate(rate)})')
+                if rate < .35:
+                    st.warning('Esta lista teve dificuldade contra estes rivais, mesmo que cause dano cedo na abertura.')
             rows=[]
             for row in out['results']:
                 scores=row.get('outcomes') or {}
@@ -216,7 +270,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     'completed':'Concluído','partial':'Parcial','error':'Erro',
                     'blocked':'Incompatível','mirror':'Espelhado'}.get(row['status'],row['status']),
                     'Vitórias':scores.get('left'),'Derrotas':scores.get('right'),
-                    'Empates':scores.get('draw'),'Concluídas':row['completed']})
+                    'Empates':scores.get('draw'),'Taxa de vitória':_rate(row['win_rate']/100 if row.get('win_rate') is not None else None),'Concluídas':row['completed']})
             st.dataframe(rows,width='stretch',hide_index=True)
             st.download_button('Baixar validação (JSON)',json.dumps(out,ensure_ascii=False),
                                'validacao_montador.json','application/json', key='deck_lab_duel_export')

@@ -6,13 +6,17 @@ and a passive target, not a substitute for PvP or a metagame model.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 from collections.abc import Mapping
 
 from battle_engine import Attack, Battle, Card, RuleAgent, RuleError, UnsupportedEffect, validate_deck
 from gameplay_catalog import compile_card, evolution_line_map
 from matchup_compatibility import VALID_ENERGIES
 
-MAX_OPENING_TRIALS = 512
+MAX_OPENING_TRIALS = 1024
+_SCREEN_GAMES = 16
+_SCREEN_CANDIDATES = 12
+SCREEN_RIVALS = ("mega_altaria_greninja", "hoopa_mega_absol", "suicune_baxcalibur")
 MAX_FINALIST_GAMES = 40
 _HANDLERS = (UnsupportedEffect, RuleError, ValueError, TypeError, KeyError, IndexError)
 _PASSIVE = (
@@ -27,11 +31,23 @@ _ZONES = dict(zip(
     ('Planta','Fogo','Água','Elétrico','Psíquico','Lutador','Trevas','Metal')
 ))
 _MODES = (
-    ('Abertura consistente', {'pokeball': 5, 'research': 4, 'pokemon_communication': 3, 'rare_candy': 4}),
-    ('Ataque cedo', {'pokeball': 4, 'research': 2, 'dawn_move_energy': 3, 'leaf': 2, 'switch': 2}),
-    ('Plano com reserva', {'pokeball': 4, 'research': 3, 'potion': 2, 'leaf': 3, 'x_speed': 2}),
+    ('Busca e evolução', {'pokeball': 11, 'research': 11, 'pokemon_communication': 8,
+                         'rare_candy': 10, 'lisia': 5, 'iono': 5, 'serenas_choice': 5}),
+    ('Energia e ritmo', {'pokeball': 10, 'research': 10, 'pokemon_communication': 6,
+                       'rare_candy': 10, 'misty': 11, 'dawn_move_energy': 7, 'elemental_switch': 6,
+                       'leaf': 6, 'x_speed': 6}),
+    ('Sustentação e controle', {'pokeball': 10, 'research': 11, 'pokemon_communication': 6,
+                               'rare_candy': 10, 'irida': 10, 'eevee_bag': 10, 'giant_cape': 9,
+                               'cyrus': 8, 'sabrina': 7, 'red_supporter': 5, 'leaf': 5}),
+    ('Pressão e recuperação', {'pokeball': 10, 'research': 11, 'rare_candy': 10,
+                               'misty': 10, 'irida': 9, 'eevee_bag': 10, 'giant_cape': 8,
+                               'red_supporter': 9, 'cyrus': 8, 'sabrina': 7, 'mars': 6,
+                               'dawn_move_energy': 0, 'elemental_switch': 0}),
 )
-_BASES = ('pa-005','pa-007','pa-001','pa-002','a2-150','a2-146','a3-144','c1-127')
+_COMMON = {'pokeball': 11, 'research': 11, 'pokemon_communication': 6, 'rare_candy': 10,
+           'leaf': 5, 'x_speed': 4, 'sabrina': 5, 'cyrus': 6, 'giant_cape': 5, 'potion': 4,
+           'red_supporter': 3, 'giovanni': 3, 'field_blower': 2, 'iono': 3,
+           'misty': 7, 'irida': 6, 'eevee_bag': 7, 'dawn_move_energy': 3, 'elemental_switch': 3}
 
 
 def _check_trials(trials, seed, maximum=MAX_OPENING_TRIALS):
@@ -142,31 +158,64 @@ def _static(counts, energy, get, catalog):
 
 
 class _OpeningBattle(Battle):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, focus=(), **kwargs):
         super().__init__(*args, **kwargs)
+        self.focus = frozenset(focus)
+        self.focus_play = self.focus_attack = self.focus_damage = self.focus_trait = None
+        self._focus_attack_snapshot = None
+        self._mark_focus_play()
         self.first_attack = self.first_damage = None
         self.reserve_turn = 0 if self.players[0].bench else None
         self.one_basic = not self.players[0].bench
 
+    def _mark_focus_play(self):
+        p = self.players[0]
+        if self.focus and self.focus_play is None and any(mon.card.id in self.focus for mon in p.all_in_play()):
+            self.focus_play = p.turns_taken
+
     def end_turn(self):
+        self._mark_focus_play()
         if self.current == 0 and self.players[0].bench and self.reserve_turn is None:
             self.reserve_turn = self.players[0].turns_taken
-        return super().end_turn()
+        p = self.players[0]
+        if self._focus_attack_snapshot and self.focus_damage is None:
+            targets, points = self._focus_attack_snapshot
+            if any(mon.damage > damage for mon,damage in targets) or p.points > points:
+                self.focus_damage = p.turns_taken
+        before = len(self.log)
+        tracked_snow = (self.focus and p.active and p.active.card.id in self.focus
+                        and p.active.ability == 'snowy_terrain' and self.focus_trait is None)
+        result = super().end_turn()
+        self._mark_focus_play()  # Some abilities evolve during Pokémon Checkup.
+        if tracked_snow and 'Pokémon Checkup: P0 Snowy Terrain -> P1 Active +10' in self.log[before:]:
+            self.focus_trait = p.turns_taken
+        return result
 
     def _damage_target(self, victim, pokemon, amount, scorer, source, attack_damage=False, *, ability_damage=False):
         before = pokemon.damage if pokemon else 0
         res = super()._damage_target(victim,pokemon,amount,scorer,source,attack_damage,
                                      ability_damage=ability_damage)
         if (victim == 1 and scorer == 0 and self.current == 0 and pokemon
-                and pokemon.damage > before and self.first_damage is None):
-            self.first_damage = self.players[0].turns_taken
+                and pokemon.damage > before):
+            turn = self.players[0].turns_taken
+            if self.first_damage is None:
+                self.first_damage = turn
         return res
 
     def attack(self, *args, **kwargs):
         own_turn = self.players[0].turns_taken if self.current == 0 else None
         before = sum(m.damage for m in self.players[1].all_in_play())
         points = self.players[0].points
-        res = super().attack(*args, **kwargs)
+        self._mark_focus_play()
+        active = self.players[0].active
+        focused = own_turn is not None and active is not None and active.card.id in self.focus
+        self._focus_attack_snapshot = ([(mon,mon.damage) for mon in self.players[1].all_in_play()], points) if focused else None
+        try:
+            res = super().attack(*args, **kwargs)
+        finally:
+            self._focus_attack_snapshot = None
+        if focused and self.focus_attack is None:
+            self.focus_attack = own_turn
         if own_turn is not None:
             if self.first_attack is None:
                 self.first_attack = own_turn
@@ -176,9 +225,9 @@ class _OpeningBattle(Battle):
         return res
 
 
-def _opening_one(deck, energy, line_map, seed, first):
+def _opening_one(deck, energy, line_map, seed, first, focus=()):
     game = _OpeningBattle(deck, list(_TRAINING_DECK), energy, ('water',),
-                          seed=seed, force_first=0 if first else 1)
+                          seed=seed, force_first=0 if first else 1, focus=focus)
     policy = RuleAgent(line_map)
     while not game.finished and game.players[0].turns_taken < 3:
         if game.current == 1:
@@ -186,7 +235,8 @@ def _opening_one(deck, energy, line_map, seed, first):
             game.end_turn()
         else:
             policy.play_turn(game)
-    return game.one_basic, game.reserve_turn, game.first_attack, game.first_damage
+    return (game.one_basic, game.reserve_turn, game.first_attack, game.first_damage,
+            game.focus_play, game.focus_attack, game.focus_damage, game.focus_trait)
 
 
 def _observed(rows):
@@ -196,12 +246,13 @@ def _observed(rows):
     d = {'completed':n,'opening_only_one_basic':rate(lambda lone,*_:lone),
          'bench_by_turn_2':rate(lambda _,bench,*rest: bench is not None and bench <= 2)}
     for t in range(1,4):
-        d[f'attack_by_turn_{t}'] = rate(lambda _,__,attack,___:attack is not None and attack<=t)
-        d[f'damage_by_turn_{t}'] = rate(lambda _,__,___,hit:hit is not None and hit<=t)
+        for label, k in (('attack', 2), ('damage', 3), ('focus_play', 4), ('focus_attack', 5),
+                         ('focus_attack_damage', 6), ('focus_snowy', 7)):
+            d[f'{label}_by_turn_{t}'] = rate(lambda *row:row[k] is not None and row[k]<=t)
     return d
 
 
-def _scenarios(deck, energy, line_map, trials, seed):
+def _scenarios(deck, energy, line_map, trials, seed, focus=()):
     # Match seed and first/second schedule across options; input insertion order
     # cannot influence the random order (deck is sorted by exact ID upstream).
     sides = {True:[],False:[]}
@@ -209,7 +260,7 @@ def _scenarios(deck, energy, line_map, trials, seed):
     for i in range(trials):
         first = i % 2 == 0
         try:
-            sides[first].append(_opening_one(deck,energy,line_map,seed+i,first))
+            sides[first].append(_opening_one(deck,energy,line_map,seed+i,first,focus))
         except _HANDLERS as e:
             if len(errors) < 5:
                 errors.append(f'Semente {seed+i} ({"primeiro" if first else "segundo"}): {e}')
@@ -219,9 +270,26 @@ def _scenarios(deck, energy, line_map, trials, seed):
     return result
 
 
-def _report(counts, energy, catalog, get, raw, trials, seed, line_map=None):
+def _report(counts, energy, catalog, get, raw, trials, seed, line_map=None, focus=()):
     deck,hard,report = _static(counts,energy,get,catalog)
     report['energy_types']=list(energy)
+    focal = [get(cid)[0] for cid in dict.fromkeys(focus) if cid in counts and get(cid)[0]
+             and get(cid)[0].kind == 'pokemon']
+    report['focus_ids'] = [c.id for c in focal]
+    report['focus_names'] = sorted({c.name for c in focal})
+    report['focus_snowy'] = any(c.ability == 'snowy_terrain' for c in focal)
+    if focal:
+        qty = Counter(c.name.casefold() for c in deck if c.kind == 'pokemon' or c.effect == 'fossil')
+        demands = Counter()
+        for card in focal:
+            if card.stage and card.evolves_from:
+                demands[card.evolves_from.casefold()] += counts[card.id]
+        for parent, required in demands.items():
+            if qty[parent] < min(2, required):
+                report['advice'].append(f'A linha em foco tem {qty[parent]} cópia(s) de {parent.title()} '
+                                        f'para {required} evolução(ões) selecionada(s).')
+        if not any(c.kind == 'pokemon' and c.stage == 2 for c in deck) and any(c.effect == 'rare_candy' for c in deck):
+            report['advice'].append('Doce Raro não tem alvo nesta lista: requer um Pokémon de Estágio 2.')
     if report['cards_total'] != 20 or hard:
         return report
     try:
@@ -231,7 +299,7 @@ def _report(counts, energy, catalog, get, raw, trials, seed, line_map=None):
         return report
     if line_map is None:
         line_map = evolution_line_map(list(raw.values()))
-    m = report['metrics'] = _scenarios(deck,energy,line_map,trials,seed)
+    m = report['metrics'] = _scenarios(deck,energy,line_map,trials,seed,report["focus_ids"])
     advice=report['advice']
     if m['failed']:
         report['issues'].append(f'{m["failed"]}/{trials} cenários falharam com erro no motor. As taxas usam só os cenários concluídos.')
@@ -246,17 +314,23 @@ def _report(counts, energy, catalog, get, raw, trials, seed, line_map=None):
     a,b=m['first']['damage_by_turn_2'],m['second']['damage_by_turn_2']
     if a is not None and b is not None and b-a >= .2:
         advice.append('Começando em primeiro, o dano até o segundo turno caiu pelo menos 20 pontos percentuais neste ensaio. A falta da anexação manual no primeiro turno pesa.')
+    if focal and m['focus_play_by_turn_3'] < .65:
+        advice.append(f'O foco entrou em jogo até o 3º turno em só {m["focus_play_by_turn_3"]:.0%} '
+                      'das aberturas. Priorize a linha evolutiva e a busca.')
+    if focal and any(c.attacks for c in focal) and m['focus_attack_by_turn_3'] < .40:
+        advice.append(f'O foco atacou até o 3º turno em {m["focus_attack_by_turn_3"]:.0%}. '
+                      'Ataques de outros Pokémon não contam para esse indicador; confira Energia e acesso ao Ativo.')
     if not advice:
-        advice.append('Não apareceu um gargalo claro nestas aberturas. Teste a lista contra adversários específicos para medir pressão e recuperação.')
+        advice.append('A abertura não sinalizou um gargalo pelos critérios testados, mas não mede resistência a pressão nem recuperação. Use partidas completas.')
     return report
 
 
-def composition_report(counts, energy_types, core, gameplay, *, trials=256, seed=42):
+def composition_report(counts, energy_types, core, gameplay, *, trials=256, seed=42, focus_ids=()):
     """Inspect even a partial recipe; never synthesize gameplay for unsupported IDs."""
     _check_trials(trials,seed)
     cards = _shape(counts)
     catalog, raw = _indexes(core,gameplay)
-    return _report(cards,_energy_tuple(energy_types),catalog,_compiler(catalog,raw),raw,trials,seed)
+    return _report(cards,_energy_tuple(energy_types),catalog,_compiler(catalog,raw),raw,trials,seed,focus=focus_ids)
 
 
 def _quality(card, energy):
@@ -271,184 +345,413 @@ def _names(counts, get):
                     for name in {get(cid)[0].name.casefold() for cid in counts}})
 
 
-def _finish(fixed, template, general, mode, preferred, get, energy, species, line_map):
-    cards = dict(fixed)
-    usage = _names(cards,get)
-    basics = sum(n for cid,n in cards.items() if get(cid)[0].kind=='pokemon' and get(cid)[0].stage==0)
-    useful_kinds = {'pokemon','item','supporter','tool','stadium'}
-    while sum(cards.values()) < 20:
-        steps = sum(cards.values())
-        left = 20-steps
-        evolves_from = {c.evolves_from.casefold() for cid in cards
-                        for c in [get(cid)[0]] if c.kind=='pokemon' and c.stage>0 and c.evolves_from}
-        want = set(evolves_from)
-        # If an evolution is already pinned, look backwards through its
-        # actual exact-name predecessor line before suggesting unrelated cards.
-        for child in tuple(evolves_from):
-            pred = line_map.get(child)
-            if pred:
-                want.add(pred.casefold())
-        pool=set(template) | set(general)
-        for name in want:
-            pool.update(species.get(name,())[:6])
-        ranked=[]
-        for cid in pool:
-            c,_ = get(cid)
-            if not c or c.kind not in useful_kinds or c.effect == 'fossil':
-                # Add a Fossil only if the user or named template needs it.
-                if not c or c.name.casefold() not in want and cid not in template:
-                    continue
-            name=c.name.casefold()
-            if cards.get(cid,0)>=2 or usage[name]>=2:
-                continue
-            is_basic=c.kind=='pokemon' and c.stage==0
-            if left==1 and not basics and not is_basic:
-                continue
-            if c.kind=='pokemon' and c.stage>0 and name not in want and cid not in template:
-                continue
-            score = 0.0
-            if cid in template and cards.get(cid,0)<template[cid]:
-                score += 7
-            if name in want and usage[name]==0:
-                score += 14
-            if c.evolves_from and usage[c.evolves_from.casefold()] and name not in usage:
-                score += 4
-            if c.kind=='pokemon':
-                score += _quality(c,energy)
-            if is_basic:
-                score += max(0,5-basics)*1.5
-                if not basics:
-                    score += 25
-                if preferred == 1:
-                    score += 1.5
-            score += mode.get(c.effect,0)
-            if c.kind != 'pokemon' and usage[name]:
-                score -= 2
-            if c.kind == 'pokemon' and cid not in template and name not in want and basics >= 5:
-                score -= (4 if preferred==1 else 8)
-            ranked.append((score,cid))
-        if not ranked:
-            return None
-        _,cid=min(ranked,key=lambda item:(-item[0],item[1]))
-        c=get(cid)[0]
-        cards[cid]=cards.get(cid,0)+1
-        usage[c.name.casefold()]+=1
-        if c.kind=='pokemon' and c.stage==0:
-            basics+=1
-    try:
-        validate_deck([get(cid)[0] for cid,n in cards.items() for _ in range(n)], energy)
-    except RuleError:
-        return None
-    return cards
-
-
 def _recipes(candidate_decks):
     if isinstance(candidate_decks, Mapping):
-        if 'cards' in candidate_decks:
-            return [candidate_decks]
-        return list(candidate_decks.values())
+        return [candidate_decks] if 'cards' in candidate_decks else list(candidate_decks.values())
     return list(candidate_decks or ())
 
 
+def _basics(cards, get):
+    return [get(cid)[0] for cid, n in cards.items() for _ in range(n)
+            if get(cid)[0].kind == 'pokemon' and get(cid)[0].stage == 0]
+
+
+def _can_pay(card, energy):
+    return any(set(a.cost) <= {*energy, 'colorless'} for a in card.attacks)
+
+
+def _legal(cards, energy, get, *, complete=True):
+    if any(q > 2 for q in _names(cards,get).values()):
+        return False
+    if not complete:
+        return sum(cards.values()) <= 20
+    try:
+        validate_deck([get(cid)[0] for cid,n in sorted(cards.items()) for _ in range(n)], energy)
+    except RuleError:
+        return False
+    return True
+
+
+def _line_requirements(cards, get, line, *, use_candy=False):
+    """Immediate parents and the basic below them, limited to legal name counts."""
+    parents = Counter()
+    for cid,n in cards.items():
+        card = get(cid)[0]
+        if card.kind == 'pokemon' and card.stage and card.evolves_from:
+            parent = card.evolves_from.casefold()
+            ancestor = line.get(parent) if card.stage == 2 else None
+            if not (ancestor and use_candy):
+                parents[parent] += n
+            if ancestor and ancestor.casefold() != parent:
+                parents[ancestor.casefold()] += n
+    return {name:min(2,n) for name,n in parents.items()}
+
+
+def _structure(cards, energy, get, line, fixed):
+    names = _names(cards,get)
+    if any(cards.get(cid,0)<q for cid,q in fixed.items()) or not _legal(cards,energy,get):
+        return False
+    mons = [get(cid)[0] for cid in cards if get(cid)[0].kind == 'pokemon']
+    candy = any(get(cid)[0].effect == 'rare_candy' for cid in cards)
+    if any(names[name]<n for name,n in _line_requirements(fixed,get,line,use_candy=candy).items()):
+        return False
+    if candy and not any(c.stage == 2 for c in mons) and not any(get(cid)[0].effect=='rare_candy' for cid in fixed):
+        return False
+    reachable = {c.name.casefold() for c in mons if c.stage==0} | {
+        get(cid)[0].name.casefold() for cid in cards if get(cid)[0].effect=='fossil'}
+    for c in sorted(mons,key=lambda c:c.stage):
+        if not c.stage or not c.evolves_from:
+            continue
+        parent = c.evolves_from.casefold()
+        ancestor = line.get(parent)
+        if parent not in reachable and not (c.stage==2 and candy and ancestor and ancestor.casefold() in reachable):
+            return False
+        reachable.add(c.name.casefold())
+    return True
+
+
+def _adapt_reference(fixed, template, get):
+    """Only substitute another print if all engine properties match."""
+    cards = dict(template)
+    for cid,n in fixed.items():
+        need = n - cards.get(cid,0)
+        if need <= 0:
+            continue
+        card = get(cid)[0]
+        for old in sorted(template):
+            if old in fixed or replace(get(old)[0],id=cid) != card:
+                continue
+            swap = min(need,cards.get(old,0))
+            if not swap:
+                continue
+            cards[old] -= swap
+            if not cards[old]:
+                del cards[old]
+            cards[cid] = cards.get(cid,0) + swap
+            need -= swap
+            if not need:
+                break
+        if need:
+            return None
+    return cards
+
+
+def _trainer_weight(c, mons, energy, weights):
+    effect = c.effect
+    if effect == 'rare_candy' and not any(m.stage == 2 for m in mons):
+        return None
+    if effect in ('misty','irida') and ('water' not in energy or not any(m.has_type('water') for m in mons)):
+        return None
+    if effect == 'eevee_bag' and not any(m.evolves_from.casefold() == 'eevee' for m in mons):
+        return None
+    if effect == 'elemental_switch' and not (set(energy) & {'fire','water','lightning'}):
+        return None
+    if effect == 'lisia' and not any(m.stage==0 and m.hp<=50 for m in mons):
+        return None
+    return weights.get(effect,_COMMON.get(effect))
+
+
+def _fill(fixed, energy, get, species, line, basics, trainers, weights, variation):
+    cards = dict(fixed)
+    candy_in_draft = any(get(cid)[0].effect=='rare_candy' for cid in fixed)
+    required = _line_requirements(fixed,get,line,use_candy=candy_in_draft)
+    natural = _line_requirements(fixed,get,line)
+    if not candy_in_draft and (sum(fixed.values())+sum(max(0,n-_names(fixed,get)[name]) for name,n in natural.items()))>20:
+        # A near-complete draft can sometimes still fit the Basic + Rare Candy.
+        candy = next((c for c in trainers if c.effect=='rare_candy'),None)
+        if candy and required != _line_requirements(fixed,get,line,use_candy=True) and sum(fixed.values())<20:
+            cards[candy.id]=1
+            required = _line_requirements(fixed,get,line,use_candy=True)
+    used = _names(cards,get)
+    # Resolve the chosen line before spending slots elsewhere. Vary the
+    # predecessor's moves/ability, not just its alternate art.
+    for name,n in sorted(required.items()):
+        picks = species.get(name, ())
+        if not picks and used[name] < n:
+            return None
+        for i in range(max(0,n-used[name])):
+            cid = picks[(variation + (i if variation == 3 else 0)) % len(picks)]
+            cards[cid] = cards.get(cid,0) + 1
+            used[name] += 1
+    if not _legal(cards,energy,get,complete=False):
+        return None
+    linked = _basics(cards,get)
+    core_mons = [get(cid)[0] for cid in fixed if get(cid)[0].kind=='pokemon']
+    # In Pocket a big pile of Basics competes with the intended opener and
+    # Poké Ball. A second attacker is a package, not filler in every list.
+    if len(linked) < 5 and variation >= 4 and core_mons:
+        allowed = [m for m in basics if m.name.casefold() not in used]
+        if allowed and sum(cards.values()) < 19:
+            pivot = allowed[(variation-4) % len(allowed)]
+            cards[pivot.id] = 1
+            used[pivot.name.casefold()] = 1
+    linked = _basics(cards,get)
+    minimum = 1 if core_mons else 3
+    while len(linked) < minimum and sum(cards.values()) < 20:
+        pivot = next((m for m in basics if used[m.name.casefold()] < 2),None)
+        if pivot is None:
+            return None
+        cards[pivot.id] = cards.get(pivot.id,0)+1
+        used[pivot.name.casefold()]+=1
+        linked.append(pivot)
+    mons = [get(cid)[0] for cid in cards if get(cid)[0].kind=='pokemon']
+    while sum(cards.values()) < 20:
+        scores = []
+        for c in trainers:
+            q = used[c.name.casefold()]
+            priority = _trainer_weight(c,mons,energy,weights)
+            if q >= 2 or priority is None:
+                continue
+            if c.effect in ('dawn_move_energy','elemental_switch') and len(linked)<2:
+                continue
+            # Search/draw are the rare effects where the second copy deserves
+            # nearly as much as the first. Live under the supporter turn cap.
+            penalty = 1 if c.effect in ('pokeball','research','rare_candy') else (3.5 if c.kind=='supporter' else 2.5)
+            if c.kind == 'supporter':
+                priority -= max(0,sum(n for cid,n in cards.items() if get(cid)[0].kind=='supporter')-6)
+            scores.append((priority-q*penalty,c.id))
+        if not scores:
+            return None
+        cid = min(scores,key=lambda x:(-x[0],x[1]))[1]
+        cards[cid] = cards.get(cid,0)+1
+        used[get(cid)[0].name.casefold()]+=1
+    return cards if _structure(cards,energy,get,line,fixed) else None
+
+
+def _opening_score(m, focal):
+    breadth = (.43*m['damage_by_turn_2']+.22*m['damage_by_turn_3']+
+               .19*m['bench_by_turn_2']+.16*m['attack_by_turn_2'])
+    if not focal:
+        return breadth
+    return (.38*m['focus_play_by_turn_2'] + .20*m['focus_play_by_turn_3'] +
+            .22*m['focus_attack_by_turn_3'] + .12*m['focus_snowy_by_turn_3'] + .08*breadth)
+
+
+def _compatible_reference(rec, get, energy=None):
+    if not isinstance(rec,Mapping) or not isinstance(rec.get('cards'),Mapping):
+        return None
+    if rec.get('simulation_blocked_reason') or rec.get('release_stage')=='catalog_only':
+        return None
+    try:
+        cards = _shape(rec['cards'])
+        zone = _energy_tuple(rec.get('energy_types'))
+        if (sum(cards.values())!=20 or not _energy_valid(zone)
+                or energy is not None and set(zone)!=set(energy)
+                or not all(get(cid)[0] for cid in cards)
+                or not _legal(cards,zone,get)):
+            return None
+        return cards
+    except (ValueError, TypeError, RuleError):
+        return None
+
+
+def _screen(cards, energy, rivals, line, get, seed):
+    from batch_runner import run_technical_batch
+    deck = [get(cid)[0] for cid,n in sorted(cards.items()) for _ in range(n)]
+    rows = []
+    for index,(label,other,zone) in enumerate(rivals):
+        if dict(cards) == dict(other) and set(energy)==set(zone):
+            # No mirror scores: skip this candidate's whole comparable screen.
+            return None
+        right = [get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)]
+        report = run_technical_batch(deck,right,energy,zone,line_map=line,games=_SCREEN_GAMES,
+            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False)
+        if report['completed']!=_SCREEN_GAMES or report['failed']:
+            return None
+        rows.append(dict(name=label,wins=report['outcomes']['left'],losses=report['outcomes']['right'],
+                         draws=report['outcomes']['draw'],played=_SCREEN_GAMES))
+    if not rows:
+        return None
+    games = _SCREEN_GAMES*len(rows)
+    wins = sum(r['wins'] for r in rows)
+    return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':_SCREEN_GAMES}
+
+
 def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=(),
-                       trials=128, seed=42, limit=3):
-    """Return up to three exact-ID, add-only legal 20-card technical candidates."""
+                       screen_opponents=(), trials=128, seed=42, limit=3, focus_ids=None):
+    """Add only; prioritize a working central line, then use real audited duels."""
     _check_trials(trials,seed)
     if type(limit) is not int or not 1 <= limit <= 3:
         raise ValueError('Selecione de 1 a 3 opções.')
     fixed = _shape(counts)
     energy = _energy_tuple(energy_types)
-    catalog, raw=_indexes(core,gameplay)
+    catalog, raw = _indexes(core,gameplay)
     get = _compiler(catalog,raw)
     _,hard,static = _static(fixed,energy,get,catalog)
     if hard or static['cards_total']>=20:
         return []
+    requested_mons = [get(cid)[0] for cid in sorted(fixed) if get(cid)[0].kind=='pokemon']
+    # Evolved cards (when selected) are the default goal; otherwise a pinned
+    # Eevee opening would count as "Glaceon is ready". Users can override it.
+    has_evolution = any(c.stage > 0 for c in requested_mons)
+    focus = tuple(c.id for c in requested_mons
+                  if (not has_evolution or c.stage > 0)) if focus_ids is None else tuple(
+                      c.id for c in requested_mons if c.id in focus_ids)
     known = [c for cid in sorted(catalog) for c in [get(cid)[0]] if c]
-    if not any(c.kind=='pokemon' and c.stage==0 for c in known):
-        return []
-    species=defaultdict(list)
-    for c in sorted(known,key=lambda c:(-_quality(c,energy),c.id)):
-        species[c.name.casefold()].append(c.id)
-    line=evolution_line_map(list(raw.values()))
-    fixed_names = _names(fixed,get)
-    opts=[]
+    species = defaultdict(list)
+    distinct = set()
+    # Search alternative moves/abilities, not multiple indistinguishable arts.
+    for c in sorted(known,key=lambda c:(-(_quality(c,energy)
+                 + 3*(c.ability in ('boosted_evolution','quick_growth'))
+                 + 2*any(a.effect=='search_eevee_evolution' for a in c.attacks)),c.id)):
+        key = replace(c,id='')
+        if key not in distinct:
+            species[c.name.casefold()].append(c.id)
+            distinct.add(key)
+    line = evolution_line_map(list(raw.values()))
+    trainers = [get(ids[0])[0] for ids in species.values() if get(ids[0])[0].effect in
+                _COMMON.keys() | set().union(*(w.keys() for _,w in _MODES))]
+    basics = [c for c in known if c.kind=='pokemon' and c.stage==0 and _can_pay(c,energy)
+              and (c.element in (*energy,'colorless') or c.second_type in energy)
+              and c.id == species[c.name.casefold()][0]]
+    # Favor useful single-point starters with a meaningful attack, survivability
+    # or a strong Water synergy, not free 10 damage as a goal in itself.
+    basics.sort(key=lambda c:(-( _quality(c,energy)+ c.hp/30 + (1 if c.points==1 else 0)
+                 + (3 if c.ability in ('legendary_pulse','space_rift','wash_out') else 0)
+                 - (5 if c.hp<=40 else 0) ),c.id))
+    candidates = {}
+    def add(cards, name, origin, reference=False):
+        if not cards or not _structure(cards,energy,get,line,fixed):
+            return
+        sig = tuple(sorted(cards.items()))
+        if sig not in candidates:
+            candidates[sig] = (cards,name,origin,reference)
+    refs = []
     for rec in _recipes(candidate_decks):
-        if not isinstance(rec,Mapping) or not isinstance(rec.get('cards'),Mapping):
+        template = _compatible_reference(rec,get,energy)
+        if not template or not fixed:
             continue
-        template={cid:n for cid,n in rec['cards'].items()
-                  if isinstance(cid,str) and type(n) is int and 1<=n<=2 and get(cid)[0]}
-        overlap=sum(min(n,template.get(cid,0)) for cid,n in fixed.items())
-        family=sum(get(cid)[0].name.casefold() in fixed_names for cid in template)
-        if template:
-            same = set(rec.get('energy_types') or ())==set(energy)
-            opts.append((3*overlap+family+4*same,str(rec.get('name','Lista de referência')),template))
-    opts.sort(key=lambda x:(-x[0],x[1],sorted(x[2].items())))
-    # Use a small and transparent fallback pool plus archetype recipes. To avoid
-    # flooding candidates with alternate art, take one best exact ID per name
-    # here; a user-picked ID and template prints remain untouched.
-    baseline = [cid for cid in _BASES if get(cid)[0]]
-    unique_basic = [grp[0] for name,grp in species.items()
-                    if get(grp[0])[0].kind=='pokemon' and get(grp[0])[0].stage==0]
-    ranked_basic = sorted(unique_basic,key=lambda cid:(-_quality(get(cid)[0],energy),cid))
-    for card in known:
-        if card.kind=='pokemon' or card.id in baseline or card.effect == 'fossil':
-            continue
-        if card.effect in ('pokeball','research','pokemon_communication','rare_candy','potion','x_speed','leaf','switch','field_blower'):
-            if card.id == species[card.name.casefold()][0]:
-                baseline.append(card.id)
-    general = list(dict.fromkeys(baseline+ranked_basic[:24]))
-    evaluated = []
-    seen = set()
-    selected_templates = opts[:3]
-    templates = [('Ajuste de composição', {})]
-    templates.extend((name,deck) for _,name,deck in selected_templates)
-    for origin,template in templates:
-        for i,(name, weights) in enumerate(_MODES):
-            drafted=_finish(fixed,template,general,weights,i,get,energy,species,line)
-            if not drafted:
-                continue
-            sig=tuple(sorted(drafted.items()))
-            if sig in seen:
-                continue
-            seen.add(sig)
-            additions={cid:n-fixed.get(cid,0) for cid,n in sorted(drafted.items()) if n>fixed.get(cid,0)}
-            diagnosis=_report(drafted,energy,catalog,get,raw,min(trials,32),seed,line)
-            m=diagnosis['metrics']
-            if not m.get('completed') or m['failed']:
-                continue
-            score=_opening_score(m)
-            evaluated.append((score,name,origin,drafted,additions,diagnosis))
-    results = []
-    remaining=sorted(evaluated,key=lambda item:(-item[0],item[1],item[2],sorted(item[3].items())))
-    selected=[]
-    while remaining and len(selected)<limit:
-        # Prefer recipe diversity only among similar-quality options.
-        def ranked(item):
-            option_set=set(item[4])
-            overlap=max((len(option_set & set(prev[4]))/len(option_set | set(prev[4]))
-                         for prev in selected),default=0)
-            return item[0]-.08*overlap
-        selected.append(remaining.pop(max(range(len(remaining)),key=lambda j:ranked(remaining[j]))))
-    for _,name,origin,drafted,added,_ in selected:
-        diagnosis=_report(drafted,energy,catalog,get,raw,trials,seed,line)
-        m=diagnosis['metrics']
+        fit = _adapt_reference(fixed,template,get)
+        if fit:
+            refs.append((str(rec.get('name','Lista de referência')),fit))
+    # Compare up to four actual compatible references, not random same-color lists.
+    for title, cards in refs[:4]:
+        add(cards,'Base da biblioteca',title,True)
+        mons = [get(cid)[0] for cid in cards if get(cid)[0].kind=='pokemon']
+        # Small coherent flex packages. Keep the Pokémon line intact; one
+        # variant may instead replace its full Basic print with a legal one.
+        for _,weights in _MODES:
+            variant = dict(cards)
+            pool = sorted(trainers,key=lambda c:(-(_trainer_weight(c,mons,energy,weights) or 0),c.id))
+            for c in pool:
+                target = _trainer_weight(c,mons,energy,weights)
+                used = _names(variant,get)
+                if c.effect in ('pokeball','research','misty','eevee_bag','irida','giant_cape') and target and used[c.name.casefold()]<2:
+                    donors = []
+                    for cid,n in variant.items():
+                        old=get(cid)[0]
+                        if n<=fixed.get(cid,0) or old.kind=='pokemon' or old.effect in ('fossil','rare_candy','pokeball','research',c.effect):
+                            continue
+                        level = _trainer_weight(old,mons,energy,weights) or 0
+                        if target>=level+3:
+                            donors.append((level,cid))
+                    if donors:
+                        _,cid = min(donors)
+                        variant[cid]-=1
+                        if not variant[cid]:
+                            del variant[cid]
+                        variant[c.id]=variant.get(c.id,0)+1
+                        if sum(abs(variant.get(k,0)-cards.get(k,0)) for k in set(variant)|set(cards))>=6:
+                            break
+            add(variant,'Ajuste da referência',title,True)
+    for i in range(12):
+        title, weights = _MODES[i%len(_MODES)]
+        add(_fill(fixed,energy,get,species,line,basics,trainers,weights,i),title,'Construída ao redor das escolhas')
+        if i < 3:
+            title, weights = _MODES[1]
+            add(_fill(fixed,energy,get,species,line,basics,trainers,weights,i),title,
+                'Construída ao redor das escolhas')
+    preliminary=[]
+    for cards,name,origin,reference in candidates.values():
+        diag=_report(cards,energy,catalog,get,raw,min(trials,64),seed,line,focus)
+        m=diag['metrics']
+        if m.get('completed') and not m['failed']:
+            preliminary.append((_opening_score(m,focus),reference,name,origin,cards))
+    preliminary.sort(key=lambda x:(-x[0],not x[1],x[2],x[3],sorted(x[4].items())))
+    pool=preliminary[:_SCREEN_CANDIDATES]
+    # Always retain an actual reference for comparison if it is available.
+    ref = next((row for row in preliminary if row[2]=='Base da biblioteca'),None)
+    if ref and ref not in pool:
+        pool[-1]=ref
+    rivals=[]
+    for rec in _recipes(screen_opponents)[:3]:
+        ready = _compatible_reference(rec,get)
+        if ready:
+            rivals.append((str(rec.get('name','Adversário')),ready,_energy_tuple(rec.get('energy_types'))))
+    tested=[]
+    for _,reference,name,origin,cards in pool:
+        try:
+            screen = _screen(cards,energy,rivals,line,get,seed) if rivals else None
+        except _HANDLERS:
+            screen = None
+        # With a screen configured, a missing/incompatible result never
+        # outranks a measured candidate.
+        tested.append((screen,reference,name,origin,cards))
+    # Refine opening estimates on only the five plausible finalists; validate
+    # the displayed options with the user's exact count and seed.
+    approx={tuple(sorted(row[4].items())):row[0] for row in pool}
+    tested.sort(key=lambda x:(x[0] is None,-(x[0] or {}).get('rate',0),
+                             -approx[tuple(sorted(x[4].items()))],not x[1],x[2]))
+    results=[]
+    for screen,reference,name,origin,cards in tested[:max(limit,5)]:
+        diag=_report(cards,energy,catalog,get,raw,trials,seed,line,focus)
+        m=diag['metrics']
         if not m.get('completed') or m['failed']:
             continue
-        results.append({'name':name,'cards':drafted,'added':added,'energy_types':list(energy),
-            'diagnosis':diagnosis,'score':_opening_score(m),
-            'rationale':f'{origin}. Preserva as cartas e a Zona escolhidas. '
-                        f'{m["damage_by_turn_2"]:.0%} causaram dano e {m["bench_by_turn_2"]:.0%} '
-                        'baixaram uma reserva até o segundo turno no ensaio sem pressão.'})
-    results.sort(key=lambda item:-item['score'])
-    repeated=Counter(option['name'] for option in results)
-    for index, option in enumerate(results,1):
-        if repeated[option['name']] > 1:
-            option['name'] = f'{option["name"]} ({index})'
-    return results
+        added={cid:n-fixed.get(cid,0) for cid,n in sorted(cards.items()) if n>fixed.get(cid,0)}
+        name_focus = ', '.join(diag['focus_names'])
+        text = f'{origin}. Preserva as cartas e a Zona escolhidas.'
+        if name_focus:
+            text += f' {name_focus} em jogo até o 3º turno: {m["focus_play_by_turn_3"]:.0%}.'
+        roles = _describe_additions(cards, added, focus, get)
+        if screen:
+            worst = min(screen['rivals'],key=lambda r:r['wins']/r['played'])
+            if worst['wins']/worst['played'] <= .25:
+                diag['advice'].insert(0,f'Atenção contra {worst["name"]}: {worst["wins"]}/{worst["played"]} vitórias na triagem.')
+            if screen['rate'] < .35:
+                diag['advice'].insert(0,'Desempenho baixo contra os rivais deste teste. É uma hipótese, não uma lista recomendada para competir.')
+            elif screen['rate'] < .50:
+                diag['advice'].insert(0,'Perdeu mais da metade contra estes rivais. Confirme em uma série maior antes de adotar.')
+        elif rivals:
+            diag['advice'].insert(0,'Triagem comparável não concluída para esta lista. Não há evidência contra os rivais selecionados.')
+        results.append(dict(name=name,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
+                             score=_opening_score(m,focus),screen=screen,rationale=text,roles=roles))
+    # A one-game gap in a small sample is not decisive; use the measured
+    # central plan inside small win-rate bands, never the generic chip alone.
+    results.sort(key=lambda x:(x['screen'] is None,
+        -((x['screen']['wins']//2) if x['screen'] else 0),-x['score'],
+        -(x['screen']['wins'] if x['screen'] else 0),x['name']))
+    output = results[:limit]
+    repeated = Counter(o['name'] for o in output)
+    for option in output:
+        if repeated[option['name']]>1:
+            starters = ', '.join(sorted({m.name for m in _basics(option['cards'],get)}))
+            option['name'] += f' · {starters}' if starters else ''
+    return output
 
 
-def _opening_score(m):
-    return .43*m['damage_by_turn_2']+.22*m['damage_by_turn_3']+.19*m['bench_by_turn_2']+.16*m['attack_by_turn_2']
+def _describe_additions(cards, added, focus, get):
+    focus_cards = [get(cid)[0] for cid in focus]
+    roles = []
+    for name in sorted({c.evolves_from for c in focus_cards if c.evolves_from}):
+        matches = [(get(cid)[0],q) for cid,q in cards.items() if get(cid)[0].name.casefold()==name.casefold()]
+        if matches:
+            names = ', '.join(f'{q}× {c.name} {c.id.upper()}' for c,q in matches)
+            roles.append(f'Linha central: {names} para evoluir o Pokémon em foco.')
+    means = {
+        'misty':'acelera Água quando acerta as moedas; não garante Energia',
+        'eevee_bag':'reforça o ataque ou cura as evoluções de Eevee',
+        'pokemon_communication':'troca um Pokémon da mão por outro aleatório do baralho',
+        'rare_candy':'pula o Estágio 1 quando a linha evolutiva permite',
+        'irida':'cura Pokémon com Energia de Água anexada',
+        'red_supporter':'aumenta o dano contra o Ativo ex',
+        'giant_cape':'aumenta o PS do Pokémon equipado',
+    }
+    for cid,q in sorted(added.items(),key=lambda pair:(-pair[1],pair[0])):
+        c=get(cid)[0]
+        if c.effect in means:
+            roles.append(f'{q}× {c.name}: {means[c.effect]}.')
+    return roles[:5]
 
 
 def validate_option_against(option, opponent, core, gameplay, *, games=16, seed=42):
