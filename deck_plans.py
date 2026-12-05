@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from battle_engine import RuleAgent
 from gameplay_catalog import evolution_line_map
+from strategic_cards import profile
 from deck_lab import (
     _COMMON, _HANDLERS, _OpeningBattle, _TRAINING_DECK, _can_pay, _check_trials,
     _compatible_reference, _compiler, _describe_additions, _energy_tuple, _fill,
@@ -21,7 +22,7 @@ _PLAN_SAMPLE = 48
 _MATCHUP_SAMPLE = 48
 _MATCHUP_SHORTLIST = 8
 _ATTACK_GIFTS = {
-    'zone_water_to_two_bench', 'psy_turbo_one_psychic',
+    'zone_water_to_two_bench', 'zone_psychic_to_two_bench', 'psy_turbo_one_psychic',
     'energizer_wheel', 'fantasia_force',
 }
 _ENERGY_ABILITIES = {
@@ -243,22 +244,17 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             support=[({c.id:1},(c.id,)) for c in alts[:8]]
         else:
             gifts=[c for c in known if c.kind=='pokemon' and c.name.casefold() not in linked
-                   and (any(a.effect in _ATTACK_GIFTS and set(a.cost)<={*energy,'colorless'} for a in c.attacks)
-                        or c.ability in _ENERGY_ABILITIES and (c.element in energy or c.second_type in energy))]
+                   and 'energy_team' in profile(c,energy,focused,focused)['roles']]
             dedup={}
             for c in sorted(gifts,key=lambda c:(c.stage,-c.hp,c.id)):
                 dedup.setdefault(c.name.casefold(),c)
-            if not themed:
-                support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:5]]
-                if 'water' in energy and any(c.has_type('water') for c in focused):
-                    support.append(({'a1-220':2},('a1-220',)))
-                if 'lightning' in energy and any(c.has_type('lightning') for c in focused):
-                    tech=next((c.id for c in trainers if c.effect=='electric_generator'),None)
-                    if tech:
-                        support.append(({tech:2},(tech,)))
-                intrinsic=tuple(c.id for c in focused if c.ability in _ENERGY_ABILITIES)
-                if intrinsic:
-                    support.append(({},intrinsic))
+            # Generic support is considered even when a themed seed exists.
+            support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:5]]
+            for c in trainers:
+                if 'energy_team' in profile(c,energy,focused,focused)['roles'] and c.effect in ('misty','electric_generator'):
+                    if not any(c.id in p for p,_ in support): support.append(({c.id:2},(c.id,)))
+            intrinsic=tuple(c.id for c in focused if 'energy_self' in profile(c,energy,focused,focused)['roles'])
+            if intrinsic: support.append(({},intrinsic))
         for package,role in support:
             pins=_forced(fixed,package,get,energy)
             if pins is None:

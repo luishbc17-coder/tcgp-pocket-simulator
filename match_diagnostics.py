@@ -14,7 +14,7 @@ ISSUES = {
     'focus_absent': ('Nenhum Pokémon em foco entrou em jogo', 'Testar busca, linha evolutiva e quantidade de cópias.'),
     'focus_late': ('Alcançou 3º turno próprio sem foco em jogo até o fim dele', 'Testar consistência e velocidade da evolução.'),
     'focus_no_attack': ('Foco entrou em jogo, mas não resolveu ataque', 'Testar energização, recuo, proteção ou atacante secundário.'),
-    'empty_board': ('Partida terminou sem Pokémon no campo', 'Testar reservas e sobrevivência.'),
+    'empty_board': ('Partida terminou sem Pokémon no campo', 'Desfecho terminal; investigar os turnos anteriores, não tratar como causa.'),
     'unused_zone': ('Encerrou turno sem utilizar Energia disponível da Zona', 'Revisar alvos e decisões de anexação; pode ser intencional.'),
     'coin_block': ('Tentativa de ataque bloqueada por moeda de condição/restrição', 'Testar meios de contornar condições; verificar variância.'),
 }
@@ -139,8 +139,8 @@ class MatchDiagnostics:
             delta = lr-wr if lr is not None and wr is not None else None
             issues.append(dict(key=key,label=label,loss_games=a,win_games=b,draw_games=self.groups['draw'][key],
                 loss_rate=lr,win_rate=wr,excess_loss_rate=delta,hypothesis=suggestion,
-                exploratory=True, sufficient_groups=wins>=20 and losses>=20))
-        issues.sort(key=lambda r:(-(r['excess_loss_rate'] if r['excess_loss_rate'] is not None else -2),-r['loss_games'],r['key']))
+                exploratory=True, terminal=(key=='empty_board'), sufficient_groups=wins>=20 and losses>=20))
+        issues.sort(key=lambda r:(r['key']=='empty_board',-(r['excess_loss_rate'] if r['excess_loss_rate'] is not None else -2),-r['loss_games'],r['key']))
         return {'schema':1,'focus_ids':list(self.focus),'groups':{k:dict(v) for k,v in self.groups.items()},
                 'turn_counts':{k:dict(v) for k,v in self.turns.items()},'issues':issues,
                 'first_attack_own_turn':{k:dict(v) for k,v in self.first_attacks.items()},

@@ -11,6 +11,7 @@ from collections.abc import Mapping
 
 from battle_engine import Attack, Battle, Card, RuleAgent, RuleError, UnsupportedEffect, validate_deck
 from gameplay_catalog import compile_card, evolution_line_map
+from strategic_cards import TRAINERS, profile
 from matchup_compatibility import VALID_ENERGIES
 
 MAX_OPENING_TRIALS = 1024
@@ -444,6 +445,8 @@ def _adapt_reference(fixed, template, get):
 
 def _trainer_weight(c, mons, energy, weights):
     effect = c.effect
+    if effect in TRAINERS and not profile(c,energy,mons)['roles']:
+        return None
     if effect == 'rare_candy' and not any(m.stage == 2 for m in mons):
         return None
     if effect in ('misty','irida') and ('water' not in energy or not any(m.has_type('water') for m in mons)):

@@ -1,7 +1,8 @@
 """Bounded, reproducible refinement of an already diagnosed Montador option."""
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
+from strategic_cards import profile, diagnostic_priorities, usage_by_card
 
 from deck_lab import (
     _HANDLERS, _compatible_reference, _compiler, _energy_tuple, _indexes,
@@ -83,8 +84,8 @@ def _basic_score(card, zone):
 
 
 def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
-                  seed=42, trials=128, excluded=()):
-    """Try up to two flexible swaps, then check a finalist on fresh paired samples."""
+                  seed=42, trials=128, excluded=(), battle_games=128):
+    """Explore contextual single swaps and structural packages; validate a finalist on fresh seeds."""
     base = _shape(option['cards'])
     user = _shape(draft)
     zone = _energy_tuple(option['energy_types'])
@@ -95,14 +96,14 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
     stage_one = any(c.kind=='pokemon' and c.stage==1 for c in
                     (get(cid)[0] for cid in base) if c)
     fixed = dict(user)
-    for cid in (*focus, *option.get('plan_cards', ())):
+    for cid in focus:
         if cid in base:
-            fixed[cid] = base[cid]
-    if (_static(base,zone,get,catalog)[1] or set(fixed)-set(base)
+            fixed[cid] = max(fixed.get(cid,0),base[cid])
+    if (_static(base,zone,get,catalog)[1] or any(base.get(cid,0)<n for cid,n in fixed.items())
             or not _structure(base,zone,get,line,fixed)):
         return {'reason':'Esta lista não pôde ser refinada sem alterar o núcleo escolhido.'}
     rivals=[]
-    for entry in opponents:
+    for entry in sorted(opponents,key=lambda entry: str(entry.get("name","Adversário"))!=priority):
         ready=_compatible_reference(entry,get)
         other_zone=_energy_tuple(entry.get('energy_types'))
         if ready and not (base==ready and set(zone)==set(other_zone)):
@@ -113,44 +114,57 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
     signalled = diagnosis_targets(option['diagnosis'],option.get('screen'),priority)
     target = next((t for t in signalled if t!='matchup' or any(r[0]==priority for r in rivals)),None)
     target = target or ('matchup' if any(r[0]==priority for r in rivals) else 'damage')
-    base_names=_names(base,get)
+    role_weights,evidence=diagnostic_priorities(option.get('screen'),priority,signalled)
+    usage=usage_by_card(option.get('screen'),priority)
     mons=[get(cid)[0] for cid in base if get(cid)[0].kind=='pokemon']
-    parents=_line_requirements(base,get,line,
-        use_candy=any(get(cid)[0].effect=='rare_candy' for cid in base))
-    slots=[cid for cid,n in sorted(base.items()) if n>fixed.get(cid,0)
-           and get(cid)[0].kind!='pokemon' and get(cid)[0].effect!='fossil']
-    # Preserve openers and evolutionary packages. Let the search experiment
-    # with expendable Trainers and add missing Basic copies or a quick pivot.
+    focused=[get(cid)[0] for cid in focus if cid in base]
+    known=[c for cid in sorted(catalog) for c in [get(cid)[0]] if c]
+    species=defaultdict(list)
+    for c in known:
+        if c.kind=='pokemon' or c.effect=='fossil': species[c.name.casefold()].append(c)
+    def info(c): return profile(c,zone,mons,focused)
+    def candidate_role(c):
+        roles=info(c)['roles']
+        # A support Pokémon must not disappear into the generic tempo bucket.
+        return next((r for r in ('energy_team','transfer','energy_self','recovery_energy') if r in roles),
+                    next((r for r in role_weights if r in roles),next(iter(roles),'other')))
+    def relevance(c):
+        p=info(c)
+        return sum(role_weights.get(r,0) for r in p['roles']) + .06*p['score']
+    free=[cid for cid,n in base.items() if n>fixed.get(cid,0)]
+    def removal_rank(cid):
+        c=get(cid)[0]
+        # Low use only informs exploration, never proves a card is bad.
+        return relevance(c)+.35*usage.get(cid,.5)+(.20 if c.kind=='pokemon' else 0)
+    slots=sorted(free,key=lambda cid:(removal_rank(cid),cid))
     if not slots:
-        return {'reason':'Não há cartas de Treinador livres para trocar nesta opção.'}
-    allowed={effect:1 for effect in _EFFECTS}
-    groups={}
-    basic_groups={}
-    for cid in sorted(catalog,key=lambda cid:(cid not in base,cid)):
-        card=get(cid)[0]
-        if not card or base_names[card.name.casefold()]>=2:
-            continue
-        if card.kind=='pokemon' and card.stage==0:
-            score=_basic_score(card,zone)
-            if card.name.casefold() in parents:
-                score=max(score,0)+25
-            if score>=0:
-                prev=basic_groups.get(card.name.casefold())
-                if prev is None or score>prev[0]:
-                    basic_groups[card.name.casefold()] = (score,cid)
-        elif (card.effect in allowed and (card.effect!='elegant_cape' or stage_one)
-              and _trainer_weight(card,mons,zone,allowed) is not None):
-            groups.setdefault(card.effect,cid)
-    basics=[cid for _,cid in sorted(basic_groups.values(),key=lambda row:(-row[0],row[1]))[:9]]
-    trainers=[groups[x] for x in _EFFECTS if x in groups]
-    pool=basics+trainers
+        return {'reason':'Todas as cartas estão fixadas; não há espaço para refinamento.'}
+    base_names=_names(base,get)
+    by_role=defaultdict(list); added_names=set()
+    for c in sorted(known,key=lambda c:(-relevance(c),c.id not in base,c.id)):
+        if not info(c)['roles'] or base_names[c.name.casefold()]>=2: continue
+        # Preserve diversity across effect types, not alternate artwork.
+        k=(c.name.casefold(),c.effect,c.ability,c.attacks)
+        if k in added_names: continue
+        added_names.add(k)
+        for r in info(c)['roles']: by_role[r].append(c)
+    pool={}
+    for role in dict.fromkeys([*role_weights,'energy_team','transfer','tempo','survival','draw','search','mobility','heal','control']):
+        group=by_role[role]
+        representatives=group[:3]+[c for c in group if c.kind!='pokemon'][:2]
+        if role=='energy_team': representatives += [c for c in group if c.kind=='pokemon' and c.stage>0][:2]
+        for c in representatives: pool[c.id]=c
+    # Reserve explicit head-to-head alternatives for common strategic effects.
+    for effect in ('copycat','iono','giant_cape','elegant_cape','misty','dawn_move_energy','elemental_switch'):
+        c=next((c for c in known if c.effect==effect and info(c)['roles'] and base_names[c.name.casefold()]<2),None)
+        if c: pool[c.id]=c
     exclude={_deck_key(other) for other in excluded}
     seen={_deck_key(base)}
     def variant(pairs):
         counts=Counter(base)
         for out,inc in pairs:
-            counts[out]-=1
-            counts[inc]+=1
+            counts[out]-=1; counts[inc]+=1
+        if any(n<0 for n in counts.values()): return None
         counts={cid:n for cid,n in counts.items() if n>0}
         sig=_deck_key(counts)
         if (sig in seen or sig in exclude or any(counts==r[1] and set(zone)==set(r[2]) for r in rivals)
@@ -159,6 +173,21 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
         seen.add(sig)
         return counts
 
+    # Build evolutionary packages from exact parent names, with a full line.
+    def package(c):
+        result=[c.id]; parent=c
+        while parent.stage:
+            eligible=[p for p in species.get(parent.evolves_from.casefold(),()) if p.stage==parent.stage-1]
+            if not eligible: return None
+            parent=max(eligible,key=lambda p:(p.id in base,relevance(p),p.id))
+            if not any(get(cid)[0].name.casefold()==parent.name.casefold() for cid in base): result.append(parent.id)
+        return result
+    # Removal multisets include second copies and whole non-pinned lines.
+    removals=[cid for cid in slots[:10] for _ in range(base[cid]-fixed.get(cid,0))]
+    # Include secondary Pokémon even if their usage heuristic is high.
+    for cid in slots:
+        if get(cid)[0].kind=='pokemon' and cid not in removals:
+            removals.extend([cid]*(base[cid]-fixed.get(cid,0)))
     def opening(cards,n,s):
         report=_report(cards,zone,catalog,get,raw,n,s,line,focus)
         m=report['metrics']
@@ -196,71 +225,119 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
             if m:
                 return (opening_rank(m), _deck_key(cards), pairs, cards)
 
-    singles=[]
-    for inc in pool:
-        for out in slots:
-            if out!=inc:
-                tested=evaluate(((out,inc),))
-                if tested:
-                    singles.append(tested)
+    singles=[]; packages=[]; candidate_meta={}
+    def save(pairs, role, destination):
+        tested=evaluate(pairs)
+        if tested:
+            destination.append(tested); candidate_meta[tested[1]]=role
+    # Every proposed role gets a chance, rather than selecting only passive-opening winners.
+    for inc,c in pool.items():
+        if c.kind=='pokemon' and c.stage>0 and len(package(c) or ())!=1: continue
+        role=candidate_role(c)
+        outs=slots[:5]
+        if c.kind=='pokemon': outs=list(dict.fromkeys(outs+[cid for cid in slots if get(cid)[0].kind=='pokemon']))
+        # Explicit same-role substitutions, including capes and hand refresh.
+        if c.kind!='pokemon': outs=list(dict.fromkeys(outs+[cid for cid in slots if set(info(c)['roles'])&set(info(get(cid)[0])['roles'])]))
+        for out in outs[:9]:
+            if out!=inc: save(((out,inc),),role,singles)
     singles.sort(key=lambda r:(-r[0],r[1]))
-    # Include multiple different additions rather than six near-identical swaps.
-    diverse=[]
-    used=set()
+    # Packages can replace secondary Pokémon or add a stage 1/2 line (up to 3 slots).
+    from itertools import combinations
+    for c in [x for x in pool.values() if x.kind=='pokemon']:
+        pack=package(c)
+        if not pack: continue
+        if len(pack)==1 and base.get(c.id,0)==0 and c.stage==0: pack=[c.id,c.id]
+        if len(pack)<2 or len(pack)>3: continue
+        role=candidate_role(c)
+        choices=sorted(set(combinations(removals,len(pack))),key=lambda outs:(-sum(get(cid)[0].kind=='pokemon' for cid in outs),sum(removal_rank(cid) for cid in outs),outs))
+        count=0
+        for outs in choices:
+            if len(set(outs))<len(outs) and any(outs.count(cid)>base[cid]-fixed.get(cid,0) for cid in set(outs)): continue
+            before=len(packages)
+            save(tuple(zip(outs,pack)),role,packages)
+            count+=len(packages)-before
+            if count>=3: break
+    # Combine the best independent single swaps, including different roles.
+    diverse=[]; used=set()
     for row in singles:
         inc=row[2][0][1]
         if inc not in used:
-            used.add(inc)
-            diverse.append(row)
-        if len(diverse)>=8:
-            break
-    doubles=[]
+            used.add(inc); diverse.append(row)
+        if len(diverse)>=6: break
     for i,a in enumerate(diverse):
         for b in diverse[i:]:
-            tested=evaluate(a[2]+b[2])
-            if tested:
-                doubles.append(tested)
-    candidates=sorted(singles+doubles,key=lambda r:(-r[0],len(r[2]),r[1]))
-    shortlist=candidates[:6]
+            save(a[2]+b[2],candidate_meta[a[1]],packages)
+    candidates=sorted(singles+packages,key=lambda r:(-r[0],len(r[2]),r[1]))
+    shortlist=[]; roles=set(); additions=set()
+    def add(row):
+        if row not in shortlist: shortlist.append(row)
+    for desired in ('energy_team','transfer','energy_self','tempo','survival','search','draw'):
+        row=next((x for x in candidates if candidate_meta[x[1]]==desired),None)
+        if row: add(row); roles.add(desired)
+    for row in candidates:
+        if len(shortlist)>=7: break
+        role=candidate_meta[row[1]]
+        if role not in roles: add(row); roles.add(role)
+        if len(shortlist)>=7: break
+    for row in sorted(packages,key=lambda r:(-r[0],r[1])):
+        if any(get(cid)[0].kind=='pokemon' for _,cid in row[2]):
+            ids=tuple(sorted(cid for _,cid in row[2]))
+            if ids not in additions: add(row); additions.add(ids)
+        if len(shortlist)>=10: break
+    for row in candidates:
+        if len(shortlist)>=14: break
+        add(row)
     if not shortlist:
         return {'reason':'Nenhuma troca válida e distinta preservou suas cartas e a Zona de Energia.'}
-    base_screen=duel(base,24,search_seed) if rivals else None
+    # Search on real matchups, not passive openings. Retain single-swap evidence.
+    search_games=32
+    base_screen=duel(base,search_games,search_seed) if rivals else None
     base_row=_priority_row(base_screen,priority)
-    finalists=[]
+    finalists=[]; experiments=[]
     for score,sig,pairs,cards in shortlist:
-        screen=duel(cards,24,search_seed) if rivals else None
-        if rivals and (not base_screen or not screen):
-            continue
+        screen=duel(cards,search_games,search_seed) if rivals else None
+        if rivals and (not base_screen or not screen): continue
         row=_priority_row(screen,priority)
-        shift=(screen['wins']-base_screen['wins'])/screen['games'] if screen else 0
-        local=(row['wins']-base_row['wins'])/row['played'] if row and base_row else 0
-        if target=='matchup' and not row:
-            continue
-        finalists.append((score+.35*shift+(3 if target=='matchup' else .40)*local,pairs,cards))
+        shift=screen['rate']-base_screen['rate'] if screen else 0
+        local=row['wins']/row['played']-base_row['wins']/base_row['played'] if row and base_row else 0
+        if target=='matchup' and not row: continue
+        rank=(.6*local+.4*shift if target=='matchup' else .65*shift+.35*local) if screen else score
+        experiments.append({'added':dict(Counter(cards)-Counter(base)), 'removed':dict(Counter(base)-Counter(cards)),
+            'role':candidate_meta[sig], 'single_swap':sum((Counter(cards)-Counter(base)).values())==1,
+            'win_delta':shift if screen else None,'priority_delta':local if row else None,
+            'games':screen['games'] if screen else 0,'opening_rank':score})
+        finalists.append((rank,score,pairs,cards))
     if not finalists:
         return {'reason':'As trocas não completaram partidas comparáveis contra os mesmos rivais.'}
-    _,pairs,cards=max(finalists,key=lambda r:r[0])
+    _,_,pairs,cards=max(finalists,key=lambda r:(r[0],r[1]))
 
-    n=max(128,min(int(trials),512))
+    n=max(64,min(int(trials),1024)); n+=n%2
     ma,mb=opening(base,n,check_seed),opening(cards,n,check_seed)
-    sa,sb=(duel(base,64,check_seed),duel(cards,64,check_seed)) if rivals else (None,None)
+    battle_games=max(64,min(512,int(battle_games))); battle_games+=battle_games%2
+    sa,sb=(duel(base,battle_games,check_seed),duel(cards,battle_games,check_seed)) if rivals else (None,None)
     if not ma or not mb or (rivals and (not sa or not sb)):
         return {'reason':'Não foi possível validar as duas listas nas mesmas condições.'}
     a,b=_scores(ma,sa,priority),_scores(mb,sb,priority)
     lead=b[target]-a[target]
     reasons=[]
+    if not rivals:
+        reasons.append('Sem confrontos completos: melhoria de competitividade não validada.')
     if lead < .04999:
         reasons.append('O indicador principal não ganhou pelo menos 5 pontos percentuais na validação.')
     if sa and sb:
         ar=_priority_row(sa,priority); br=_priority_row(sb,priority)
-        if sb['rate'] < sa['rate']-.05 or (ar and br and br['wins']<ar['wins']-3):
+        if sb['rate'] < sa['rate'] or (ar and br and br['wins']<ar['wins']):
             reasons.append('Houve perda de vitórias na simulação de confronto.')
     if focus and (b['focus_damage']<a['focus_damage']-.10 or b['focus_play']<a['focus_play']-.10):
         reasons.append('A linha principal perdeu mais de 10 pontos percentuais em presença ou dano cedo.')
     return {
         'target':target,'diagnosed':signalled,'recommended':not reasons,'cautions':reasons,
         'cards':cards,'energy_types':list(zone),'focus':list(focus),'trials':n,
-        'evaluated':len(candidates),
+        'evaluated':len(candidates),'battle_games':battle_games,'screened':len(experiments),
+        'diagnostic_evidence':evidence,'observed_usage':usage,'role_priorities':role_weights,'experiments':experiments,
+        'added_profiles':{cid:profile(get(cid)[0],zone,[get(x)[0] for x in cards if get(x)[0].kind=='pokemon'],focused) for cid in Counter(cards)-Counter(base)},
+        'search_seed':search_seed,'validation_seed':check_seed,
+        'baseline_cards':base, 'preferred_cards':base if reasons else cards,
         'added':dict(Counter(cards)-Counter(base)), 'removed':dict(Counter(base)-Counter(cards)),
         'before':a,'after':b,'screen_before':sa,'screen_after':sb,
     }
