@@ -182,8 +182,14 @@ def _add_audit_wrappers():
     for name in AuditedBattle.AUDIT_ACTIONS:
         original = getattr(Battle, name)
         def wrapped(self, *args, _action=name, _base=original, **kwargs):
+            observer = getattr(self, 'match_observer', None)
+            token = observer.before(self, _action, args, kwargs) if observer else None
+            if observer and _action == 'attack' and token is not None:
+                observer.attempt_turns.add(token[0])
             result = _base(self, *args, **kwargs)
             self._audit_action(_action)
+            if observer:
+                observer.after(self, _action, token)
             return result
         wrapped.__name__ = name
         setattr(AuditedBattle, name, wrapped)

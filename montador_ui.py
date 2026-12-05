@@ -76,6 +76,44 @@ def _show_report(report):
             st.write('• '+str(note))
 
 
+def _show_match_diagnostics(rows):
+    available = [r for r in rows if r.get('match_diagnostics')]
+    if not available:
+        return
+    with st.expander('Diagnóstico v0.9.16 — partidas completas', expanded=False):
+        st.caption('Compara vitórias e derrotas separadamente. São indícios observacionais, não causas comprovadas. '
+                   'A IA pode influenciar os resultados. Aberturas sem pressão não entram aqui.')
+        for row in available:
+            d=row['match_diagnostics']; groups=d['groups']
+            w=groups['win'].get('games',0); l=groups['loss'].get('games',0); tie=groups['draw'].get('games',0)
+            st.markdown('**'+str(row['name'])+'**')
+            st.caption(f'{w} vitórias · {l} derrotas · {tie} empates; denominadores separados.')
+            if w<20 or l<20:
+                st.caption('Amostra pequena ou desequilibrada: trate diferenças como exploratórias.')
+            issues=d['issues']
+            if issues:
+                st.dataframe([{'Sinal observado':x['label'], 'Derrotas':f'{x["loss_games"]}/{l} ({_rate(x["loss_rate"])})',
+                               'Vitórias':f'{x["win_games"]}/{w} ({_rate(x["win_rate"])})',
+                               'Excesso nas derrotas (p.p.)':None if x['excess_loss_rate'] is None else round(100*x['excess_loss_rate'],1)}
+                              for x in issues], width='stretch',hide_index=True)
+                ranked=[x for x in issues if x['loss_games'] and (x['excess_loss_rate'] is None or x['excess_loss_rate']>0)]
+                if ranked:
+                    st.markdown('**Hipóteses para testar (não trocas validadas)**')
+                    for x in ranked[:3]:
+                        st.write('• '+x['hypothesis'])
+            cards=[]
+            for cid,card in d['trainers'].items():
+                for group,label in [('loss','Derrotas'),('win','Vitórias')]:
+                    v=card['groups'][group]
+                    if v.get('games'):
+                        cards.append({'Carta':card['name'],'ID':cid,'Resultado':label,'Partidas':v['games'],
+                                      'Observada na mão / usada':v.get('seen',0),'Usada':v.get('used',0),
+                                      'Observada sem uso':v.get('seen_unused',0)})
+            if cards:
+                st.dataframe(cards,width='stretch',hide_index=True)
+            st.caption(d['note'])
+
+
 def _show_refinement(result, by_id, *, i, current, draft):
     if result.get('reason'):
         st.info(result['reason'])
@@ -111,12 +149,30 @@ def _show_refinement(result, by_id, *, i, current, draft):
                      for a,b in zip(before['rivals'],after['rivals'])],width='stretch',hide_index=True)
     else:
         st.caption('Nenhum adversário comparável estava disponível. A avaliação só cobre as aberturas.')
+    if before and after:
+        changes=[]
+        for ra,rb in zip(before['rivals'],after['rivals']):
+            da,db=ra.get('match_diagnostics'),rb.get('match_diagnostics')
+            if not da or not db: continue
+            for key in ('no_attack','late_attack','energy_block','focus_absent','focus_no_attack'):
+                ga,gb=da['groups']['loss'],db['groups']['loss']
+                from match_diagnostics import ISSUES
+                if not (ga.get(key,0) or gb.get(key,0)): continue
+                changes.append({'Rival':ra['name'],'Sinal':ISSUES[key][0],
+                    'Original (derrotas)':f'{ga.get(key,0)}/{ga.get("games",0)}',
+                    'Refinado (derrotas)':f'{gb.get(key,0)}/{gb.get("games",0)}'})
+        if changes:
+            st.caption('Mudança nos sinais observados nas derrotas; grupos podem ter tamanhos distintos.')
+            st.dataframe(changes,width='stretch',hide_index=True)
+        _show_match_diagnostics(after['rivals'])
     if result['recommended']:
         st.success('A troca passou pelos filtros nesta amostra. Isso não garante ganho em outras partidas.')
     else:
         st.warning('Alternativa experimental. Eu manteria a lista original: '+' '.join(result['cautions']))
     payload={'name':f'{current["name"]} · Refinado', 'cards':result['cards'],
              'energy_types':result['energy_types']}
+    st.download_button('Baixar diagnóstico do refinamento (JSON)',json.dumps(result,ensure_ascii=False),
+                       f'diagnostico_refinado_{i}.json','application/json',key=f'deck_lab_export_refinement_{i}')
     st.download_button('Baixar deck refinado',json.dumps(payload,ensure_ascii=False),
                        f'deck_refinado_{i}.json','application/json',key=f'deck_lab_download_refined_{i}')
     if st.button('Aplicar refinado ao rascunho',key=f'deck_lab_apply_refined_{i}'):
@@ -328,6 +384,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 else 'A lista exibida manteve a base. ') +
                                f'O filtro exige pelo menos {swaps["margin"]} vitórias a mais nesta amostra para trocar. '
                                'Não é prova de superioridade; confira com outra semente.')
+                if screen:
+                    _show_match_diagnostics(screen['rivals'])
+                    st.download_button('Baixar diagnóstico da sugestão (JSON)',json.dumps(option,ensure_ascii=False),
+                        f'diagnostico_opcao_{i}.json','application/json',key=f'deck_lab_export_diagnosis_{i}')
                 _show_report(option['diagnosis'])
                 if option.get('plan_key'):
                     payload = {'name':f'{current["name"]} · {option["name"]}',
@@ -370,7 +430,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                               key='deck_lab_rivals')
         games=st.select_slider('Partidas por adversário de teste', options=[4,8,16,32,64,128], value=32,
                                key='deck_lab_full_games')
-        contest=(current,list(chosen),games,seed)
+        contest=(current,list(chosen),games,seed,tuple(analysis_focus))
         if st.button('Testar rascunho em partidas', disabled=not chosen, key='deck_lab_duel'):
             try:
                 with st.spinner('Rodando partidas com a IA Estratégica…'):
@@ -385,7 +445,8 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 st.write('• '+card['name']+': '+card['reason'])
                     else:
                         out=run_meta_gauntlet(current,{k:get_preset(k) for k in chosen},core,gameplay,
-                            games_per_opponent=games,seed=seed,agent_mode='strategic')
+                            games_per_opponent=games,seed=seed,agent_mode='strategic',
+                            diagnose=True,focus_ids=analysis_focus)
                         st.session_state['deck_lab_duel_report']=(contest,out)
             except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
                 st.error(f'Partidas não executadas: {exc}')
@@ -407,5 +468,6 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     'Vitórias':scores.get('left'),'Derrotas':scores.get('right'),
                     'Empates':scores.get('draw'),'Taxa de vitória':_rate(row['win_rate']/100 if row.get('win_rate') is not None else None),'Concluídas':row['completed']})
             st.dataframe(rows,width='stretch',hide_index=True)
+            _show_match_diagnostics(out['results'])
             st.download_button('Baixar validação (JSON)',json.dumps(out,ensure_ascii=False),
                                'validacao_montador.json','application/json', key='deck_lab_duel_export')

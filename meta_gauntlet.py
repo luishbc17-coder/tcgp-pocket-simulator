@@ -88,7 +88,8 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                       core: list[dict], gameplay: list[dict],
                       games_per_opponent: int = 100, seed: int = 20261116,
                       agent_mode: str = 'tactical', include_mirror: bool = False,
-                      progress: Callable[[int, int], None] | None = None) -> dict:
+                      progress: Callable[[int, int], None] | None = None, *,
+                      diagnose=False, focus_ids=()) -> dict:
     """Run every allowed opponent and return per-rival results and blockers.
 
     A fresh compiled deck is loaded for each opponent. Seeds have a
@@ -126,6 +127,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                 energy_right=tuple(deck['energy_types']),
                 line_map=line_map, games=games_per_opponent, seed=pair_seed,
                 agent_mode=agent_mode, keep_replay=False,
+                diagnose=diagnose, focus_ids=focus_ids,
                 left_payload=player_payload, right_payload=deck,
                 progress=(lambda n, _expected, previous=rounds_done:
                           progress(previous+n, total)) if progress else None)
@@ -139,6 +141,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                            'seed': pair_seed, 'planned': games_per_opponent, 'attempted': report['attempted'],
                            'not_attempted': report['not_attempted'], 'completed': completed,
                            'comparison_metrics': report['comparison_metrics'],
+                           'match_diagnostics': report.get('match_diagnostics'),
                            'failed': report['failed'], 'errors': report['errors'],
                            'outcomes': report['outcomes'],
                            'win_rate': round(100 * report['outcomes']['left'] / completed, 2)
@@ -158,7 +161,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
             progress(rounds_done, total)
     completed = sum(row['completed'] for row in result)
     return {
-        'kind': 'technical_meta_gauntlet', 'version': '0.9.14',
+        'kind': 'technical_meta_gauntlet', 'version': '0.9.16',
         'limitless_reference': evaluate_reference_coverage(result),
         'validated_competitive': False,
         'disclaimer': ('Dados técnicos de políticas heurísticas e efeitos parciais, '

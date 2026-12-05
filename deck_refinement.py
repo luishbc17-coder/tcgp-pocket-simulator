@@ -50,7 +50,7 @@ def diagnosis_targets(report, screen=None, priority=None):
             targets.append('focus_damage')
     row = _priority_row(screen, priority)
     if row and row['played'] and 2*row['wins'] < row['played']:
-        targets.append('matchup')
+        targets.insert(0,'matchup')  # explicit priority takes precedence over passive opening
     # Without a flagged issue, investigate the selected rival, or opening
     # damage if no rival is selected. The UI labels this as a fallback.
     return targets
@@ -166,7 +166,7 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
 
     def duel(cards,n,s):
         try:
-            return _screen(cards,zone,rivals,line,get,s,games_per_rival=n)
+            return _screen(cards,zone,rivals,line,get,s,games_per_rival=n,focus_ids=focus)
         except _HANDLERS:
             return None
 

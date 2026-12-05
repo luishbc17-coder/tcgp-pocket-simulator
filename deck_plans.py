@@ -308,7 +308,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
         finals=[]
         for score,sig,cards,role,e in shortlist:
             try:
-                screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE) if rivals else None
+                screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE,focus_ids=focus) if rivals else None
             except _HANDLERS:
                 screen=None
             finals.append((screen is not None,_matchup_rank(screen,score,priority),score,sig,cards,role,screen))

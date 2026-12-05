@@ -551,7 +551,7 @@ def _compatible_reference(rec, get, energy=None):
         return None
 
 
-def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES):
+def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=()):
     from batch_runner import run_technical_batch
     if order is None:
         order = [cid for cid,n in sorted(cards.items()) for _ in range(n)]
@@ -565,13 +565,14 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
             return None
         right = [get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)]
         report = run_technical_batch(deck,right,energy,zone,line_map=line,games=games_per_rival,
-            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False)
+            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids)
         if report['completed']!=games_per_rival or report['failed']:
             return None
         rows.append(dict(name=label,wins=report['outcomes']['left'],losses=report['outcomes']['right'],
                          draws=report['outcomes']['draw'],played=games_per_rival,
                          first_wins=report['first_player_splits']['left_first']['left'],
-                         second_wins=report['first_player_splits']['right_first']['left']))
+                         second_wins=report['first_player_splits']['right_first']['left'],
+                         match_diagnostics=report.get('match_diagnostics')))
     if not rows:
         return None
     games = games_per_rival*len(rows)
@@ -612,7 +613,7 @@ def _swap_variants(cards, fixed, get, known):
             yield changes, variation, order
 
 
-def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed):
+def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed, focus_ids=()):
     """Use real games against the same opponents/seeds, replacing exact slots."""
     chosen_cards, chosen_screen = cards,baseline
     rows = [{'changes':[], 'screen':baseline}]
@@ -620,7 +621,7 @@ def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed):
         if not _structure(variation,energy,get,line,fixed):
             continue
         try:
-            screen = _screen(variation,energy,rivals,line,get,seed,order=order)
+            screen = _screen(variation,energy,rivals,line,get,seed,order=order,focus_ids=focus_ids)
         except _HANDLERS:
             screen = None
         rows.append({'changes':[f'{get(a)[0].name} → {get(b)[0].name}' for a,b in changes],
@@ -748,7 +749,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     tested=[]
     for _,reference,name,origin,cards in pool:
         try:
-            screen = _screen(cards,energy,rivals,line,get,seed) if rivals else None
+            screen = _screen(cards,energy,rivals,line,get,seed,focus_ids=focus) if rivals else None
         except _HANDLERS:
             screen = None
         # With a screen configured, a missing/incompatible result never
@@ -765,7 +766,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     for screen,reference,name,origin,cards in tested[:max(limit,5)]:
         swaps = None
         if screen and swap_reviews < _SWAP_FINALISTS:
-            cards,screen,swaps = _test_swaps(cards,screen,fixed,get,known,energy,line,rivals,seed)
+            cards,screen,swaps = _test_swaps(cards,screen,fixed,get,known,energy,line,rivals,seed,focus)
             if swaps:
                 swap_reviews += 1
         signature = tuple(sorted(cards.items()))
@@ -850,4 +851,5 @@ def validate_option_against(option, opponent, core, gameplay, *, games=16, seed=
                          + ' '.join(hard_left+hard_right))
     return run_technical_batch(left,right,left_e,right_e,games=games,seed=seed,keep_replay=False,
         line_map=evolution_line_map(list(raw.values())),agent_mode='strategic',
-        collect_details=False,left_payload=option,right_payload=opponent)
+        collect_details=False,left_payload=option,right_payload=opponent,diagnose=True,
+        focus_ids=(option.get('diagnosis') or {}).get('focus_ids',()))

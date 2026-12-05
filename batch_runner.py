@@ -18,6 +18,7 @@ from strategic_agent import StrategicAgentV097
 from pilot_agent import TempoPilot
 from planning_agent import PlanningAgentV0914
 from tactical_finish import TacticalFinishAgent
+from match_diagnostics import MatchDiagnostics, MatchObserver
 from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry, new_telemetry, serialize_telemetry
 
 MAX_BATCH_GAMES = 1_000
@@ -159,7 +160,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         right_payload: dict | None = None,
                         agent_mode: str = 'baseline', *,
                         round_offset: int = 0, collect_details: bool = True,
-                        agent_modes: tuple[str,str] | None = None) -> dict:
+                        agent_modes: tuple[str,str] | None = None,
+                        diagnose: bool = False, focus_ids=()) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
@@ -197,6 +199,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
     agent_types = tuple(MODE_AGENTS[mode] for mode in modes)
     telemetry = new_telemetry()
     comparison = ComparisonMetrics()
+    diagnostics = MatchDiagnostics(focus_ids) if diagnose else None
     start_time = monotonic()
     for idx in range(games):
         # Preserve seat and first-player sequence across chunks, including
@@ -220,6 +223,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
             battle = AuditedBattle(a, b, ea, eb, seed=round_seed,
                                    force_first=first_side,
                                    collect_trace=keep_replay and idx == 0)
+            if diagnostics is not None:
+                battle.match_observer = MatchObserver(battle, left_side, focus_ids)
             while not battle.finished:
                 agents[battle.current].play_turn(battle)
             if battle.winner is None:
@@ -228,6 +233,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                 outcome = 'left'
             else:
                 outcome = 'right'
+            if diagnostics is not None:
+                diagnostics.record(battle.match_observer.finish(battle), outcome)
             counts[outcome] += 1
             splits['left_first' if left_goes_first else 'right_first'][outcome] += 1
             seat_splits['left_as_p1' if reverse else 'left_as_p0'][outcome] += 1
@@ -296,6 +303,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
         'telemetry': serialize_telemetry(telemetry),
         'duration_distribution': comparison_report['duration']['buckets'],
         'comparison_metrics': comparison_report,
+        'match_diagnostics': diagnostics.report() if diagnostics is not None else None,
         'seed': seed, 'errors': errors, 'sample_replay': replay,
         'elapsed_seconds': round(monotonic()-start_time, 3),
     }
