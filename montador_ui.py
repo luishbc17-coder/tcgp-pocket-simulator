@@ -9,6 +9,7 @@ import streamlit as st
 from battle_engine import RuleError, UnsupportedEffect
 from deck_lab import composition_report, completion_options, SCREEN_RIVALS
 from deck_plans import PLAN_NAMES, role_plan_options
+from deck_refinement import LABELS as REFINEMENT_LABELS, refine_option
 from matchup_compatibility import inspect_deck
 from meta_gauntlet import run_meta_gauntlet
 from visual_theme import section
@@ -73,6 +74,59 @@ def _show_report(report):
         st.markdown('**O que pode melhorar e por quê**')
         for note in advice:
             st.write('• '+str(note))
+
+
+def _show_refinement(result, by_id, *, i, current, draft):
+    if result.get('reason'):
+        st.info(result['reason'])
+        return
+    st.markdown('**Nova versão: original × refinado**')
+    target = result['target']
+    st.write('**Alvo:** '+REFINEMENT_LABELS[target]+'.')
+    if target not in result['diagnosed']:
+        st.caption('O diagnóstico não apontou um gargalo utilizável para esse alvo. Esta é uma tentativa exploratória.')
+    st.caption(f'{result["evaluated"]} trocas passaram pela triagem. A tabela compara as duas listas em '
+               f'{result["trials"]} aberturas cada, com sementes novas em relação à triagem. '
+               'A abertura não mede vitória.')
+    groups = []
+    for label, changes in (('Sai',result['removed']),('Entra',result['added'])):
+        for cid,q in changes.items():
+            groups.append({'Troca':label,'Carta':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q})
+    st.dataframe(groups,width='stretch',hide_index=True)
+    keys = [target,*(k for k in result['diagnosed'] if k!=target)]
+    keys += [k for k in ('reserve','first_damage','damage','focus_play','focus_damage','matchup')
+             if k not in keys and (not k.startswith('focus_') or result['focus'])]
+    st.dataframe([{'Indicador':REFINEMENT_LABELS[k],
+                   'Original':_rate(result['before'][k]), 'Refinado':_rate(result['after'][k]),
+                   'Diferença':f'{100*(result["after"][k]-result["before"][k]):+.1f} p.p.'.replace('.',',')}
+                  for k in keys if result['before'][k] is not None],
+                 width='stretch',hide_index=True)
+    before,after = result['screen_before'],result['screen_after']
+    if before and after:
+        st.caption('64 partidas por lista e adversário, 32 em cada ordem. Mesmas sementes nas duas listas, com IA Estratégica.')
+        st.dataframe([{'Adversário':a['name'],'Original':f'{a["wins"]}/{a["played"]}',
+                       'Refinado':f'{b["wins"]}/{b["played"]}',
+                       'Começando (antes → depois)':f'{a["first_wins"]}/32 → {b["first_wins"]}/32',
+                       'Em segundo (antes → depois)':f'{a["second_wins"]}/32 → {b["second_wins"]}/32'}
+                     for a,b in zip(before['rivals'],after['rivals'])],width='stretch',hide_index=True)
+    else:
+        st.caption('Nenhum adversário comparável estava disponível. A avaliação só cobre as aberturas.')
+    if result['recommended']:
+        st.success('A troca passou pelos filtros nesta amostra. Isso não garante ganho em outras partidas.')
+    else:
+        st.warning('Alternativa experimental. Eu manteria a lista original: '+' '.join(result['cautions']))
+    payload={'name':f'{current["name"]} · Refinado', 'cards':result['cards'],
+             'energy_types':result['energy_types']}
+    st.download_button('Baixar deck refinado',json.dumps(payload,ensure_ascii=False),
+                       f'deck_refinado_{i}.json','application/json',key=f'deck_lab_download_refined_{i}')
+    if st.button('Aplicar refinado ao rascunho',key=f'deck_lab_apply_refined_{i}'):
+        proposed=dict(result['cards'])
+        if (sum(proposed.values())==20 and result['energy_types']==current['energy_types']
+                and all(proposed.get(cid,0)>=qty for cid,qty in draft.items())):
+            st.session_state['_deck_lab_next_focus']=result['focus']
+            st.session_state[DRAFT]=proposed
+            st.rerun()
+        st.error('A versão refinada não preserva o rascunho e a Zona de Energia.')
 
 
 def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load_payload,
@@ -210,6 +264,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                             screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
                             trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus)
                     st.session_state['deck_lab_options']=(spec,options)
+                    st.session_state['deck_lab_refinements']={}
         except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
             st.error(f'Não foi possível analisar: {exc}')
     report_state=st.session_state.get('deck_lab_report')
@@ -286,6 +341,24 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.session_state[DRAFT]=proposed
                         st.rerun()
                     st.error('Esta opção não preserva todas as cartas ou não soma 20.')
+                if st.button('Gerar novamente com base no diagnóstico',key=f'deck_lab_refine_{i}',
+                             width='stretch'):
+                    try:
+                        with st.spinner('Testando trocas e comparando com a sugestão original…'):
+                            picked=tuple(dict.fromkeys(([priority] if priority and mode=='Planos distintos'
+                                                        else [])+screen_rivals))[:3]
+                            rival_name=presets[priority]['name'] if priority and mode=='Planos distintos' else None
+                            refined=refine_option(option,draft,core,get_gameplay(),
+                                opponents=tuple(get_preset(slug) for slug in picked),
+                                priority=rival_name,seed=seed,trials=int(trials),
+                                excluded=tuple(x['cards'] for x in options_state[1] if x is not option))
+                        state=st.session_state.get('deck_lab_refinements',{})
+                        st.session_state['deck_lab_refinements']={**state,i:(spec,refined)}
+                    except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
+                        st.error(f'Não foi possível refinar esta opção: {exc}')
+                refined_state=st.session_state.get('deck_lab_refinements',{}).get(i)
+                if refined_state and refined_state[0]==spec:
+                    _show_refinement(refined_state[1],by_id,i=i,current=current,draft=draft)
 
     if n_cards==20 and energy:
         st.divider()
