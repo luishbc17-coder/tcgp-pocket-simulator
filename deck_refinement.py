@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from strategic_cards import profile, diagnostic_priorities, usage_by_card
+from deck_objectives import OBJECTIVES, energy_review, focus_summary, objective_bonus, focus_cautions
 
 from deck_lab import (
     _HANDLERS, _compatible_reference, _compiler, _energy_tuple, _indexes,
@@ -18,6 +19,7 @@ LABELS = {
     'focus_play': 'Colocar o foco em jogo até o 3º turno',
     'focus_damage': 'Causar dano com o foco até o 3º turno',
     'matchup': 'Melhorar contra o adversário prioritário',
+    'overall': 'Melhorar a taxa de vitória geral',
 }
 _EFFECTS = ('pokeball','research','pokemon_communication','rare_candy','serenas_choice',
             'copycat','iono','may','sightseer','x_speed','leaf','misty','electric_generator',
@@ -66,6 +68,7 @@ def _scores(metrics, screen=None, priority=None):
         'focus_play': metrics['focus_play_by_turn_3'],
         'focus_damage': metrics['focus_attack_damage_by_turn_3'],
         'matchup': row['wins']/row['played'] if row and row['played'] else None,
+        'overall': screen['rate'] if screen else None,
     }
 
 
@@ -84,7 +87,7 @@ def _basic_score(card, zone):
 
 
 def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
-                  seed=42, trials=128, excluded=(), battle_games=128):
+                  seed=42, trials=128, excluded=(), battle_games=128, objective="protagonist", allow_indirect=False):
     """Explore contextual single swaps and structural packages; validate a finalist on fresh seeds."""
     base = _shape(option['cards'])
     user = _shape(draft)
@@ -93,6 +96,10 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
     get = _compiler(catalog,raw)
     line = evolution_line_map(list(raw.values()))
     focus = tuple(option['diagnosis'].get('focus_ids', ()))
+    if objective not in OBJECTIVES: raise ValueError('Objetivo inválido')
+    energy_check=energy_review([get(cid)[0] for cid in focus],zone)
+    if energy_check['blocked'] and objective in ('protagonist','shared') and not allow_indirect:
+        return {'reason':'Foco sem ataque pagável diretamente com a Zona atual. Corrija a Energia ou habilite a hipótese de energização indireta.', 'energy_review':energy_check}
     stage_one = any(c.kind=='pokemon' and c.stage==1 for c in
                     (get(cid)[0] for cid in base) if c)
     fixed = dict(user)
@@ -114,6 +121,7 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
     signalled = diagnosis_targets(option['diagnosis'],option.get('screen'),priority)
     target = next((t for t in signalled if t!='matchup' or any(r[0]==priority for r in rivals)),None)
     target = target or ('matchup' if any(r[0]==priority for r in rivals) else 'damage')
+    if objective=='competitive' and rivals: target='matchup' if any(r[0]==priority for r in rivals) else 'overall'
     role_weights,evidence=diagnostic_priorities(option.get('screen'),priority,signalled)
     usage=usage_by_card(option.get('screen'),priority)
     mons=[get(cid)[0] for cid in base if get(cid)[0].kind=='pokemon']
@@ -209,13 +217,14 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
     base_scores=_scores(base_open)
     def opening_rank(m):
         s=_scores(m)
-        primary=s[target] if target!='matchup' else 0
+        primary=s[target] if target not in ('matchup','overall') else 0
         # Make pronounced damage/evolution regression costly already in
         # selection. The holdout still checks this independently.
         penalty = 0
-        if focus:
+        if focus and objective in ('protagonist','shared'):
             penalty = (2.5*max(0,base_scores['focus_damage']-s['focus_damage']-.06)
                        + 2.0*max(0,base_scores['focus_play']-s['focus_play']-.06))
+        if objective=='shared': penalty*=.5
         return 2*primary + .32*s['first_damage']+.22*s['damage']+.23*s['reserve']-penalty+(
             .20*s['focus_damage']+.10*s['focus_play'] if focus else 0)
     def evaluate(pairs):
@@ -285,7 +294,7 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
             if ids not in additions: add(row); additions.add(ids)
         if len(shortlist)>=10: break
     for row in candidates:
-        if len(shortlist)>=14: break
+        if len(shortlist)>=20: break
         add(row)
     if not shortlist:
         return {'reason':'Nenhuma troca válida e distinta preservou suas cartas e a Zona de Energia.'}
@@ -301,7 +310,7 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
         shift=screen['rate']-base_screen['rate'] if screen else 0
         local=row['wins']/row['played']-base_row['wins']/base_row['played'] if row and base_row else 0
         if target=='matchup' and not row: continue
-        rank=(.6*local+.4*shift if target=='matchup' else .65*shift+.35*local) if screen else score
+        rank=(.6*local+.4*shift if target=='matchup' else .65*shift+.35*local) + objective_bonus(objective,screen) if screen else score
         experiments.append({'added':dict(Counter(cards)-Counter(base)), 'removed':dict(Counter(base)-Counter(cards)),
             'role':candidate_meta[sig], 'single_swap':sum((Counter(cards)-Counter(base)).values())==1,
             'win_delta':shift if screen else None,'priority_delta':local if row else None,
@@ -309,28 +318,54 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
         finalists.append((rank,score,pairs,cards))
     if not finalists:
         return {'reason':'As trocas não completaram partidas comparáveis contra os mesmos rivais.'}
-    _,_,pairs,cards=max(finalists,key=lambda r:(r[0],r[1]))
-
+    # Independent intermediate stage, then up to three fixed holdout finalists.
+    # The best holdout is selected for display: a further confirmation is needed.
     n=max(64,min(int(trials),1024)); n+=n%2
-    ma,mb=opening(base,n,check_seed),opening(cards,n,check_seed)
     battle_games=max(64,min(512,int(battle_games))); battle_games+=battle_games%2
-    sa,sb=(duel(base,battle_games,check_seed),duel(cards,battle_games,check_seed)) if rivals else (None,None)
-    if not ma or not mb or (rivals and (not sa or not sb)):
-        return {'reason':'Não foi possível validar as duas listas nas mesmas condições.'}
-    a,b=_scores(ma,sa,priority),_scores(mb,sb,priority)
-    lead=b[target]-a[target]
-    reasons=[]
-    if not rivals:
-        reasons.append('Sem confrontos completos: melhoria de competitividade não validada.')
-    if lead < .04999:
-        reasons.append('O indicador principal não ganhou pelo menos 5 pontos percentuais na validação.')
-    if sa and sb:
-        ar=_priority_row(sa,priority); br=_priority_row(sb,priority)
-        if sb['rate'] < sa['rate'] or (ar and br and br['wins']<ar['wins']):
-            reasons.append('Houve perda de vitórias na simulação de confronto.')
-    if focus and (b['focus_damage']<a['focus_damage']-.10 or b['focus_play']<a['focus_play']-.10):
-        reasons.append('A linha principal perdeu mais de 10 pontos percentuais em presença ou dano cedo.')
+    middle_seed=seed+2_000_000
+    finalists.sort(key=lambda r:(r[0],r[1]),reverse=True)
+    intermediate=[]
+    for rank,score,pairs,cards in finalists[:6]:
+        mid=duel(cards,64,middle_seed) if rivals else None
+        if rivals and not mid: continue
+        row=_priority_row(mid,priority)
+        merit=(.6*row['wins']/row['played']+.4*mid['rate'] if row else mid['rate'])+objective_bonus(objective,mid) if mid else score
+        intermediate.append((merit,score,pairs,cards))
+    intermediate.sort(key=lambda r:(r[0],r[1]),reverse=True)
+    ma=opening(base,n,check_seed)
+    sa=duel(base,battle_games,check_seed) if rivals else None
+    if not ma or (rivals and not sa):
+        return {'reason':'Não foi possível validar a lista original.'}
+    a=_scores(ma,sa,priority)
+    base_focus=focus_summary(sa)
+    validated=[]
+    for _,score,pairs,cards in intermediate[:3]:
+        mb=opening(cards,n,check_seed)
+        sb=duel(cards,battle_games,check_seed) if rivals else None
+        if not mb or (rivals and not sb): continue
+        b=_scores(mb,sb,priority)
+        lead=b[target]-a[target]
+        reasons=[]
+        if not rivals: reasons.append('Sem confrontos completos: melhoria de competitividade não validada.')
+        if lead < .04999: reasons.append('O indicador principal não ganhou pelo menos 5 pontos percentuais na validação.')
+        if sa and sb:
+            ar=_priority_row(sa,priority); br=_priority_row(sb,priority)
+            if sb['rate'] < sa['rate'] or (ar and br and br['wins']<ar['wins']):
+                reasons.append('Houve perda de vitórias na simulação de confronto.')
+        after_focus=focus_summary(sb)
+        if focus: reasons.extend(focus_cautions(objective,base_focus,after_focus,a,b))
+        rank=(.6*lead+.4*(sb['rate']-sa['rate']) if target=='matchup' and sb else lead)+objective_bonus(objective,sb)
+        validated.append(dict(cards=cards,b=b,screen=sb,focus=after_focus,reasons=reasons,rank=rank,
+                              added=dict(Counter(cards)-Counter(base)),removed=dict(Counter(base)-Counter(cards))))
+    if not validated: return {'reason':'Nenhum finalista completou a validação.'}
+    best=max(validated,key=lambda v:(not v['reasons'],v['rank']))
+    cards,b,sb,reasons=best['cards'],best['b'],best['screen'],best['reasons']
+    alternatives=[dict(cards=v['cards'],added=v['added'],removed=v['removed'],after=v['b'],
+                       win_rate=v['screen']['rate'] if v['screen'] else None,focus=v['focus'],
+                       recommended=not v['reasons'],cautions=v['reasons']) for v in validated]
     return {
+        'objective':objective,'energy_review':energy_check,'focus_before':base_focus,'focus_after':best['focus'],
+        'intermediate_seed':middle_seed,'intermediate_count':len(intermediate),'finalists':alternatives,
         'target':target,'diagnosed':signalled,'recommended':not reasons,'cautions':reasons,
         'cards':cards,'energy_types':list(zone),'focus':list(focus),'trials':n,
         'evaluated':len(candidates),'battle_games':battle_games,'screened':len(experiments),

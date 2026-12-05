@@ -7,6 +7,7 @@ from dataclasses import replace
 from battle_engine import RuleAgent
 from gameplay_catalog import evolution_line_map
 from strategic_cards import profile
+from deck_objectives import energy_review, objective_bonus, OBJECTIVES, focus_summary
 from deck_lab import (
     _COMMON, _HANDLERS, _OpeningBattle, _TRAINING_DECK, _can_pay, _check_trials,
     _compatible_reference, _compiler, _describe_additions, _energy_tuple, _fill,
@@ -20,7 +21,7 @@ PLAN_NAMES = {
 }
 _PLAN_SAMPLE = 48
 _MATCHUP_SAMPLE = 48
-_MATCHUP_SHORTLIST = 8
+_MATCHUP_SHORTLIST = 12
 _ATTACK_GIFTS = {
     'zone_water_to_two_bench', 'zone_psychic_to_two_bench', 'psy_turbo_one_psychic',
     'energizer_wheel', 'fantasia_force',
@@ -183,7 +184,7 @@ def _water_seeds(fixed, key, get, energy, focus):
 
 
 def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
-                      priority=None,trials=256,seed=42,focus_ids=None):
+                      priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False):
     """Return at most one measured candidate per plan, never substitute a decoy."""
     _check_trials(trials,seed)
     fixed=_shape(counts)
@@ -202,6 +203,9 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
     else:
         focused=[c for c in selected if c.id in focus_ids] or selected
     focus=tuple(c.id for c in focused)
+    if objective not in OBJECTIVES: raise ValueError("Objetivo inválido")
+    if objective in ("protagonist","shared") and not allow_indirect and energy_review(focused,energy)["blocked"]:
+        return []
     line=evolution_line_map(list(raw.values()))
     linked=set(_line_requirements({cid:fixed[cid] for cid in focus},get,line))
     linked.update(c.name.casefold() for c in focused)
@@ -241,7 +245,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             support=[({},())]
         elif key=='tempo':
             alts=[c for c in basics if c.name.casefold() not in linked and _ready_hit(c,energy)>=25]
-            support=[({c.id:1},(c.id,)) for c in alts[:8]]
+            support=[({c.id:1},(c.id,)) for c in alts[:12]]
         else:
             gifts=[c for c in known if c.kind=='pokemon' and c.name.casefold() not in linked
                    and 'energy_team' in profile(c,energy,focused,focused)['roles']]
@@ -249,7 +253,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             for c in sorted(gifts,key=lambda c:(c.stage,-c.hp,c.id)):
                 dedup.setdefault(c.name.casefold(),c)
             # Generic support is considered even when a themed seed exists.
-            support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:5]]
+            support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:8]]
             for c in trainers:
                 if 'energy_team' in profile(c,energy,focused,focused)['roles'] and c.effect in ('misty','electric_generator'):
                     if not any(c.id in p for p,_ in support): support.append(({c.id:2},(c.id,)))
@@ -264,8 +268,11 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 w.pop('elegant_cape',None)
             if not any(c.stage>0 for c in focused):
                 w.pop('sightseer',None)
-            for i in range(3):
-                cards=_fill(pins,energy,get,species,line,basics,trainers,w,i)
+            for i in range(6):
+                variant_weights=w.copy()
+                if i%3==1: variant_weights.update(copycat=10,iono=8,may=9,sightseer=8)
+                if i%3==2: variant_weights.update(elegant_cape=11,giant_cape=10,lucky_ice_pop=7)
+                cards=_fill(pins,energy,get,species,line,basics,trainers,variant_weights,i)
                 if cards:
                     raw_candidates.append((cards,role))
         ranked=[]
@@ -307,7 +314,11 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE,focus_ids=focus) if rivals else None
             except _HANDLERS:
                 screen=None
-            finals.append((screen is not None,_matchup_rank(screen,score,priority),score,sig,cards,role,screen))
+            if screen and objective=="competitive":
+                row=next((r for r in screen["rivals"] if r["name"]==priority),None)
+                merit=.6*row["wins"]/row["played"]+.4*screen["rate"] if row else screen["rate"]
+            else: merit=_matchup_rank(screen,score,priority)+objective_bonus(objective,screen)
+            finals.append((screen is not None,merit,score,sig,cards,role,screen))
         if not finals:
             continue
         _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(row[0],row[1],row[2]))
@@ -335,5 +346,5 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 diag['advice'].insert(0,f'O confronto prioritário ainda foi desfavorável: {row["wins"]}/{row["played"]} vitórias nesta amostra.')
         options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
                             screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
-                            plan_key=key,plan_evidence=evidence,plan_cards=list(role)))
+                            plan_key=key,plan_evidence=evidence,plan_cards=list(role),objective=objective,focus_summary=focus_summary(screen)))
     return options

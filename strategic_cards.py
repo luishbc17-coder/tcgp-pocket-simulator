@@ -102,10 +102,14 @@ def diagnostic_priorities(screen, priority=None, fallback=()):
     for row in rows:
         for issue in (row.get('match_diagnostics') or {}).get('issues',()):
             key=issue['key']; delta=issue.get('excess_loss_rate')
-            if key not in ISSUE_ROLES or delta is None or delta<=0: continue
-            weight=delta*row.get('losses',0)/max(total,1)
+            if key not in ISSUE_ROLES: continue
+            absolute = delta is None
+            signal = issue.get('loss_rate') if absolute else delta
+            if signal is None or signal<=0: continue
+            weight=signal*row.get('losses',0)/max(total,1)
+            if absolute: weight*=.5  # no comparison group; exploratory frequency only
             if not issue.get('sufficient_groups'): weight*=.5
-            evidence.append({'rival':row['name'],'issue':key,'excess':delta,'weight':weight})
+            evidence.append({'rival':row['name'],'issue':key,'excess':delta,'weight':weight,'basis':'loss_frequency' if absolute else 'excess_loss_rate'})
             for role in ISSUE_ROLES[key]: scores[role]+=weight
     for key in fallback:
         for role in ISSUE_ROLES.get(key,()): scores[role]+=.025

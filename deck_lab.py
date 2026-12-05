@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from battle_engine import Attack, Battle, Card, RuleAgent, RuleError, UnsupportedEffect, validate_deck
 from gameplay_catalog import compile_card, evolution_line_map
 from strategic_cards import TRAINERS, profile
+from deck_objectives import OBJECTIVES, energy_review, objective_bonus, focus_summary
 from matchup_compatibility import VALID_ENERGIES
 
 MAX_OPENING_TRIALS = 1024
@@ -639,7 +640,7 @@ def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed, 
 
 
 def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=(),
-                       screen_opponents=(), trials=128, seed=42, limit=3, focus_ids=None):
+                       screen_opponents=(), trials=128, seed=42, limit=3, focus_ids=None, objective="protagonist", allow_indirect=False):
     """Add only; prioritize a working central line, then use real audited duels."""
     _check_trials(trials,seed)
     if type(limit) is not int or not 1 <= limit <= 3:
@@ -658,6 +659,9 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     focus = tuple(c.id for c in requested_mons
                   if (not has_evolution or c.stage > 0)) if focus_ids is None else tuple(
                       c.id for c in requested_mons if c.id in focus_ids)
+    if objective not in OBJECTIVES: raise ValueError("Objetivo inválido")
+    if objective in ("protagonist","shared") and not allow_indirect and energy_review([c for c in requested_mons if c.id in focus],energy)["blocked"]:
+        return []
     known = [c for cid in sorted(catalog) for c in [get(cid)[0]] if c]
     species = defaultdict(list)
     distinct = set()
@@ -761,7 +765,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     # Refine opening estimates on only the five plausible finalists; validate
     # the displayed options with the user's exact count and seed.
     approx={tuple(sorted(row[4].items())):row[0] for row in pool}
-    tested.sort(key=lambda x:(x[0] is None,-(x[0] or {}).get('rate',0),
+    tested.sort(key=lambda x:(x[0] is None,-((x[0] or {}).get('rate',0)+objective_bonus(objective,x[0])),
                              -approx[tuple(sorted(x[4].items()))],not x[1],x[2]))
     results=[]
     swap_reviews = 0
@@ -797,11 +801,11 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
         elif rivals:
             diag['advice'].insert(0,'Triagem comparável não concluída para esta lista. Não há evidência contra os rivais selecionados.')
         results.append(dict(name=name,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
-                             score=_opening_score(m,focus),screen=screen,rationale=text,roles=roles,swaps=swaps))
+                             score=_opening_score(m,focus),screen=screen,rationale=text,roles=roles,swaps=swaps,objective=objective,focus_summary=focus_summary(screen)))
     # A one-game gap in a small sample is not decisive; use the measured
     # central plan inside small win-rate bands, never the generic chip alone.
     results.sort(key=lambda x:(x['screen'] is None,
-        -((x['screen']['wins']//2) if x['screen'] else 0),-x['score'],
+        -((x['screen']['rate']+objective_bonus(objective,x['screen'])) if x['screen'] else 0),-x['score'],
         -(x['screen']['wins'] if x['screen'] else 0),x['name']))
     output = results[:limit]
     repeated = Counter(o['name'] for o in output)
@@ -856,3 +860,39 @@ def validate_option_against(option, opponent, core, gameplay, *, games=16, seed=
         line_map=evolution_line_map(list(raw.values())),agent_mode='strategic',
         collect_details=False,left_payload=option,right_payload=opponent,diagnose=True,
         focus_ids=(option.get('diagnosis') or {}).get('focus_ids',()))
+
+
+def compare_energy_zones(option, core, gameplay, *, opponents, priority=None, games=64, seed=42):
+    """Compare the unchanged list across a bounded set of direct-cost zones.
+    Exploratory, not a guarantee of optimal multicolor scheduling.
+    """
+    _check_trials(games,seed,512)
+    catalog,raw=_indexes(core,gameplay); get=_compiler(catalog,raw)
+    cards=_shape(option['cards']); zone=_energy_tuple(option['energy_types'])
+    focus=tuple(option.get('diagnosis',{}).get('focus_ids',()))
+    deck,hard,_=_static(cards,zone,get,catalog)
+    if hard or len(deck)!=20: raise ValueError('A comparação requer 20 cartas suportadas.')
+    mons=[c for c in deck if c.kind=='pokemon']
+    focal=[c for c in mons if c.id in focus]
+    if not focal: focal=mons
+    zones=[zone]
+    for group in (mons,focal):
+        review=energy_review(group,zone)
+        candidate=tuple(review['suggested'])
+        if candidate and all(set(candidate)!=set(z) for z in zones): zones.append(candidate)
+    # Try an extra type only if it enables a currently uncovered attack cost.
+    for c in mons:
+        for a in c.attacks:
+            extra=set(a.cost)-{'colorless',*zone}
+            candidate=tuple(sorted(set(zone)|extra))
+            if extra and _energy_valid(candidate) and all(set(candidate)!=set(z) for z in zones): zones.append(candidate)
+    zones=zones[:4]
+    line=evolution_line_map(list(raw.values())); rivals=[]
+    for entry in opponents:
+        ready=_compatible_reference(entry,get)
+        if ready and len(rivals)<3: rivals.append((str(entry.get('name','Adversário')),ready,_energy_tuple(entry.get('energy_types'))))
+    rows=[]
+    for z in zones:
+        report=_screen(cards,z,rivals,line,get,seed,games_per_rival=games,focus_ids=focus)
+        rows.append({'energy_types':list(z),'screen':report,'focus':focus_summary(report),'direct':energy_review(focal,z)})
+    return {'seed':seed,'games_per_rival':games,'rows':rows,'priority':priority,'cards':cards}
