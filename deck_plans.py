@@ -7,7 +7,7 @@ from dataclasses import replace
 from battle_engine import RuleAgent
 from gameplay_catalog import evolution_line_map
 from strategic_cards import profile
-from deck_objectives import energy_review, objective_bonus, OBJECTIVES, focus_summary
+from deck_objectives import energy_review, objective_bonus, OBJECTIVES, focus_summary, objective_eligible
 from deck_lab import (
     _COMMON, _HANDLERS, _OpeningBattle, _TRAINING_DECK, _can_pay, _check_trials,
     _compatible_reference, _compiler, _describe_additions, _energy_tuple, _fill,
@@ -321,7 +321,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             finals.append((screen is not None,merit,score,sig,cards,role,screen))
         if not finals:
             continue
-        _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(row[0],row[1],row[2]))
+        _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(objective_eligible(objective,row[6],focus),row[0],row[1],row[2]))
         diag=_report(cards,energy,catalog,get,raw,trials,seed,line,focus)
         if diag['metrics'].get('failed') or not diag['metrics'].get('completed'):
             continue

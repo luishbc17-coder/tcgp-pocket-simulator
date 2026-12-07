@@ -8,7 +8,8 @@ import streamlit as st
 
 from battle_engine import RuleError, UnsupportedEffect
 from deck_lab import composition_report, completion_options, SCREEN_RIVALS, _compiler, _indexes, compare_energy_zones
-from deck_objectives import OBJECTIVES, energy_review, focus_summary
+from deck_objectives import OBJECTIVES, energy_review, focus_summary, objective_eligible
+from evolution_ui import render_evolution
 from deck_plans import PLAN_NAMES, role_plan_options
 from deck_refinement import LABELS as REFINEMENT_LABELS, refine_option
 from matchup_compatibility import inspect_deck
@@ -81,7 +82,7 @@ def _show_match_diagnostics(rows):
     available = [r for r in rows if r.get('match_diagnostics')]
     if not available:
         return
-    with st.expander('Diagnóstico v0.9.18 — partidas completas', expanded=False):
+    with st.expander('Diagnóstico v0.9.19 — partidas completas', expanded=False):
         st.caption('Compara vitórias e derrotas separadamente. São indícios observacionais, não causas comprovadas. '
                    'A IA pode influenciar os resultados. Aberturas sem pressão não entram aqui.')
         for row in available:
@@ -411,6 +412,8 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 st.dataframe([{'Adicionar':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q}
                               for cid,q in option['added'].items()], width='stretch',hide_index=True)
                 screen = option.get('screen')
+                if not objective_eligible(objective,screen,option['diagnosis'].get('focus_ids',())):
+                    st.warning('Alternativa exploratória: não demonstrou atender ao objetivo estratégico selecionado nesta triagem.')
                 if screen:
                     fs=focus_summary(screen)
                     if fs['games']: st.caption(f'Foco atacou em {_rate(fs["attack_presence"])} das partidas; {_rate(fs["attack_share"])} dos ataques registrados.')
@@ -467,6 +470,8 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 if zone_result and zone_result[0]==spec:
                     zdata=zone_result[1]
                     st.caption('Comparação exploratória: mesmas cartas e sementes; até quatro Zonas. Não altera a lista automaticamente.')
+                    if len(zdata['rows'])==1:
+                        st.info('Apenas a Zona atual foi testada: nenhuma alternativa de cobertura direta ampliava os custos de ataque destas cartas. Adicionar um tipo sem uso não é uma melhoria presumida.')
                     st.dataframe([{'Zona':', '.join(LABELS[e] for e in row['energy_types']), 'Vitórias':_rate((row['screen'] or {}).get('rate')), 'Foco atacou':_rate(row['focus']['attack_presence']), 'Partidas':(row['screen'] or {}).get('games',0)} for row in zdata['rows']],width='stretch',hide_index=True)
                     st.download_button('Baixar comparação de Zonas (JSON)',json.dumps(zdata,ensure_ascii=False),f'zonas_{i}.json','application/json',key=f'deck_lab_zones_export_{i}')
                 if st.button('Gerar novamente com base no diagnóstico',key=f'deck_lab_refine_{i}',
@@ -518,6 +523,11 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     failed_step=st.session_state.get(f'deck_lab_failed_step_{i}')
                     if failed_step and failed_step[0]==spec:
                         st.download_button('Baixar tentativa de nova geração',json.dumps(failed_step[1],ensure_ascii=False),f'geracao_{i}_{failed_step[2]}.json','application/json',key=f'geracao_export_{i}')
+
+    render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
+        draft=draft,energy=energy,focus=analysis_focus,objective=objective,allow_indirect=allow_indirect,
+        core=core,by_id=by_id,get_gameplay=get_gameplay,presets=presets,get_preset=get_preset,
+        eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT)
 
     if n_cards==20 and energy:
         st.divider()

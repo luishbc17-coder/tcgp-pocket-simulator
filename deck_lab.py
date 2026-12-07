@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from battle_engine import Attack, Battle, Card, RuleAgent, RuleError, UnsupportedEffect, validate_deck
 from gameplay_catalog import compile_card, evolution_line_map
 from strategic_cards import TRAINERS, profile
-from deck_objectives import OBJECTIVES, energy_review, objective_bonus, focus_summary
+from deck_objectives import OBJECTIVES, energy_review, objective_bonus, focus_summary, objective_eligible
 from matchup_compatibility import VALID_ENERGIES
 
 MAX_OPENING_TRIALS = 1024
@@ -765,7 +765,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     # Refine opening estimates on only the five plausible finalists; validate
     # the displayed options with the user's exact count and seed.
     approx={tuple(sorted(row[4].items())):row[0] for row in pool}
-    tested.sort(key=lambda x:(x[0] is None,-((x[0] or {}).get('rate',0)+objective_bonus(objective,x[0])),
+    tested.sort(key=lambda x:(not objective_eligible(objective,x[0],focus),x[0] is None,-((x[0] or {}).get('rate',0)+objective_bonus(objective,x[0])),
                              -approx[tuple(sorted(x[4].items()))],not x[1],x[2]))
     results=[]
     swap_reviews = 0
@@ -804,7 +804,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
                              score=_opening_score(m,focus),screen=screen,rationale=text,roles=roles,swaps=swaps,objective=objective,focus_summary=focus_summary(screen)))
     # A one-game gap in a small sample is not decisive; use the measured
     # central plan inside small win-rate bands, never the generic chip alone.
-    results.sort(key=lambda x:(x['screen'] is None,
+    results.sort(key=lambda x:(not objective_eligible(objective,x['screen'],focus),x['screen'] is None,
         -((x['screen']['rate']+objective_bonus(objective,x['screen'])) if x['screen'] else 0),-x['score'],
         -(x['screen']['wins'] if x['screen'] else 0),x['name']))
     output = results[:limit]

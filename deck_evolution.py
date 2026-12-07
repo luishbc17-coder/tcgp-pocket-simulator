@@ -1,0 +1,248 @@
+"""Bounded evolutionary search over compiled legal decks. Technical simulations only.
+All charged games are reserved before execution, including failed screens. No holdout
+results are fed back into search. Cache is local to a run and phase-specific.
+"""
+from collections import Counter, defaultdict
+from dataclasses import replace
+import random
+from deck_lab import (_indexes, _compiler, _shape, _energy_tuple, _energy_valid,
+                      _structure, _compatible_reference, _screen, _HANDLERS)
+from gameplay_catalog import evolution_line_map
+from strategic_cards import profile, diagnostic_priorities, usage_by_card
+from deck_objectives import OBJECTIVES, focus_summary, energy_review, objective_eligible
+
+BUDGETS=(5000,20000,50000,100000)
+
+def signature(cards): return tuple(sorted(cards.items()))
+
+def distance(a,b):
+    return sum(abs(a.get(k,0)-b.get(k,0)) for k in a.keys()|b.keys())//2
+
+def measures(screen, priority=None):
+    rows=screen['rivals']; games=screen['games']; focus=focus_summary(screen)
+    first=sum(r['first_wins'] for r in rows)/(games/2)
+    second=sum(r['second_wins'] for r in rows)/(games/2)
+    target=next((r['wins']/r['played'] for r in rows if r['name']==priority),screen['rate'])
+    return dict(win=screen['rate'],priority=target,first=first,second=second,
+                worst=min(r['wins']/r['played'] for r in rows),focus=focus)
+
+def merit(m, objective, priority=None):
+    f=m['focus']; a=f['attack_presence'] or 0; s=f['attack_share'] or 0; p=f['presence'] or 0
+    value=.64*m['win']+.16*m['priority']+.10*min(m['first'],m['second'])+.10*m['worst']
+    if objective=='protagonist': value+=.22*s+.10*a
+    elif objective=='shared': value+=.10*s+.07*a
+    elif objective=='support': value+=.12*p
+    return value
+
+def pareto(rows, objective):
+    def vector(r):
+        m=r['metrics']; f=m['focus']
+        return (m['win'],m['priority'],min(m['first'],m['second']),m['worst']) + (
+            ((f['attack_share'] or 0),(f['attack_presence'] or 0)) if objective in ('protagonist','shared')
+            else ((f['presence'] or 0),) if objective=='support' else ())
+    # Collapse equal objective vectors for dominance checks; preserve their lists.
+    vectors=[vector(r) for r in rows]; unique=set(vectors)
+    front={v for v in unique if not any(u!=v and all(a>=b for a,b in zip(u,v)) for u in unique)}
+    return [r for r,v in zip(rows,vectors) if v in front]
+
+def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
+                  objective='protagonist', budget=5000, seed=42, progress=None, allow_indirect=False):
+    if objective not in OBJECTIVES or type(budget) is not int or not 100 <= budget <= 100000:
+        raise ValueError('Objetivo ou orçamento inválido.')
+    if type(seed) is not int or not 0<=seed<2**63: raise ValueError('Semente inválida.')
+    if not options: raise ValueError('Gere pelo menos uma lista inicial.')
+    catalog,raw=_indexes(core,gameplay); get=_compiler(catalog,raw)
+    line=evolution_line_map(list(raw.values())); zone=_energy_tuple(options[0]['energy_types'])
+    fixed=_shape(fixed); focus=tuple(options[0].get('diagnosis',{}).get('focus_ids',()))
+    base=_shape(options[0]['cards'])
+    for cid in focus:
+        fixed[cid]=max(fixed.get(cid,0),base.get(cid,0))
+    if not _energy_valid(zone) or any(not get(cid)[0] for cid in base.keys()|fixed.keys()):
+        raise ValueError('Lista inicial ou Zona não suportada.')
+    if not _structure(base,zone,get,line,fixed): raise ValueError('Lista inicial incompatível com cartas fixadas.')
+    if focus and objective in ('protagonist','shared') and not allow_indirect and energy_review([get(c)[0] for c in focus],zone)['blocked']:
+        raise ValueError('Energia incompatível com o foco.')
+    rivals=[]; excluded=[]
+    for entry in opponents:
+        ready=_compatible_reference(entry,get); other=_energy_tuple(entry.get('energy_types'))
+        name=str(entry.get('name','Rival'))
+        if not ready or (ready==base and set(other)==set(zone)) or any(r[1]==ready and set(r[2])==set(other) for r in rivals):
+            excluded.append(name); continue
+        if len(rivals)<3: rivals.append((name,ready,other))
+    if not rivals: raise ValueError('Selecione adversários suportados e diferentes da lista original.')
+    k=len(rivals); rng=random.Random(seed); search_seed=seed+40_000_000; intermediate_seed=seed+60_000_000; validation_seed=seed+80_000_000
+    # 4 independent holdout screens, each at most 1000 games/rival (batch limit).
+    final_n=min(1000, max(4,(budget//(4*k*4))//2*2))
+    search_n=16 if budget<10000 else 32 if budget<50000 else 64
+    search_cap=budget-4*final_n*k
+    if search_cap<search_n*k: search_n=max(2,(search_cap//k)//2*2)
+    inter_n=search_n*2
+    inter_count=min(8,search_cap//(5*inter_n*k))
+    inter_cap=search_cap
+    search_cap-=inter_count*inter_n*k
+    charged=0; completed=0; failures=0; cache={}; archive=[]; history=[]; final=[]
+    def valid(c):
+        return (sum(c.values())==20 and all(0<n<=2 and get(cid)[0] for cid,n in c.items())
+                and not any(c==r[1] and set(zone)==set(r[2]) for r in rivals)
+                and _structure(c,zone,get,line,fixed))
+    def evaluate(cards,phase,gen,parents=(),method='seed'):
+        nonlocal charged,completed,failures
+        sig=signature(cards); key=(phase,sig)
+        if key in cache: return cache[key]
+        n,s,cap={'search':(search_n,search_seed,search_cap),'intermediate':(inter_n,intermediate_seed,inter_cap),'validation':(final_n,validation_seed,budget)}[phase]
+        if charged+n*k>cap or not valid(cards): return None
+        charged+=n*k
+        try: screen=_screen(cards,zone,rivals,line,get,s,games_per_rival=n,focus_ids=focus)
+        except _HANDLERS: screen=None
+        if not screen or screen['games']!=n*k:
+            failures+=1; cache[key]=None
+            if progress: progress(charged,budget,gen,phase)
+            return None
+        completed+=screen['games']; m=measures(screen,priority)
+        row=dict(cards=dict(cards),metrics=m,score=merit(m,objective,priority),generation=gen,method=method,
+                 parents=list(parents),eligible=objective_eligible(objective,screen,focus),screen=screen)
+        cache[key]=row
+        if progress: progress(charged,budget,gen,phase)
+        return row
+    # Compile once, de-duplicate alternate art with identical gameplay.
+    known=[]; seen=set(); species=defaultdict(list)
+    for cid in sorted(catalog):
+        c=get(cid)[0]
+        if not c: continue
+        species[c.name.casefold()].append(c)
+        key=replace(c,id='')
+        if key not in seen or cid in base:
+            known.append(c); seen.add(key)
+    focused=[get(cid)[0] for cid in focus]
+    contexts={}
+    def mutation(parent, other=None):
+        cards=parent['cards']; mons=[get(cid)[0] for cid in cards if get(cid)[0].kind=='pokemon']
+        psig=signature(cards)
+        if psig not in contexts:
+            weights,_=diagnostic_priorities(parent['screen'],priority)
+            usage=usage_by_card(parent['screen'],priority)
+            names=Counter()
+            for cid,n in cards.items(): names[get(cid)[0].name.casefold()]+=n
+            pool=[]; probs=[]
+            for c in known:
+                if names[c.name.casefold()]>=2: continue
+                p=profile(c,zone,mons,focused)
+                if not p['roles']: continue
+                pool.append(c); probs.append(.15+max(0,p['score'])*.1+sum(weights.get(r,0) for r in p['roles']))
+            contexts[psig]=(usage,pool,probs)
+        usage,pool,probs=contexts[psig]
+        free=[cid for cid,n in cards.items() for _ in range(n-fixed.get(cid,0))]
+        if not free: return None
+        # A new evolutionary line is added as a package, with exact parent names.
+        def pkg(c):
+            result=[c.id]; cur=c
+            while cur.stage and cur.kind=='pokemon':
+                ps=[p for p in species[cur.evolves_from.casefold()] if p.stage==cur.stage-1 and (p.kind=='pokemon' or p.effect=='fossil')]
+                if not ps: return []
+                cur=rng.choice(ps)
+                existing=next((cid for cid in cards if get(cid)[0].name.casefold()==cur.name.casefold()),None)
+                if existing is None: result.append(cur.id)
+            return result
+        # Swap a whole set of prints of the same species (e.g. different Eevee).
+        # Doing this explicitly avoids the two-copies-by-name pool filter.
+        if rng.random()<.15:
+            old=rng.choice(free); c=get(old)[0]
+            alternatives=[x for x in species[c.name.casefold()] if x.id!=old and replace(x,id='')!=replace(c,id='')]
+            if alternatives:
+                inc=rng.choice(alternatives).id
+                n=cards[old]-fixed.get(old,0)
+                r=Counter(cards); r[old]-=n; r[inc]+=n
+                result={cid:q for cid,q in r.items() if q>0}
+                if valid(result): return result,'print_swap'
+        if other and rng.random()<.40:
+            diff=list((Counter(other['cards'])-Counter(cards)).elements()); rng.shuffle(diff)
+            incoming=diff[:rng.randint(1,min(3,len(diff)))] if diff else []
+            method='crossover'
+        else:
+            if not pool: return None
+            c=rng.choices(pool,weights=probs,k=1)[0]; incoming=pkg(c); method='package' if len(incoming)>1 else 'mutation'
+            if incoming and len(incoming)==1 and rng.random()<.25:
+                incoming.append(rng.choices(pool,weights=probs,k=1)[0].id)
+        if not incoming or len(incoming)>len(free): return None
+        # Sample without replacement from physical copies; low-use trainers have
+        # greater exploration weight, but high-use cards are not forbidden.
+        outgoing=[]; free=list(free)
+        for _ in incoming:
+            probs=[1.15-usage.get(cid,.5) if get(cid)[0].kind!='pokemon' else .55 for cid in free]
+            ix=rng.choices(range(len(free)),weights=probs,k=1)[0]; outgoing.append(free.pop(ix))
+        c=Counter(cards); c.subtract(outgoing); c.update(incoming)
+        result={cid:n for cid,n in c.items() if n>0}
+        return (result,method) if valid(result) else None
+    def ranked(rows): return sorted(rows,key=lambda r:(r['eligible'],r['score'],r['metrics']['win'],signature(r['cards'])),reverse=True)
+    base_row=evaluate(base,'search',0)
+    if base_row is None: raise ValueError('Não foi possível simular a referência.')
+    archive.append(base_row)
+    for opt in options[1:]:
+        c=_shape(opt['cards'])
+        if set(opt['energy_types'])==set(zone) and signature(c)!=signature(base) and valid(c):
+            r=evaluate(c,'search',0)
+            if r and r not in archive: archive.append(r)
+    gen=0; stagnant=0
+    while charged+search_n*k<=search_cap and stagnant<3:
+        gen+=1; old=len(archive)
+        front=ranked(pareto(archive,objective)); order=ranked(archive)
+        parents=[]
+        for r in order[:2]+front+order:
+            if r not in parents and (len(parents)<2 or all(distance(r['cards'],p['cards'])>=2 for p in parents)):
+                parents.append(r)
+            if len(parents)>=8: break
+        attempts=0; new=0
+        while new<12 and attempts<240 and charged+search_n*k<=search_cap:
+            attempts+=1; p=rng.choice(parents); q=rng.choice(parents)
+            proposal=mutation(p,q)
+            if not proposal: continue
+            cards,method=proposal
+            if ('search',signature(cards)) in cache: continue
+            r=evaluate(cards,'search',gen,[signature(p['cards']),signature(q['cards'])] if method=='crossover' else [signature(p['cards'])],method)
+            if r: archive.append(r); new+=1
+        best=ranked(archive)[0]
+        history.append(dict(generation=gen,new_candidates=len(archive)-old,charged_games=charged,
+                            best_win=best['metrics']['win'],best_focus=best['metrics']['focus'],best_cards=best['cards'],eligible=best['eligible']))
+        stagnant=stagnant+1 if len(archive)==old else 0
+    stop_reason='budget' if charged+search_n*k>search_cap else 'search_exhausted'
+    # Progressive selection: a separate larger sample for promising, diverse lists.
+    order=ranked(archive); front=ranked(pareto(archive,objective)); mid_picks=[]
+    if inter_count:
+        for r in order[:2]+front+order:
+            if r not in mid_picks and (len(mid_picks)<2 or all(distance(r['cards'],p['cards'])>=2 for p in mid_picks)):
+                mid_picks.append(r)
+            if len(mid_picks)>=inter_count: break
+        for r in order:
+            if len(mid_picks)>=inter_count: break
+            if r not in mid_picks: mid_picks.append(r)
+    intermediate=[]
+    for r in mid_picks:
+        v=evaluate(r['cards'],'intermediate',r['generation'],r['parents'],r['method'])
+        if v: intermediate.append(v)
+    # Choose all finalists before reading the holdout. Never mix sample sizes in ranking.
+    candidates=intermediate if len(intermediate)>=4 else archive
+    order=ranked(candidates); front=ranked(pareto(candidates,objective)); picks=[base_row]
+    for r in order[:1]+front+order:
+        if all(signature(r['cards'])!=signature(p['cards']) for p in picks) and (len(picks)<2 or all(distance(r['cards'],p['cards'])>=2 for p in picks[1:])): picks.append(r)
+        if len(picks)==4: break
+    for r in order:
+        if len(picks)==4: break
+        if all(signature(r['cards'])!=signature(p['cards']) for p in picks): picks.append(r)
+    for r in picks:
+        v=evaluate(r['cards'],'validation',r['generation'],r['parents'],r['method'])
+        if v: final.append(v)
+    if not final or final[0]['cards']!=base: raise ValueError('Validação da referência falhou; sem recomendação.')
+    original=final[0]; approved=[]
+    for r in final:
+        m=r['metrics']; b=original['metrics']; r['delta']=m['win']-b['win']; r['priority_delta']=m['priority']-b['priority']
+        r['approved']=r is not original and r['eligible'] and r['delta']>=.02 and (not priority or r['priority_delta']>=-.02)
+        if r['approved']: approved.append(r)
+    chosen=ranked(approved)[0] if approved else original
+    return dict(version='0.9.19',objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
+                charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
+                validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
+                intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],
+                candidates=len(archive),history=history,finalists=final,preferred_cards=chosen['cards'],recommended=chosen is not original,
+                original_meets_objective=original['eligible'],preferred_meets_objective=chosen['eligible'],excluded_rivals=excluded,
+                rivals=[r[0] for r in rivals],stop_reason=stop_reason,
+                search_results=[{k:v for k,v in r.items() if k!='screen'} for r in archive])

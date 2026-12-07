@@ -71,3 +71,14 @@ def focus_cautions(objective, before, after, a, b):
     if objective=='shared' and after['attack_presence'] is not None and after['attack_presence']<.25:
         reasons.append('O foco atacou em menos de 25% das partidas.')
     return reasons
+
+
+def objective_eligible(objective, screen, focus):
+    """Absolute, observed objective checks; no claim of causal support value."""
+    if objective=='competitive' or not focus: return bool(screen)
+    s=focus_summary(screen)
+    if not s['games']: return False
+    if objective=='protagonist': return (s['attack_share'] or 0)>=.5
+    if objective=='shared': return (s['attack_presence'] or 0)>=.25
+    if objective=='support': return (s['presence'] or 0)>=.65
+    return False
