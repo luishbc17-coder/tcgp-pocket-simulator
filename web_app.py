@@ -424,14 +424,15 @@ if current_view == 'Meu deck':
 
 
 # Keep internal IDs stable so the engine and historical replays stay compatible.
-SIMULATION_MODES = ('strategic', 'planning_v0915', 'tempo_pilot')
+SIMULATION_MODES = ('strategic', 'planning_v0915', 'tempo_pilot', 'decision_v0921')
 POLICY_LABELS = {
+    'decision_v0921': 'Planejamento tático v0.9.21 (experimental)',
     'tempo_pilot': 'Piloto de Ritmo (experimental)',
     'strategic': 'Estratégica v0.9.7',
     'planning_v0915': 'Planejadora v0.9.15',
     'planning': 'Planejadora v0.9.14 (referência)',
 }
-AB_MODES = ('planning_v0915', 'planning', 'strategic', 'tempo_pilot')
+AB_MODES = ('planning_v0915', 'planning', 'strategic', 'tempo_pilot', 'decision_v0921')
 
 def render_pilot_notes(trace):
     decisions = trace.get('pilot_decisions') or []

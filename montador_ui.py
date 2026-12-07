@@ -10,6 +10,7 @@ from battle_engine import RuleError, UnsupportedEffect
 from deck_lab import composition_report, completion_options, SCREEN_RIVALS, _compiler, _indexes, compare_energy_zones
 from deck_objectives import OBJECTIVES, energy_review, focus_summary, objective_eligible
 from evolution_ui import render_evolution
+from pilot_benchmark_ui import render_pilot_benchmark
 from deck_plans import PLAN_NAMES, role_plan_options
 from deck_refinement import LABELS as REFINEMENT_LABELS, refine_option
 from matchup_compatibility import inspect_deck
@@ -580,3 +581,5 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             _show_match_diagnostics(out['results'])
             st.download_button('Baixar validação (JSON)',json.dumps(out,ensure_ascii=False),
                                'validacao_montador.json','application/json', key='deck_lab_duel_export')
+
+        render_pilot_benchmark(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
