@@ -161,7 +161,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         agent_mode: str = 'baseline', *,
                         round_offset: int = 0, collect_details: bool = True,
                         agent_modes: tuple[str,str] | None = None,
-                        diagnose: bool = False, focus_ids=()) -> dict:
+                        diagnose: bool = False, focus_ids=(), collect_outcomes: bool = False) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
@@ -193,6 +193,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
     seat_splits = {'left_as_p0': Counter(), 'left_as_p1': Counter()}
     errors = []
     rounds = []
+    round_outcomes = []
     total_actions = 0
     total_turns = 0
     replay = None
@@ -235,6 +236,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                 outcome = 'right'
             if diagnostics is not None:
                 diagnostics.record(battle.match_observer.finish(battle), outcome)
+            if collect_outcomes: round_outcomes.append(outcome)
             counts[outcome] += 1
             splits['left_first' if left_goes_first else 'right_first'][outcome] += 1
             seat_splits['left_as_p1' if reverse else 'left_as_p0'][outcome] += 1
@@ -286,6 +288,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
         'decks': {'left': left_identity, 'right': right_identity},
         'matchup': matchup,
         'rounds': rounds,
+        'round_outcomes': round_outcomes if collect_outcomes else None,
         'validated_competitive': False,
         'disclaimer': ('Contagens de um agente heurístico em motor parcial. '
                        'NÃO são probabilidades reais de vitória do metagame.'),

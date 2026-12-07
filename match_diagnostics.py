@@ -1,7 +1,8 @@
 """v0.9.16: bounded observation of real audited action boundaries.
 No RNG, no policy changes, no claim of causality. One observer per game.
 """
-from collections import Counter
+from collections import Counter, defaultdict
+import re
 from battle_engine import Battle
 from battle_metrics import ATTACK, DIVING
 
@@ -30,6 +31,10 @@ class MatchObserver:
         self.focus_attack = False
         self.attempt_turns = set()
         self.attack_count = 0
+        self.contributions = defaultdict(Counter)
+        self.retreat_opportunities = set()
+        self.retreat_unlocks = set()
+        self.roster_cards = {c.id:c for c in battle.players[side].starting_roster}
         self.attacks_by_card = Counter()
         self.focus_in_hand = False
         self.focus_count = 0
@@ -41,6 +46,18 @@ class MatchObserver:
         p = b.players[self.side]
         self.seen.update(c.id for c in p.hand)
         self.focus_in_hand = self.focus_in_hand or any(c.id in self.focus for c in p.hand)
+        # Observable preconditions for two specific mobility cards. Never call
+        # a mutating action or assume the retreat is strategically desirable.
+        if b.current==self.side and b._in_turn and not b.finished and not p.trainer_locked and not p.retreated and p.active and p.active.can_retreat and p.bench:
+            old=Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium)
+            if old>0:
+                for card in p.hand:
+                    if card.effect not in ('leaf','x_speed'): continue
+                    if card.kind=='supporter' and p.supporter_used or card.kind=='item' and p.item_locked: continue
+                    new=Battle.retreat_cost(p.active,p.bench,p.retreat_discount+(2 if card.effect=='leaf' else 1),b.stadium)
+                    if new<old and len(p.active.energy)>=new:
+                        self.retreat_opportunities.add(card.id)
+                        if len(p.active.energy)<old: self.retreat_unlocks.add(card.id)
         for mon in p.all_in_play():
             self.seen.add(mon.card.id)
             if mon.card.id in self.focus and self.focus_first is None:
@@ -69,10 +86,13 @@ class MatchObserver:
                     self.flags.add(key); self.turn_counts[key] += 1
             if p.zone_energy is not None and not p.energy_used:
                 self.flags.add('unused_zone'); self.turn_counts['unused_zone'] += 1
-        if action in ('play_trainer','equip_tool','play_stadium','rare_candy'):
-            card = args[0] if args else kwargs.get({'equip_tool':'tool','rare_candy':'candy'}.get(action,'card'))
+        if action in ('play_trainer','equip_tool','play_stadium','rare_candy','use_ability'):
+            if action=='use_ability':
+                mon=args[0] if args else kwargs.get('pokemon'); card=mon.card if mon is not None else None
+            else:
+                card = args[0] if args else kwargs.get({'equip_tool':'tool','rare_candy':'candy'}.get(action,'card'))
             if card is not None:
-                return card.id
+                return (card.id, b.turn, [(m,m.damage,len(m.energy),m.max_hp) for m in p.all_in_play()],len(b.log))
         return None
 
     def after(self, b, action, token):
@@ -80,6 +100,10 @@ class MatchObserver:
             turn, cid, cursor = token
             events = b.log[cursor:]
             resolved = any((m := ATTACK.match(e) or DIVING.match(e)) and int(m.group(1)) == self.side for e in events)
+            for e in events:
+                m=ATTACK.match(e)
+                if m and int(m.group(1))==self.side and cid is not None:
+                    self.contributions[cid]["reported_attack_damage"]+=int(m.group(4))
             if resolved:
                 self.attack_count += 1
                 self.attacks_by_card[cid] += 1
@@ -88,12 +112,36 @@ class MatchObserver:
                     self.focus_attack = True; self.focus_count += 1
             elif any(e in (f'P{self.side} Confusion: tails',f'P{self.side} Mirror Shot restriction: tails') for e in events):
                 self.flags.add('coin_block')
-        elif action in ('play_trainer','equip_tool','play_stadium','rare_candy') and token is not None:
-            self.used.add(token); self.seen.add(token)
+        elif action in ('play_trainer','equip_tool','play_stadium','rare_candy','use_ability') and token is not None:
+            cid,turn,previous,cursor=token
+            if action!='use_ability': self.used.add(cid); self.seen.add(cid)
+            c=self.contributions[cid]; c['actions']+=1
+            # Immediate state differences only on the same surviving instances;
+            # exclude automatic checkup and changes caused by a turn transition.
+            if b.turn==turn and b.current==self.side:
+                own={id(m):m for m in b.players[self.side].all_in_play()}
+                for m,damage,energy,hp in previous:
+                    if id(m) not in own: continue
+                    c['immediate_heal_hp']+=max(0,damage-m.damage)
+                    c['immediate_energy_gain_on_targets']+=max(0,len(m.energy)-energy)
+                    c['immediate_energy_loss_on_targets']+=max(0,energy-len(m.energy))
+                    c['immediate_hp_capacity_gain']+=max(0,m.max_hp-hp)
+                if any(m for m,_,_,_ in previous if id(m) not in own): c['actions_with_departures']+=1
+            else: c['actions_crossing_turn']+=1
         self.observe(b)
 
     def finish(self,b):
         p = b.players[self.side]
+        # Protection from logs explicitly naming an owned tool; no attribution
+        # of unlogged reductions or damage that would have been overkill.
+        tool_ids=defaultdict(set)
+        for c in self.roster_cards.values():
+            if c.kind=='tool': tool_ids[c.name].add(c.id)
+        tool_names={name:next(iter(ids)) for name,ids in tool_ids.items() if len(ids)==1}
+        for event in b.log:
+            m=re.match(r'^P'+str(self.side)+r' (.+?): prevents (\d+) (?:attack |Ability )?damage(?: |$)',event)
+            if m and m.group(1) in tool_names:
+                self.contributions[tool_names[m.group(1)]]['logged_prevention_hp']+=int(m.group(2))
         if self.first_attack is None: self.flags.add('no_attack')
         if p.turns_taken >= 2 and (self.first_attack is None or self.first_attack > 2): self.flags.add('late_attack')
         if not p.all_in_play(): self.flags.add('empty_board')
@@ -111,6 +159,7 @@ class MatchDiagnostics:
         self.first_attacks = {k:Counter() for k in self.groups}
         self.pokemon_attacks = {k:Counter() for k in self.groups}
         self.turns = {k:Counter() for k in self.groups}
+        self.contributions = {}
 
     def record(self, observer, outcome):
         k = {'left':'win','right':'loss','draw':'draw'}[outcome]
@@ -127,6 +176,13 @@ class MatchDiagnostics:
             c['seen'] += cid in observer.seen
             c['used'] += cid in observer.used
             c['seen_unused'] += cid in observer.seen and cid not in observer.used
+            if observer.roster_cards[cid].effect in ('leaf','x_speed'):
+                c['retreat_opportunity_games'] += cid in observer.retreat_opportunities
+                c['retreat_unlock_games'] += cid in observer.retreat_unlocks
+                c['retreat_opportunity_unused_games'] += cid in observer.retreat_opportunities and cid not in observer.used
+        for cid,values in observer.contributions.items():
+            if cid not in observer.cards: continue
+            self.contributions.setdefault(cid,{'name':observer.cards[cid],'groups':{x:Counter() for x in self.groups}})['groups'][k].update(values)
 
     def report(self):
         issues = []
@@ -141,9 +197,11 @@ class MatchDiagnostics:
                 loss_rate=lr,win_rate=wr,excess_loss_rate=delta,hypothesis=suggestion,
                 exploratory=True, terminal=(key=='empty_board'), sufficient_groups=wins>=20 and losses>=20))
         issues.sort(key=lambda r:(r['key']=='empty_board',-(r['excess_loss_rate'] if r['excess_loss_rate'] is not None else -2),-r['loss_games'],r['key']))
-        return {'schema':1,'focus_ids':list(self.focus),'groups':{k:dict(v) for k,v in self.groups.items()},
+        return {'schema':2,'focus_ids':list(self.focus),'groups':{k:dict(v) for k,v in self.groups.items()},
                 'turn_counts':{k:dict(v) for k,v in self.turns.items()},'issues':issues,
                 'first_attack_own_turn':{k:dict(v) for k,v in self.first_attacks.items()},
                 'attacks_by_card_id':{k:dict(v) for k,v in self.pokemon_attacks.items()},
                 'trainers':{cid:{'name':c['name'],'groups':{k:dict(v) for k,v in c['groups'].items()}} for cid,c in sorted(self.cards.items())},
+                'contributions':{cid:{'name':c['name'],'groups':{k:dict(v) for k,v in c['groups'].items()}} for cid,c in sorted(self.contributions.items())},
+                'contribution_note':'Dano de ataque registrado, não efetivo; cura/energia/HP são diferenças imediatas nos mesmos Pokémon em ações sem troca de turno; ganhos de energia incluem transferências, não apenas geração. Proteção só quando explicitamente registrada para ferramenta. Oportunidade de recuo: condições observadas de Leaf/X Speed e desconto útil, não decisão ótima. Ausência de registro não prova efeito zero.',
                 'note':'Indicadores observacionais em partidas válidas; podem coexistir. Taxas por grupo de resultado (todos os jogos do grupo). Mão observada nas fronteiras de ações; não registra compras transitórias. Uso não prova contribuição causal. Ataque resolvido exige log reconhecido; sem ataque pode incluir efeitos não registrados.'}

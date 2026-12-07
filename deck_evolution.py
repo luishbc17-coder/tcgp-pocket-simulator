@@ -5,6 +5,7 @@ results are fed back into search. Cache is local to a run and phase-specific.
 from collections import Counter, defaultdict
 from dataclasses import replace
 import random
+from evolution_statistics import compare, conservative_merit, wilson
 from deck_lab import (_indexes, _compiler, _shape, _energy_tuple, _energy_valid,
                       _structure, _compatible_reference, _screen, _HANDLERS)
 from gameplay_catalog import evolution_line_map
@@ -72,15 +73,16 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     if not rivals: raise ValueError('Selecione adversários suportados e diferentes da lista original.')
     k=len(rivals); rng=random.Random(seed); search_seed=seed+40_000_000; intermediate_seed=seed+60_000_000; validation_seed=seed+80_000_000
     # 4 independent holdout screens, each at most 1000 games/rival (batch limit).
-    final_n=min(1000, max(4,(budget//(4*k*4))//2*2))
+    final_n=min(1000, max(4,round(budget*.46/(8*k))*2))
     search_n=16 if budget<10000 else 32 if budget<50000 else 64
     search_cap=budget-4*final_n*k
     if search_cap<search_n*k: search_n=max(2,(search_cap//k)//2*2)
     inter_n=search_n*2
-    inter_count=min(8,search_cap//(5*inter_n*k))
+    inter_count=min(8,max(0,(search_cap-search_n*k)//(2*inter_n*k)),int(budget*.155/(inter_n*k)))
     inter_cap=search_cap
     search_cap-=inter_count*inter_n*k
     charged=0; completed=0; failures=0; cache={}; archive=[]; history=[]; final=[]
+    failure_log=[]; interventions=[]; learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0}); method_learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0})
     def valid(c):
         return (sum(c.values())==20 and all(0<n<=2 and get(cid)[0] for cid,n in c.items())
                 and not any(c==r[1] and set(zone)==set(r[2]) for r in rivals)
@@ -92,15 +94,21 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         n,s,cap={'search':(search_n,search_seed,search_cap),'intermediate':(inter_n,intermediate_seed,inter_cap),'validation':(final_n,validation_seed,budget)}[phase]
         if charged+n*k>cap or not valid(cards): return None
         charged+=n*k
-        try: screen=_screen(cards,zone,rivals,line,get,s,games_per_rival=n,focus_ids=focus)
-        except _HANDLERS: screen=None
+        errors=[]
+        try: screen=_screen(cards,zone,rivals,line,get,s,games_per_rival=n,focus_ids=focus,paired=True,failure_details=errors)
+        except _HANDLERS + (AssertionError,) as exc:
+            errors.append(dict(type=type(exc).__name__,message=str(exc))); screen=None
         if not screen or screen['games']!=n*k:
             failures+=1; cache[key]=None
+            failure_log.append(dict(phase=phase,generation=gen,cards=dict(cards),energy_types=list(zone),seed=s,games_per_rival=n,details=errors or [{"message":"Tela incompleta ou inválida; sem detalhe do motor."}]))
             if progress: progress(charged,budget,gen,phase)
             return None
         completed+=screen['games']; m=measures(screen,priority)
         row=dict(cards=dict(cards),metrics=m,score=merit(m,objective,priority),generation=gen,method=method,
-                 parents=list(parents),eligible=objective_eligible(objective,screen,focus),screen=screen)
+                 parents=list(parents),eligible=objective_eligible(objective,screen,focus),screen=screen,
+                 conservative_score=conservative_merit(screen,m,objective,merit),win_interval=list(wilson(screen['wins'],screen['games'])))
+        if phase=='search' and ('search',signature(base)) in cache and cache[('search',signature(base))]:
+            row['comparison_to_original']=compare(screen,cache[('search',signature(base))]['screen'])
         cache[key]=row
         if progress: progress(charged,budget,gen,phase)
         return row
@@ -115,7 +123,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             known.append(c); seen.add(key)
     focused=[get(cid)[0] for cid in focus]
     contexts={}
-    def mutation(parent, other=None):
+    def context(parent):
         cards=parent['cards']; mons=[get(cid)[0] for cid in cards if get(cid)[0].kind=='pokemon']
         psig=signature(cards)
         if psig not in contexts:
@@ -130,7 +138,9 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                 if not p['roles']: continue
                 pool.append(c); probs.append(.15+max(0,p['score'])*.1+sum(weights.get(r,0) for r in p['roles']))
             contexts[psig]=(usage,pool,probs)
-        usage,pool,probs=contexts[psig]
+        return contexts[psig]
+    def mutation(parent, other=None):
+        cards=parent['cards']; usage,pool,probs=context(parent)
         free=[cid for cid,n in cards.items() for _ in range(n-fixed.get(cid,0))]
         if not free: return None
         # A new evolutionary line is added as a package, with exact parent names.
@@ -145,7 +155,10 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             return result
         # Swap a whole set of prints of the same species (e.g. different Eevee).
         # Doing this explicitly avoids the two-copies-by-name pool filter.
-        if rng.random()<.15:
+        # Mild adaptive preference, with exploration floor; not a causal estimate.
+        def weight(method):
+            d=method_learning[method]; return max(.5,min(2.,1+4*d['sum_delta']/(d['tests']+5)))
+        if rng.random()<min(.30,.15*weight('print_swap')):
             old=rng.choice(free); c=get(old)[0]
             alternatives=[x for x in species[c.name.casefold()] if x.id!=old and replace(x,id='')!=replace(c,id='')]
             if alternatives:
@@ -154,14 +167,14 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                 r=Counter(cards); r[old]-=n; r[inc]+=n
                 result={cid:q for cid,q in r.items() if q>0}
                 if valid(result): return result,'print_swap'
-        if other and rng.random()<.40:
+        if other and rng.random()<min(.65,.40*weight('crossover')):
             diff=list((Counter(other['cards'])-Counter(cards)).elements()); rng.shuffle(diff)
             incoming=diff[:rng.randint(1,min(3,len(diff)))] if diff else []
             method='crossover'
         else:
             if not pool: return None
-            c=rng.choices(pool,weights=probs,k=1)[0]; incoming=pkg(c); method='package' if len(incoming)>1 else 'mutation'
-            if incoming and len(incoming)==1 and rng.random()<.25:
+            c=rng.choices(pool,weights=[v*max(.5,min(2.,1+4*learning[x.id]['sum_delta']/(learning[x.id]['tests']+5))) for x,v in zip(pool,probs)],k=1)[0]; incoming=pkg(c); method='package' if len(incoming)>1 else 'mutation'
+            if incoming and len(incoming)==1 and rng.random()<min(.45,.25*weight('mutation')):
                 incoming.append(rng.choices(pool,weights=probs,k=1)[0].id)
         if not incoming or len(incoming)>len(free): return None
         # Sample without replacement from physical copies; low-use trainers have
@@ -173,9 +186,44 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         c=Counter(cards); c.subtract(outgoing); c.update(incoming)
         result={cid:n for cid,n in c.items() if n>0}
         return (result,method) if valid(result) else None
-    def ranked(rows): return sorted(rows,key=lambda r:(r['eligible'],r['score'],r['metrics']['win'],signature(r['cards'])),reverse=True)
+    local_queues={}
+    def local_swap(parent):
+        cards=parent['cards']; sig=signature(cards)
+        if sig not in local_queues:
+            usage,pool,probs=context(parent)
+            # Low observed usage is a test priority, not a deletion rule.
+            # Keep Pokemon and fixed cards in this controlled pass.
+            outgoing=sorted((cid for cid,n in cards.items() if n>fixed.get(cid,0) and get(cid)[0].kind!='pokemon'),key=lambda cid:(usage.get(cid,.65),cid))[:4]
+            incoming=sorted(zip(pool,probs),key=lambda t:(-(t[1]+learning[t[0].id]['sum_delta']/(learning[t[0].id]['tests']+5)),t[0].id))
+            # First try each role and the strongest diagnostic alternatives;
+            # round-robin the outgoing cards rather than exhausting one slot.
+            choices=[]; seen_roles=set(); mons=[get(cid)[0] for cid in cards if get(cid)[0].kind=='pokemon']
+            for c,w in incoming:
+                if c.kind=='pokemon' or c.id in outgoing: continue
+                roles=profile(c,zone,mons,focused)['roles']
+                if set(roles)-seen_roles: choices.append(c.id); seen_roles.update(roles)
+                if len(choices)>=8: break
+            for c,w in incoming:
+                if c.kind!='pokemon' and c.id not in choices and c.id not in outgoing: choices.append(c.id)
+                if len(choices)>=12: break
+            local_queues[sig]=[(old,new) for new in choices for old in outgoing if old!=new]
+        queue=local_queues[sig]
+        while queue:
+            old,new=queue.pop(0); c=Counter(cards); c[old]-=1; c[new]+=1
+            proposal={cid:n for cid,n in c.items() if n>0}
+            if valid(proposal) and ('search',signature(proposal)) not in cache: return proposal,'controlled_swap'
+        return None
+    def learn(row,parent):
+        method=row['method']; effect=compare(row['screen'],parent['screen'])
+        added=dict(Counter(row['cards'])-Counter(parent['cards'])); removed=dict(Counter(parent['cards'])-Counter(row['cards']))
+        d=method_learning[method]; d['tests']+=1; d['sum_delta']+=effect['delta']; d['positive']+=effect['delta']>0
+        if sum(added.values())==sum(removed.values())==1:
+            cid=next(iter(added)); d=learning[cid]; d['tests']+=1; d['sum_delta']+=effect['delta']; d['positive']+=effect['delta']>0
+            interventions.append(dict(generation=row['generation'],method=method,added=added,removed=removed,parent_cards=parent['cards'],cards=row['cards'],effect=effect,priority_delta=row['metrics']['priority']-parent['metrics']['priority'],focus_delta=row['metrics']['focus']['attack_share']-parent['metrics']['focus']['attack_share'] if row['metrics']['focus']['attack_share'] is not None and parent['metrics']['focus']['attack_share'] is not None else None))
+    def ranked(rows): return sorted(rows,key=lambda r:(r['eligible'],r['conservative_score']+.15*r.get('comparison_to_original',{}).get('lower',0.),r['metrics']['win'],signature(r['cards'])),reverse=True)
     base_row=evaluate(base,'search',0)
     if base_row is None: raise ValueError('Não foi possível simular a referência.')
+    base_row['comparison_to_original']=compare(base_row['screen'],base_row['screen'])
     archive.append(base_row)
     for opt in options[1:]:
         c=_shape(opt['cards'])
@@ -194,12 +242,18 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         attempts=0; new=0
         while new<12 and attempts<240 and charged+search_n*k<=search_cap:
             attempts+=1; p=rng.choice(parents); q=rng.choice(parents)
-            proposal=mutation(p,q)
+            # Reserve about half the successful slots for local tests. First
+            # generation uses the reference, subsequent ones exploit elite lists.
+            if new<6:
+                p=base_row if gen==1 else parents[new%min(3,len(parents))]
+                proposal=local_swap(p)
+                if not proposal: proposal=mutation(p,q)
+            else: proposal=mutation(p,q)
             if not proposal: continue
             cards,method=proposal
             if ('search',signature(cards)) in cache: continue
             r=evaluate(cards,'search',gen,[signature(p['cards']),signature(q['cards'])] if method=='crossover' else [signature(p['cards'])],method)
-            if r: archive.append(r); new+=1
+            if r: archive.append(r); new+=1; learn(r,p)
         best=ranked(archive)[0]
         history.append(dict(generation=gen,new_candidates=len(archive)-old,charged_games=charged,
                             best_win=best['metrics']['win'],best_focus=best['metrics']['focus'],best_cards=best['cards'],eligible=best['eligible']))
@@ -208,7 +262,9 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     # Progressive selection: a separate larger sample for promising, diverse lists.
     order=ranked(archive); front=ranked(pareto(archive,objective)); mid_picks=[]
     if inter_count:
+        mid_picks=[base_row]
         for r in order[:2]+front+order:
+            if len(mid_picks)>=inter_count: break
             if r not in mid_picks and (len(mid_picks)<2 or all(distance(r['cards'],p['cards'])>=2 for p in mid_picks)):
                 mid_picks.append(r)
             if len(mid_picks)>=inter_count: break
@@ -220,6 +276,10 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         v=evaluate(r['cards'],'intermediate',r['generation'],r['parents'],r['method'])
         if v: intermediate.append(v)
     # Choose all finalists before reading the holdout. Never mix sample sizes in ranking.
+    mid_base=next((r for r in intermediate if r['cards']==base),None)
+    if mid_base:
+        for r in intermediate:
+            r['comparison_to_original']=compare(r['screen'],mid_base['screen'])
     candidates=intermediate if len(intermediate)>=4 else archive
     order=ranked(candidates); front=ranked(pareto(candidates,objective)); picks=[base_row]
     for r in order[:1]+front+order:
@@ -235,14 +295,21 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     original=final[0]; approved=[]
     for r in final:
         m=r['metrics']; b=original['metrics']; r['delta']=m['win']-b['win']; r['priority_delta']=m['priority']-b['priority']
-        r['approved']=r is not original and r['eligible'] and r['delta']>=.02 and (not priority or r['priority_delta']>=-.02)
+        r['comparison']=compare(r['screen'],original['screen'],comparisons=3)
+        r['priority_comparison']=compare(r['screen'],original['screen'],rival=priority,comparisons=3) if priority in [x[0] for x in rivals] else None
+        # A positive point estimate is not a confirmed improvement. No holdout feedback.
+        r['approved']=r is not original and r['eligible'] and r['delta']>=.02 and r['comparison']['lower']>0 and (not priority or r['priority_delta']>=-.02)
+        r['status']='reference' if r is original else 'approved' if r['approved'] else 'ineligible' if not r['eligible'] else 'promising_unconfirmed' if r['delta']>0 else 'not_improved'
+        r['added']=dict(Counter(r['cards'])-Counter(base)); r['removed']=dict(Counter(base)-Counter(r['cards']))
         if r['approved']: approved.append(r)
     chosen=ranked(approved)[0] if approved else original
-    return dict(version='0.9.19',objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
+    return dict(version='0.9.20',objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
                 charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
                 validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
                 intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],
-                candidates=len(archive),history=history,finalists=final,preferred_cards=chosen['cards'],recommended=chosen is not original,
+                candidates=len(archive),initial_seeds=sum(r['generation']==0 for r in archive),history=history,finalists=final,preferred_cards=chosen['cards'],recommended=chosen is not original,
+                failure_log=failure_log,partial_games_in_failed_screens=sum(e.get('completed',0)+e.get('completed_previous',0) for f in failure_log for e in f['details']),interventions=interventions,learning={'cards':{cid:d for cid,d in learning.items() if d['tests']},'methods':{m:d for m,d in method_learning.items() if d['tests']}},
+                statistics_note='Intervalos Wilson/Bonferroni aproximados, emparelhamento por semente e rival, 3 comparações finais; empates não são vitórias. Resultados adaptativos da busca são exploratórios.',
                 original_meets_objective=original['eligible'],preferred_meets_objective=chosen['eligible'],excluded_rivals=excluded,
                 rivals=[r[0] for r in rivals],stop_reason=stop_reason,
                 search_results=[{k:v for k,v in r.items() if k!='screen'} for r in archive])

@@ -555,7 +555,7 @@ def _compatible_reference(rec, get, energy=None):
         return None
 
 
-def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=()):
+def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=(), failure_details=None, paired=False):
     from batch_runner import run_technical_batch
     if order is None:
         order = [cid for cid,n in sorted(cards.items()) for _ in range(n)]
@@ -569,14 +569,18 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
             return None
         right = [get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)]
         report = run_technical_batch(deck,right,energy,zone,line_map=line,games=games_per_rival,
-            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids)
+            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids,collect_outcomes=paired)
         if report['completed']!=games_per_rival or report['failed']:
+            if failure_details is not None:
+                failure_details.append(dict(rival=label,seed=report['seed'],completed=report['completed'],failed=report['failed'],not_attempted=report['not_attempted'],errors=report['errors'],completed_previous=sum(r['played'] for r in rows)))
             return None
         rows.append(dict(name=label,wins=report['outcomes']['left'],losses=report['outcomes']['right'],
                          draws=report['outcomes']['draw'],played=games_per_rival,
                          first_wins=report['first_player_splits']['left_first']['left'],
                          second_wins=report['first_player_splits']['right_first']['left'],
                          match_diagnostics=report.get('match_diagnostics')))
+        if paired:
+            rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
     if not rows:
         return None
     games = games_per_rival*len(rows)

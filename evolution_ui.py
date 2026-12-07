@@ -12,7 +12,7 @@ def rate(v): return '—' if v is None else f'{v:.1%}'.replace('.',',')
 def render_evolution(*, spec, options, draft, energy, focus, objective, allow_indirect,
                      core, by_id, get_gameplay, presets, get_preset, eligible, priority, screen_rivals, seed, draft_key):
     st.divider()
-    st.subheader('Otimização evolutiva automática · v0.9.19')
+    st.subheader('Otimização evolutiva automática · v0.9.20')
     st.caption('Várias gerações, limite global de partidas e validação independente. A Zona permanece fixa. Orçamentos altos podem exceder os recursos do Streamlit Cloud.')
     budget=st.select_slider('Orçamento máximo de partidas completas',options=list(BUDGETS),value=5000,key='evo_budget')
     seeds=list(options)
@@ -25,10 +25,33 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
         locked=st.multiselect('Cartas obrigatórias na evolução (todas as cópias)',list(draft),default=list(focus),
             format_func=lambda cid:by_id.get(cid,{}).get('name',cid),key='evo_locked_'+','.join(sorted(draft)))
         fixed={cid:draft[cid] for cid in locked}
+    with st.expander('População adicional — importar decks de outros objetivos',expanded=False):
+        st.caption('Importe listas JSON de finalistas ou relatórios evolutivos. Serão reavaliados do zero; taxas antigas não entram na seleção. Mesma Zona e cartas obrigatórias da referência.')
+        imports=st.file_uploader('Listas ou relatórios JSON',type=['json'],accept_multiple_files=True,key='evo_import_v0920')
+        extra=[]
+        for f in imports or []:
+            try:
+                if f.size>5_000_000: raise ValueError('Arquivo acima de 5 MB')
+                data=json.loads(f.getvalue())
+                if not isinstance(data,dict): raise ValueError('Objeto JSON esperado')
+                rows=data.get('finalists',[data]); zone=data.get('energy_types',[])
+                if not isinstance(rows,list): raise ValueError('Finalistas inválidos')
+                for row in rows:
+                    if not isinstance(row,dict): continue
+                    cards=row.get('cards',{}); e=row.get('energy_types',zone)
+                    if not isinstance(cards,dict) or not isinstance(e,list) or not all(isinstance(x,str) for x in e): continue
+                    if not all(isinstance(cid,str) and cid in by_id and type(n) is int and 1<=n<=2 for cid,n in cards.items()): continue
+                    if sum(cards.values())!=20 or any(cards.get(cid,0)<n for cid,n in fixed.items()): continue
+                    if not seeds or set(e)!=set(seeds[0]['energy_types']): continue
+                    if any(x['cards']==cards for x in seeds+extra): continue
+                    if len(extra)<12: extra.append(dict(name='Importado',cards=cards,energy_types=e))
+            except (ValueError,TypeError,UnicodeError) as exc: st.warning(f'{f.name}: {exc}')
+        seeds+=extra
+        if imports: st.caption(f'{len(extra)} listas adicionais preliminarmente aceitas; o motor verifica a estrutura antes de simular.')
     defaults=list(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
     rivals=st.multiselect('Adversários da otimização',eligible,default=[x for x in defaults if x in eligible],max_selections=3,
         format_func=lambda slug:presets[slug]['name'],key='evo_rivals')
-    run_spec=(spec,budget,tuple(sorted(fixed.items())),tuple(rivals),tuple(tuple(sorted(x['cards'].items())) for x in seeds))
+    run_spec=('0.9.20',spec,budget,tuple(sorted(fixed.items())),tuple(rivals),tuple(tuple(sorted(x['cards'].items())) for x in seeds))
     if not seeds: st.info('Gere as sugestões de deck ou complete um rascunho de 20 cartas.')
     if st.button('Otimizar automaticamente',disabled=not seeds or not rivals,key='evo_run',width='stretch'):
         try:
@@ -54,10 +77,35 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
     if r['history']:
         st.dataframe([{'Geração':h['generation'],'Novos candidatos':h['new_candidates'],'Melhor taxa na busca':rate(h['best_win']),'Objetivo atendido':h['eligible'],'Partidas reservadas':h['charged_games']} for h in r['history']],hide_index=True,width='stretch')
     st.markdown('**Validação independente — referência e finalistas**')
-    st.dataframe([{'Lista':'Original' if j==0 else f'Finalista {j}','Vitórias':rate(x['metrics']['win']),'Rival prioritário':rate(x['metrics']['priority']), 'Começando':rate(x['metrics']['first']), 'Em segundo':rate(x['metrics']['second']), 'Foco atacou':rate(x['metrics']['focus']['attack_presence']), 'Foco nos ataques':rate(x['metrics']['focus']['attack_share']), 'Objetivo atendido':x['eligible'],'Aprovada':x['approved']} for j,x in enumerate(r['finalists'])],hide_index=True,width='stretch')
-    st.caption('Aprovação: +2 p.p. de vitórias gerais, sem perda maior que 2 p.p. no rival prioritário, e objetivo atendido. Filtro heurístico, não teste de significância.')
+    st.dataframe([{'Lista':'Original' if j==0 else f'Finalista {j}','Vitórias':rate(x['metrics']['win']),'Rival prioritário':rate(x['metrics']['priority']), 'Começando':rate(x['metrics']['first']), 'Em segundo':rate(x['metrics']['second']), 'Foco atacou':rate(x['metrics']['focus']['attack_presence']), 'Foco nos ataques':rate(x['metrics']['focus']['attack_share']), 'Objetivo atendido':x['eligible'],'Δ vitórias (p.p.)':round(100*x['delta'],2),'Limite inferior (p.p.)':round(100*x['comparison']['lower'],2),'Limite superior (p.p.)':round(100*x['comparison']['upper'],2),'Situação':{'reference':'Referência','approved':'Aprovada','ineligible':'Fora do objetivo','promising_unconfirmed':'Promissora, não confirmada','not_improved':'Sem ganho observado'}[x['status']],'Aprovada':x['approved']} for j,x in enumerate(r['finalists'])],hide_index=True,width='stretch')
+    st.caption('Aprovação: ganho observado ≥2 p.p., limite inferior aproximado acima de zero na comparação emparelhada (Wilson/Bonferroni, três finalistas), perda no rival prioritário ≤2 p.p. e objetivo atendido. O filtro do rival e do foco é heurístico. Empate não é vitória. Resultados de busca são exploratórios.')
+    with st.expander('Intervenções controladas e aprendizado da execução',expanded=False):
+        def names(cards): return ', '.join(f'{n}× {by_id.get(cid,{}).get("name",cid)}' for cid,n in cards.items())
+        st.caption('Trocas de uma única cópia, comparadas com seu deck pai nas mesmas sementes da busca. Não são confirmações independentes; a ordem da busca influencia as escolhas.')
+        st.dataframe([{'Geração':x['generation'],'Sai':names(x['removed']),'Entra':names(x['added']),'Δ vitórias (p.p.)':round(100*x['effect']['delta'],2),'Limite inferior (p.p.)':round(100*x['effect']['lower'],2),'Limite superior (p.p.)':round(100*x['effect']['upper'],2),'Partidas por lista':x['effect']['games']} for x in r['interventions']],hide_index=True,width='stretch')
+        st.dataframe([{'Operação':m,'Testes':d['tests'],'Melhorias observadas':d['positive'],'Δ médio (p.p.)':round(100*d['sum_delta']/d['tests'],2)} for m,d in r['learning']['methods'].items()],hide_index=True,width='stretch')
+    if r['failure_log']:
+        with st.expander('Falhas de simulação — sementes, listas e erros'):
+            st.json(r['failure_log'])
+    with st.expander('Contribuição observada das cartas — finalistas',expanded=False):
+        for j,x in enumerate(r['finalists']):
+            st.markdown('**'+('Original' if j==0 else f'Finalista {j}')+'**')
+            for rival in x['screen']['rivals']:
+                d=rival.get('match_diagnostics') or {}; st.caption(rival['name'])
+                rows=[]
+                for cid,c in d.get('contributions',{}).items():
+                    total=lambda key:sum(g.get(key,0) for g in c['groups'].values())
+                    rows.append({'Carta':c['name'],'Ações':total('actions'),'Dano de ataque registrado':total('reported_attack_damage'),'Cura imediata HP':total('immediate_heal_hp'),'Energia recebida':total('immediate_energy_gain_on_targets'),'Energia removida':total('immediate_energy_loss_on_targets'),'Capacidade HP adicionada':total('immediate_hp_capacity_gain'),'Proteção registrada HP':total('logged_prevention_hp')})
+                if rows: st.dataframe(rows,hide_index=True,width='stretch')
+                opportunities=[]
+                for cid,c in d.get('trainers',{}).items():
+                    if not any('retreat_opportunity_games' in g for g in c['groups'].values()): continue
+                    total=lambda key:sum(g.get(key,0) for g in c['groups'].values())
+                    opportunities.append({'Carta':c['name'],'Mão observada':total('seen'),'Usada':total('used'),'Recuo com desconto possível':total('retreat_opportunity_games'),'Desbloquearia recuo':total('retreat_unlock_games'),'Oportunidade sem uso na partida':total('retreat_opportunity_unused_games')})
+                if opportunities: st.dataframe(opportunities,hide_index=True,width='stretch')
+                if d.get('contribution_note'): st.caption(d['contribution_note'])
     for j,x in enumerate(r['finalists']):
         st.download_button(f'Baixar lista {"original" if j==0 else "finalista "+str(j)}',json.dumps({'name':f'Evolução {j}','cards':x['cards'],'energy_types':r['energy_types']},ensure_ascii=False),f'evolucao_deck_{j}.json','application/json',key=f'evo_deck_{j}')
-    st.download_button('Baixar relatório completo da evolução (JSON)',json.dumps(r,ensure_ascii=False),'otimizacao_v0919.json','application/json',key='evo_export')
+    st.download_button('Baixar relatório completo da evolução (JSON)',json.dumps(r,ensure_ascii=False),'otimizacao_v0920.json','application/json',key='evo_export')
     if r['recommended'] and st.button('Aplicar melhor deck validado',key='evo_apply'):
         st.session_state[draft_key]=dict(r['preferred_cards']); st.session_state['_deck_lab_next_focus']=r['focus']; st.rerun()

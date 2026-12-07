@@ -82,7 +82,7 @@ def _show_match_diagnostics(rows):
     available = [r for r in rows if r.get('match_diagnostics')]
     if not available:
         return
-    with st.expander('Diagnóstico v0.9.19 — partidas completas', expanded=False):
+    with st.expander('Diagnóstico v0.9.20 — partidas completas', expanded=False):
         st.caption('Compara vitórias e derrotas separadamente. São indícios observacionais, não causas comprovadas. '
                    'A IA pode influenciar os resultados. Aberturas sem pressão não entram aqui.')
         for row in available:
