@@ -11,6 +11,7 @@ from deck_lab import composition_report, completion_options, SCREEN_RIVALS, _com
 from deck_objectives import OBJECTIVES, energy_review, focus_summary, objective_eligible
 from evolution_ui import render_evolution
 from pilot_benchmark_ui import render_pilot_benchmark
+from pilot_ablation_ui import render_pilot_ablation
 from deck_plans import PLAN_NAMES, role_plan_options
 from deck_refinement import LABELS as REFINEMENT_LABELS, refine_option
 from matchup_compatibility import inspect_deck
@@ -583,3 +584,4 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                'validacao_montador.json','application/json', key='deck_lab_duel_export')
 
         render_pilot_benchmark(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
+        render_pilot_ablation(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)

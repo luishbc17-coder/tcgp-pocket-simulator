@@ -34,6 +34,10 @@ class MatchObserver:
         self.contributions = defaultdict(Counter)
         self.retreat_opportunities = set()
         self.retreat_unlocks = set()
+        self.mobility = Counter()
+        self.retreat_turns = {}
+        self.resolved_attack_turns = set()
+        self.pending_retreats = []
         self.roster_cards = {c.id:c for c in battle.players[side].starting_roster}
         self.attacks_by_card = Counter()
         self.focus_in_hand = False
@@ -67,6 +71,11 @@ class MatchObserver:
         if b.current != self.side:
             return None
         p = b.players[self.side]
+        if action == 'retreat' and p.active:
+            old = p.active
+            full = Battle.retreat_cost(old,p.bench,0,b.stadium)
+            payable = old.can_attack and any(Battle.can_pay_energy(old,a,b.players[1-self.side].active,attack_supporter=p.active_damage_supporter) and b.has_attack_resources(p,a) and (a.effect!='hexing_flight' or old.entered_active_at==b.turn) for a in Battle.available_attacks(old,p.all_in_play()))
+            return (old,len(old.energy),full,p.turns_taken,payable)
         if action == 'attack':
             return (p.turns_taken, p.active.card.id if p.active else None, len(b.log))
         if action == 'end_turn' and not b.finished:
@@ -96,6 +105,21 @@ class MatchObserver:
         return None
 
     def after(self, b, action, token):
+        if action == 'retreat' and token is not None:
+            old,energy,full,turn,payable=token
+            paid=energy-len(old.energy)
+            self.mobility['retreats']+=1
+            self.mobility['energy_paid']+=paid
+            self.mobility['temporary_discount_energy_saved']+=max(0,full-paid)
+            self.retreat_turns[turn]=bool(payable)
+            self.pending_retreats.append((old,turn))
+        if action == 'begin_turn' and b.current==self.side and not b.finished:
+            p=b.players[self.side]
+            for old,turn in self.pending_retreats:
+                if p.turns_taken>turn:
+                    self.mobility['retreats_with_next_own_turn']+=1
+                    self.mobility['former_active_survived_to_next_own_turn']+=any(old is m for m in p.all_in_play())
+            self.pending_retreats=[(old,turn) for old,turn in self.pending_retreats if p.turns_taken<=turn]
         if action == 'attack' and token is not None:
             turn, cid, cursor = token
             events = b.log[cursor:]
@@ -105,6 +129,7 @@ class MatchObserver:
                 if m and int(m.group(1))==self.side and cid is not None:
                     self.contributions[cid]["reported_attack_damage"]+=int(m.group(4))
             if resolved:
+                self.resolved_attack_turns.add(turn)
                 self.attack_count += 1
                 self.attacks_by_card[cid] += 1
                 if self.first_attack is None: self.first_attack = turn
@@ -132,6 +157,9 @@ class MatchObserver:
 
     def finish(self,b):
         p = b.players[self.side]
+        self.mobility['retreats_without_resolved_attack_same_turn']=sum(t not in self.resolved_attack_turns for t in self.retreat_turns)
+        self.mobility['retreats_from_payable_attack_without_resolved_attack']=sum(payable and t not in self.resolved_attack_turns for t,payable in self.retreat_turns.items())
+        self.mobility['retreats_without_next_own_turn']=len(self.pending_retreats)
         # Protection from logs explicitly naming an owned tool; no attribution
         # of unlogged reductions or damage that would have been overkill.
         tool_ids=defaultdict(set)
@@ -159,6 +187,7 @@ class MatchDiagnostics:
         self.first_attacks = {k:Counter() for k in self.groups}
         self.pokemon_attacks = {k:Counter() for k in self.groups}
         self.turns = {k:Counter() for k in self.groups}
+        self.mobility = {k:Counter() for k in self.groups}
         self.contributions = {}
 
     def record(self, observer, outcome):
@@ -166,6 +195,7 @@ class MatchDiagnostics:
         g = self.groups[k]; g['games'] += 1; g.update(observer.flags)
         g['attacks'] += observer.attack_count; g['focus_attacks'] += observer.focus_count
         self.turns[k].update(observer.turn_counts)
+        self.mobility[k].update(observer.mobility)
         self.first_attacks[k][str(observer.first_attack) if observer.first_attack is not None else 'none'] += 1
         self.pokemon_attacks[k].update(observer.attacks_by_card)
         if self.focus and observer.focus_in_hand:
@@ -197,8 +227,10 @@ class MatchDiagnostics:
                 loss_rate=lr,win_rate=wr,excess_loss_rate=delta,hypothesis=suggestion,
                 exploratory=True, terminal=(key=='empty_board'), sufficient_groups=wins>=20 and losses>=20))
         issues.sort(key=lambda r:(r['key']=='empty_board',-(r['excess_loss_rate'] if r['excess_loss_rate'] is not None else -2),-r['loss_games'],r['key']))
-        return {'schema':2,'focus_ids':list(self.focus),'groups':{k:dict(v) for k,v in self.groups.items()},
+        return {'schema':3,'focus_ids':list(self.focus),'groups':{k:dict(v) for k,v in self.groups.items()},
                 'turn_counts':{k:dict(v) for k,v in self.turns.items()},'issues':issues,
+                'mobility':{k:dict(v) for k,v in self.mobility.items()},
+                'mobility_note':'Recuos manuais auditados. Economia = custo sem desconto temporário menos energia realmente paga; ferramentas e habilidades passivas permanecem no custo base. Sobrevivência observada do antigo Ativo até o próximo turno próprio, não nocaute causalmente evitado. Ataque pagável antes do recuo não implica que atacar era ótimo.',
                 'first_attack_own_turn':{k:dict(v) for k,v in self.first_attacks.items()},
                 'attacks_by_card_id':{k:dict(v) for k,v in self.pokemon_attacks.items()},
                 'trainers':{cid:{'name':c['name'],'groups':{k:dict(v) for k,v in c['groups'].items()}} for cid,c in sorted(self.cards.items())},

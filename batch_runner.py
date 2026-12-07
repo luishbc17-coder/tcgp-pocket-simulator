@@ -17,6 +17,7 @@ from tactical_agent import TacticalAgent
 from strategic_agent import StrategicAgentV097
 from pilot_agent import TempoPilot
 from decision_pilot import DecisionPilot
+from pilot_ablation_agents import ABLATION_AGENTS
 from planning_agent import PlanningAgentV0914
 from tactical_finish import TacticalFinishAgent
 from match_diagnostics import MatchDiagnostics, MatchObserver
@@ -25,7 +26,7 @@ from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry
 MAX_BATCH_GAMES = 1_000
 MODE_AGENTS = {'baseline': RuleAgent, 'tactical': TacticalAgent,
                'strategic': StrategicAgentV097, 'planning': PlanningAgentV0914,
-               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot, 'decision_v0921': DecisionPilot}
+               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot, 'decision_v0921': DecisionPilot, **ABLATION_AGENTS}
 
 
 COMPARISON_SIDES = ('left', 'right')
@@ -267,6 +268,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                     'first_player': battle.first, 'turns': battle.turn,
                     'events': list(battle.log), 'snapshots': battle.trace,
                     'pilot_decisions': getattr(battle,'pilot_notes',[]), 'agent_modes': list(modes),
+                    'agent_decisions': {label:getattr(agents[seat],'decision_records',[]) for label,seat in [('left',left_side),('right',1-left_side)]},
                     'energy_p0': list(ea), 'energy_p1': list(eb),
                     'p0_deck': left_identity if not reverse else right_identity,
                     'p1_deck': right_identity if not reverse else left_identity,
