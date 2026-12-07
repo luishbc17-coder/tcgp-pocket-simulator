@@ -128,7 +128,7 @@ if _imported_deck is not None:
 
 # Six visible destinations. Native radios retain one route across reruns,
 # and sub-navigation only renders the active tool (no hidden simulations).
-NAV_ITEMS = ('Meu deck', 'Montador', 'Cartas', 'Duelo', 'Comparar', 'Mais')
+NAV_ITEMS = ('Meu deck', 'Montador', 'Cartas', 'Duelo', 'Comparar', 'Treinamento', 'Mais')
 COMPARE_ITEMS = ('Contra vários', 'Matriz entre decks')
 TOOLS_ITEMS = ('Testar ideias', 'Diagnóstico', 'Sobre')
 
@@ -225,6 +225,11 @@ if current_view == 'Montador':
     from montador_ui import render_montador
     render_montador(core=cards,by_id=by_id,energies=ENERGIES,get_gameplay=fetch_gameplay_catalog,
         active_payload=payload(),load_payload=load_payload,go_to=go_to,presets=DECKS,get_preset=get_preset)
+
+
+if current_view == 'Treinamento':
+    from training_ui import render_training
+    render_training(payload(),DECKS,get_preset,fetch_gameplay_catalog)
 
 
 if current_view == 'Cartas':

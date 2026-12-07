@@ -163,7 +163,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         agent_mode: str = 'baseline', *,
                         round_offset: int = 0, collect_details: bool = True,
                         agent_modes: tuple[str,str] | None = None,
-                        diagnose: bool = False, focus_ids=(), collect_outcomes: bool = False) -> dict:
+                        diagnose: bool = False, focus_ids=(), collect_outcomes: bool = False,
+                        agent_factories=None, experience_sink=None) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
@@ -200,6 +201,11 @@ def run_technical_batch(left: list[Card], right: list[Card],
     total_turns = 0
     replay = None
     agent_types = tuple(MODE_AGENTS[mode] for mode in modes)
+    # Explicit local factories, never loaded from uploaded data. Defaults unchanged.
+    if agent_factories is not None:
+        if len(agent_factories)!=2 or any(f is not None and not callable(f) for f in agent_factories):
+            raise ValueError('Fábricas de agente inválidas')
+        agent_types=tuple(f or t for f,t in zip(agent_factories,agent_types))
     telemetry = new_telemetry()
     comparison = ComparisonMetrics()
     diagnostics = MatchDiagnostics(focus_ids) if diagnose else None
@@ -245,6 +251,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                 pilot_counts[label].update(getattr(agent,'pilot_counts',{}))
                 if len(decision_examples[label])<30 and hasattr(agent,'pilot_counts'):
                     decision_examples[label].extend([{'seed':round_seed, **note} for note in getattr(agent,'decision_records',[]) if note.get('decision') in ('mobility','energy_projection','retreat','attack')][:30-len(decision_examples[label])])
+            if experience_sink is not None:
+                experience_sink(round_seed, round_index, outcome, getattr(agents[left_side],'training_records',[]))
             if collect_outcomes: round_outcomes.append(outcome)
             counts[outcome] += 1
             splits['left_first' if left_goes_first else 'right_first'][outcome] += 1
