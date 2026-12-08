@@ -9,7 +9,7 @@ from hashlib import sha256
 from battle_audit import AuditedBattle
 from pilot_ablation import _state
 from strategic_agent import StrategicAgentV097
-from training_agent import TrainingPilot, public_state
+from training_agent import TrainingPilot, Profile, public_state
 from action_learning import (ActionPilot, FEATURES, N, MIN_LABELS, _clip, _sigmoid,
                              vector, difference, legal, legacy_choice,index_of, validate_model)
 
@@ -44,7 +44,7 @@ def supporter_options(b,p):
 
 def alternatives(pilot,b,p,k,chosen):
     if b is None or not p.active or not b.players[1-b.current].active:return []
-    if k=='tactic':return [m for m in tactic_options(b,p) if m!=chosen]
+    if k=='tactic':return [m for m in ([None] if chosen is not None else [])+tactic_options(b,p) if m!=chosen]
     if k=='supporter':
         opts=supporter_options(b,p)
         if not any(m is chosen for m in opts):return []
@@ -96,18 +96,26 @@ class ExplorationPilot(ActionPilot):
         if 'tactic' not in self.model['heads']:return
         p=b.players[b.current];execute_tactic(b,p,self.choose(b,p,'tactic',None))
 
-def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,max_alternatives=2,repetitions=1):
+def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,max_alternatives=2,repetitions=1,pilot_entry=None,rival_entry=None):
     if not 1<=max_alternatives<=3 or repetitions not in (1,2):raise ValueError('Orçamento de exploração inválido')
     side=(offset//2)%2;first=side if offset%2==0 else 1-side
     decks=(right,left) if side else (left,right);zones=(zr,zl) if side else (zl,zr)
-    rng=Random((seed+offset)^0x5A817);rec={};attempts=0;eligible=0
+    rng=Random((seed+offset)^0x5A817);rec={};attempts=0;eligible=0;priority_total=0
+    from self_play import make_agent
+    model=pilot_entry.get('model') if pilot_entry else None
+    if pilot_entry:profile=Profile(**pilot_entry['profile'])
+    policy_class=ExplorationPilot if model and model.get('active_exploration') else ActionPilot if model else TrainingPilot
+    rec_counts={}
     def run(branch=False,alternative=None,continuation=None):
         nonlocal attempts,eligible
         attempts+=1;verified=False
-        class Probe(TrainingPilot):
-            def __init__(self):super().__init__(line,profile,record=False);self.ordinal=0
+        class Probe(policy_class):
+            def __init__(self):
+                if model:super().__init__(line,profile,model)
+                else:super().__init__(line,profile,record=False)
+                self.ordinal=0;self.was_learned=False
             def probe(self,b,p,k,chosen):
-                nonlocal eligible,verified
+                nonlocal eligible,verified,priority_total
                 if b is None or not getattr(profile,PROFILE_FLAG[k]):return chosen
                 self.ordinal+=1
                 if branch:
@@ -120,31 +128,44 @@ def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,
                     return alt
                 if kind_filter and k!=kind_filter.split(':')[0]:return chosen
                 opts=alternatives(self,b,p,k,chosen)
-                if k=='tactic' and kind_filter and ':' in kind_filter:opts=[x for x in opts if effect_group(p.hand[x[0]].effect)==kind_filter.split(':')[1]]
+                if k=='tactic' and kind_filter and ':' in kind_filter:opts=[x for x in opts if (x is None and chosen is not None and effect_group(p.hand[chosen[0]].effect)==kind_filter.split(':')[1]) or (x is not None and effect_group(p.hand[x[0]].effect)==kind_filter.split(':')[1])]
                 if not opts:return chosen
                 eligible+=1
-                # Reservoir sample one eligible decision across the entire game.
-                if rng.randrange(eligible):return chosen
+                # Self-play gives genuinely learned overrides four times the
+                # sampling weight; keep selection independent of future results.
+                if pilot_entry is None and rng.randrange(eligible):return chosen
                 a=action_vector(self,b,p,k,chosen);rng.shuffle(opts)
                 opts=[x for x in opts if not protected(self,b,p,k,a,action_vector(self,b,p,k,x))]
                 if not opts:return chosen
-                rec.clear();rec.update(ordinal=self.ordinal,decision=k,chosen_index=choice_index(p,k,chosen),chosen=tactic_name(b,p,chosen) if k=='tactic' else name(chosen,k),state=public_state(b),feature_schema=1,_snapshot=_state(b),options=[dict(alternative_index=choice_index(p,k,x),alternative=tactic_name(b,p,x) if k=='tactic' else name(x,k),feature_difference=difference(a,action_vector(self,b,p,k,x))) for x in opts[:max_alternatives]])
+                if pilot_entry is not None:
+                    weight=4 if self.was_learned else 1
+                    priority_total+=weight
+                    if rng.randrange(priority_total)>=weight:return chosen
+                rec.clear();rec.update(ordinal=self.ordinal,decision=k,chosen_index=choice_index(p,k,chosen),chosen=tactic_name(b,p,chosen) if k=='tactic' else name(chosen,k),state=public_state(b),feature_schema=1,chosen_by_learned_override=self.was_learned,_snapshot=_state(b),options=[dict(alternative_index=choice_index(p,k,x),alternative=tactic_name(b,p,x) if k=='tactic' else name(x,k),feature_difference=difference(a,action_vector(self,b,p,k,x))) for x in opts[:max_alternatives]])
                 return chosen
-            def select_energy_target(self,p):return self.probe(self._context_battle,p,'energy',super().select_energy_target(p))
-            def _retreat_option(self,b):return self.probe(b,b.players[b.current],'retreat',super()._retreat_option(b))
-            def _supporter_decision(self,b,choice):return self.probe(b,b.players[b.current],'supporter',choice)
+            def observed(self,b,p,k,choose):
+                counts=getattr(self,'action_counts',{});before=counts.get(k+'_overrides',0)
+                chosen=choose();self.was_learned=counts.get(k+'_overrides',0)>before
+                return self.probe(b,p,k,chosen)
+            def select_energy_target(self,p):
+                return self.observed(self._context_battle,p,'energy',lambda:super(Probe,self).select_energy_target(p))
+            def _retreat_option(self,b):return self.observed(b,b.players[b.current],'retreat',lambda:super(Probe,self)._retreat_option(b))
+            def _supporter_decision(self,b,choice):return self.observed(b,b.players[b.current],'supporter',lambda:super(Probe,self)._supporter_decision(b,choice))
             def _early_tactic(self,b):
-                if not kind_filter or not kind_filter.startswith('tactic'):return
-                p=b.players[b.current];execute_tactic(b,p,self.probe(b,p,'tactic',None))
+                if not (kind_filter and kind_filter.startswith('tactic')) and not (model and 'tactic' in model['heads']):return
+                p=b.players[b.current]
+                execute_tactic(b,p,self.observed(b,p,'tactic',lambda:self.choose(b,p,'tactic',None) if model and model.get('active_exploration') else None))
         agents=[StrategicAgentV097(line),StrategicAgentV097(line)];agents[side]=Probe()
+        if rival_entry:agents[1-side]=make_agent(line,rival_entry)
         for a,d in zip(agents,decks):
             if hasattr(a,'configure_own_deck'):a.configure_own_deck(d)
         b=AuditedBattle(*decks,*zones,seed=seed+offset,force_first=first,collect_trace=False)
         while not b.finished:agents[b.current].play_turn(b)
+        if not branch:rec_counts.update({k:v for k,v in getattr(agents[side],'action_counts',{}).items() if k.endswith(('_compared','_overrides'))})
         return ('draw' if b.winner is None else 'left' if b.winner==side else 'right'),verified
     try:
         actual,_=run()
-        if not rec:return dict(status='no_eligible_choice',actual=actual,runs_attempted=attempts,branches=[])
+        if not rec:return dict(status='no_eligible_choice',actual=actual,runs_attempted=attempts,branches=[],baseline_action_counts=rec_counts)
         baseline=[actual];continuation_seeds=[None]+[rng.randrange(1,2**31) for _ in range(repetitions-1)]
         for r in continuation_seeds[1:]:
             o,ok=run(True,rec['chosen_index'],r)
@@ -159,8 +180,8 @@ def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,
                 cf.append(o)
             delta=(sum(o=='left' for o in baseline)-sum(o=='left' for o in cf))/repetitions
             branches.append(dict({k:v for k,v in rec.items() if k not in ('_snapshot','options')},**x,status='verified',verified=True,actual=actual,counterfactual=cf[0],continuations=[dict(actual=a,counterfactual=b,rng_seed=r) for a,b,r in zip(baseline,cf,continuation_seeds)],preference_delta=delta))
-        return dict(status='verified',actual=actual,runs_attempted=attempts,decision=rec['decision'],branches=branches,eligible_states_seen=eligible)
-    except Exception as e:return dict(status='error',error=f'{type(e).__name__}: {e}',runs_attempted=attempts,branches=[])
+        return dict(status='verified',actual=actual,runs_attempted=attempts,decision=rec['decision'],branches=branches,eligible_states_seen=eligible,baseline_action_counts=rec_counts)
+    except Exception as e:return dict(status='error',error=f'{type(e).__name__}: {e}',runs_attempted=attempts,branches=[],baseline_action_counts=rec_counts)
 
 def preference(x):
     if x.get('status')!='verified' or x.get('verified') is not True or x.get('feature_schema')!=1 or x.get('decision') not in KINDS:return None

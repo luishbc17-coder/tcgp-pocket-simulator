@@ -1,0 +1,41 @@
+"""Frozen policy league: deterministic assignments, no holdout feedback."""
+from hashlib import sha256
+import json
+from training_agent import Profile, TrainingPilot
+from strategic_agent import StrategicAgentV097
+from action_learning import ActionPilot
+
+
+def entry(name, profile=None, model=None):
+    return dict(name=name, profile=profile, model=model)
+
+
+def policy_id(e):
+    return sha256(json.dumps([e['profile'],e['model']],sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
+
+
+def make_agent(line,e):
+    if e['profile'] is None:return StrategicAgentV097(line)
+    p=Profile(**e['profile'])
+    if e['model'] is None:return TrainingPilot(line,p,record=False)
+    from action_explore import ExplorationPilot
+    cls=ExplorationPilot if e['model'].get('active_exploration') else ActionPilot
+    return cls(line,p,e['model'])
+
+
+def league(profile, archives, candidate=None, generation=1):
+    roster=[entry('campeã',profile),entry('estratégica')]
+    for i,a in enumerate(archives):roster.append(entry(f'histórica_{i+1}',a['profile'],a['model']))
+    if candidate is not None:roster.insert(0,entry(f'geração_{generation-1}',profile,candidate))
+    unique={}
+    for e in roster:unique.setdefault(policy_id(e),e)
+    return list(unique.values())
+
+
+def assign(roster,deck_index,group):
+    # In half the groups the latest learned model pilots; other groups rotate
+    # among all calibrated/learned entries. Strategic can be an opponent.
+    pilots=[e for e in roster if e['model'] is not None] or [roster[0]]
+    left=pilots[0] if group%2==0 else pilots[(group//2+deck_index)%len(pilots)]
+    right=roster[(group//2+deck_index+group%2)%len(roster)]
+    return left,right

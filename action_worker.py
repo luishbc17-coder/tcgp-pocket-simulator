@@ -14,9 +14,10 @@ def execute(stage,context,task):
     compiled={k:_cards(v) for k,v in context['compiled'].items()};line=context['line'];zones=context['zones']
     if stage=='collect':
         out=[]
-        for a,b,rs,offset,prof,kind,active in task['cases']:
+        for a,b,rs,offset,prof,kind,active,*entries in task['cases']:
+            pe,re=entries if entries else (None,None)
             args=(compiled[a],compiled[b],tuple(zones[a]),tuple(zones[b]),line,rs,offset,Profile(**prof))
-            out.append(collect_active(*args,kind_filter=kind,max_alternatives=task['max_alternatives'],repetitions=task['repetitions']) if active else collect_pair(*args,kind_filter=kind))
+            out.append(collect_active(*args,kind_filter=kind,max_alternatives=task['max_alternatives'],repetitions=task['repetitions'],pilot_entry=pe,rival_entry=re) if active else collect_pair(*args,kind_filter=kind))
         return out
     if stage not in ('holdout','champion'):raise ValueError('Etapa desconhecida')
     name=task['policy'];model=task['model'];p=Profile(**task['profile']);rp=Profile(**task['rival_profile']) if task['rival_profile'] else None
