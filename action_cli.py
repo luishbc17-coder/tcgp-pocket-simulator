@@ -15,7 +15,7 @@ def main():
     ap.add_argument('--memory',required=True);ap.add_argument('--gameplay',required=True,help='cards.gameplay.min.json do catálogo usado no aplicativo')
     source=ap.add_mutually_exclusive_group(required=True);source.add_argument('--config');source.add_argument('--resume',help='checkpoint portátil JSON.GZ')
     ap.add_argument('--workers',type=int,default=2);ap.add_argument('--seconds',type=int,default=90,help='Duração aproximada por etapa; 0 = contínuo')
-    ap.add_argument('--output',default='resultado_v09231');args=ap.parse_args()
+    ap.add_argument('--output',default='resultado_v09232');args=ap.parse_args()
     if args.workers<1 or args.seconds<0:ap.error('Parâmetros inválidos')
     dest=Path(args.output);dest.mkdir(parents=True,exist_ok=True)
     db=dest/'checkpoint.sqlite3'
@@ -32,13 +32,13 @@ def main():
     try:
         cfg=dict(cfg);t=cfg.pop('train_decks');v=cfg.pop('holdout_decks')
         r=learn(m,t,v,g,**cfg,execution=execution,progress=progress)
-        write_atomic(dest/'aprendizado_v09231.json',json.dumps({k:v for k,v in r.items() if k!='memory'},ensure_ascii=False).encode())
-        write_atomic(dest/'memoria_ia_v09231.json.gz',compressed(r['memory']))
+        write_atomic(dest/'aprendizado_v09232.json',json.dumps({k:v for k,v in r.items() if k!='memory'},ensure_ascii=False).encode())
+        write_atomic(dest/'memoria_ia_v09232.json.gz',compressed(r['memory']))
         print('Concluído.',flush=True)
     except Paused:print('Etapa pausada. Repita o comando com --config e a mesma pasta ou use --resume em outra pasta.',flush=True)
     finally:
         execution.close()
-        if store.manifest():write_atomic(dest/'checkpoint_v09231.json.gz',store.export())
+        if store.manifest():write_atomic(dest/'checkpoint_v09232.json.gz',store.export())
         print(execution.stats(),flush=True)
 
 if __name__=='__main__':main()

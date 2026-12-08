@@ -87,7 +87,7 @@ def _basic_score(card, zone):
 
 
 def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
-                  seed=42, trials=128, excluded=(), battle_games=128, objective="protagonist", allow_indirect=False):
+                  seed=42, trials=128, excluded=(), battle_games=128, objective="protagonist", allow_indirect=False, pilot_entry=None):
     """Explore contextual single swaps and structural packages; validate a finalist on fresh seeds."""
     base = _shape(option['cards'])
     user = _shape(draft)
@@ -203,7 +203,7 @@ def refine_option(option, draft, core, gameplay, *, opponents=(), priority=None,
 
     def duel(cards,n,s):
         try:
-            return _screen(cards,zone,rivals,line,get,s,games_per_rival=n,focus_ids=focus)
+            return _screen(cards,zone,rivals,line,get,s,games_per_rival=n,focus_ids=focus,pilot_entry=pilot_entry)
         except _HANDLERS:
             return None
 

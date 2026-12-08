@@ -10,6 +10,13 @@ SAFE_TRAINERS=frozenset(('','research','pokeball','copycat','irida','misty','cyr
 SAFE_ABILITIES=frozenset(('','water_shuriken','wash_out','ice_maker','volt_charge','aqua_charge','electrocreation','honey_gather','sunny_heal','watch_over','dark_chase','shifting_stream','rising_road','roar_in_unison','dragon_blessing','reckless_shearing','broken_space_bellow','energy_plunder','strange_singing','legendary_drive','disguise','soothing_wind','powerful_friends'))
 SAFE_ATTACKS=frozenset(('','heal_self_30','coin_bonus_30','discard_fire_1_burn','stadium_plus_40','burn_if_stadium','both_benches_times_20','snipe_all_bench_20','fire_extra_2_plus_60','discard_self_fire_2','discard_self_fire_1','recoil_50','discard_self_lightning_1','mirror_shot','lightning_each_plus_20','discard_all_self_energy','discard_2_lightning','snipe_10_bench','lightning_board_4_plus_70','poison_and_sleep','trainer_lock_next_turn','evolution_plus_80','basic_plus_50','sleep_active','bench_plus_30','snipe_20_bench','recoil_20','discard_opponent_supporter','item_lock_next_turn','discard_2_global_random','water_snipe_130_discard','ice_blade','frenzied_blade','merciless_strike','against_ex_plus_30','own_point_bonus_30','scar_charged_smash','sunny_wind','insatiable_striking','paralyze_coin','coin_paralyze','poison_active','heal_self_20','recoil_10'))
 
+# Reviewed 0.9.23.1 blockers: these effects consume/draw/search/shuffle,
+# damage, heal, modify energy or other public state; no retained top ordering.
+# Pokedex/Rotom/Hiker/Morty/Mythical Slab/Penny and unknown effects remain blocked.
+SAFE_TRAINERS |= frozenset(('clemont','clemonts_backpack','training_area','arena_of_antiquity','korrina','lucky_ice_pop','deceptive_needle','light_ball','serenas_choice','blues_provocation','may','rainbow_cave','wally_colorless','professor_sada','fragrant_forest'))
+SAFE_ABILITIES |= frozenset(('fighting_coach','nightmare_aura','flame_aura','ignition','legendary_pulse','villainous_delivery','fur_coat'))
+SAFE_ATTACKS |= frozenset(('snipe_all_bench_10','bench_only_30','extra_fighting_plus_50','teary_attack','mega_burst','scorching_interruption','tail_strike','both_active_energy_5','chase_order','three_coins_20_each'))
+
 def blockers(b):
     bad=set()
     for p in b.players:

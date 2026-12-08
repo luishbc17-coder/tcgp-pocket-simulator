@@ -84,12 +84,26 @@ class ExplorationPilot(ActionPilot):
         if not getattr(self.profile,PROFILE_FLAG[k]):return chosen
         opts=alternatives(self,b,p,k,chosen)
         if not opts:return chosen
-        a=action_vector(self,b,p,k,chosen);self.action_counts[k+'_compared']+=1
-        threshold=h.get('threshold',self.model['threshold']);best=chosen;best_p=threshold
+        self.action_counts[k+'_compared']+=1
+        adaptive=h.get('adaptive');threshold=h.get('threshold',self.model['threshold']);best=chosen;best_p=threshold
+        if adaptive is not None:
+            if adaptive['cutoff'] is None:return chosen
+            from action_adaptive import score
+            best_p=adaptive['cutoff']
+        a=action_vector(self,b,p,k,chosen)
         for alt in opts:
             z=action_vector(self,b,p,k,alt)
             if protected(self,b,p,k,a,z):continue
-            q=_sigmoid(sum(x*y for x,y in zip(h['weights'],difference(z,a))))
+            # Additional guard only for the new experimental policy: do not
+            # discard a useful payable attack or safe projected KO merely on
+            # a preference score. A public survival improvement can justify
+            # sacrificing damage. Legacy policies and exploration remain intact.
+            if adaptive is not None and k in ('energy','retreat'):
+                if (a[5] and not z[5] and not a[8]) or (a[11] and not z[11] and a[4]>=.20 and (not a[8] or z[8])):
+                    self.action_counts[k+'_guarded']+=1
+                    continue
+            delta=difference(z,a)
+            q=score(h,delta) if adaptive is not None else _sigmoid(sum(x*y for x,y in zip(h['weights'],delta)))
             if q>best_p:best_p=q;best=alt
         if best is not chosen:self.action_counts[k+'_overrides']+=1
         return best

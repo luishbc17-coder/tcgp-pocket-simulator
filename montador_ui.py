@@ -146,7 +146,7 @@ def _show_refinement(result, by_id, *, i, current, draft):
     before,after = result['screen_before'],result['screen_after']
     if before and after:
         n=before['games_per_rival']; half=n//2
-        st.caption(f'{n} partidas por lista e adversário, {half} em cada ordem. Mesmas sementes nas duas listas, com IA Estratégica.')
+        st.caption(f'{n} partidas por lista e adversário, {half} em cada ordem. Mesmas sementes e política congelada nas duas listas.')
         st.dataframe([{'Adversário':a['name'],'Original':f'{a["wins"]}/{a["played"]}',
                        'Refinado':f'{b["wins"]}/{b["played"]}',
                        'Começando (antes → depois)':f'{a["first_wins"]}/{half} → {b["first_wins"]}/{half}',
@@ -226,6 +226,35 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     st.markdown(section('Montador de deck', 'Escolha as cartas, teste a abertura e veja como completar a lista.',
                         'CRIAR · DIAGNOSTICAR · TESTAR'), unsafe_allow_html=True)
     st.caption('O rascunho é separado de Meu deck. Nenhuma sugestão troca suas cartas ou energias sem você aplicar.')
+    from deck_pilot import from_memory,describe
+    from action_lab import historical_models,read_memory
+    from training_memory import read_json
+    from self_play import entry
+    from hashlib import sha256
+    # Import directly here or reuse the session memory from the training tab.
+    with st.expander('Pilotagem das simulações · memória aprendida',expanded=True):
+        f=st.file_uploader('Importar memória de IA para o Montador',type=['json','gz'],key='montador_memory_file')
+        if st.button('Carregar e preparar pilotagem',disabled=f is None,key='montador_memory_load'):
+            try:st.session_state['action_memory']=read_memory(read_json(f.getvalue()))
+            except Exception as exc:st.error(f'Memória inválida: {exc}')
+        memory=st.session_state.get('action_memory');policies={'Estratégica original':None}
+        if memory:
+            labels=memory.get('action_labels',[])
+            fingerprint=sha256(json.dumps([labels,memory['profile']],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+            cached=st.session_state.get('montador_adaptive_policy')
+            if not cached or cached[0]!=fingerprint:
+                with st.spinner('Ajustando a pilotagem uma vez com a memória importada…'):
+                    cached=(fingerprint,from_memory(memory));st.session_state['montador_adaptive_policy']=cached
+            policies={'Adaptativa · memória importada':cached[1],**policies,'Campeã calibrada':entry('Campeã calibrada',memory['profile'])}
+            for i,h in enumerate(historical_models(memory,limit=8)):
+                title=f'Histórica {i+1} · {sum(x.get("pairs",x["n"]) for x in h["model"]["heads"].values())} exemplos'
+                policies[title]=entry(title,h['profile'],h['model'])
+            st.caption(f'{len(labels):,} rótulos disponíveis. A adaptativa é experimental: no ensaio sintético perdeu para a calibrada. Compare políticas antes de confiar no ranking.')
+        else:st.caption('Sem memória carregada: somente a Estratégica original está disponível.')
+        choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+(fingerprint[:12] if memory else 'none'))
+        pilot_entry=policies[choice];pilot_meta=describe(pilot_entry)
+        if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
+        st.caption('Mesma política dos dois lados em todas as listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
     st.session_state.setdefault('deck_lab_name', active_payload['name'] or 'Meu rascunho')
     st.session_state.setdefault('deck_lab_energy', list(active_payload['energy_types']))
@@ -326,7 +355,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         index=choices.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
         format_func=lambda k:presets[k]['name'] if k else 'Nenhum (geral)',key='deck_lab_priority',
         disabled=mode!='Planos distintos')
-    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games)
+    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"])
     diagnose, suggest=st.columns(2)
     do_report=diagnose.button('Diagnosticar rascunho', key='deck_lab_diagnose',
                               disabled=not (draft and energy), width='stretch')
@@ -358,12 +387,12 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         options=role_plan_options(draft,energy,core,gameplay,
                             screen_opponents=tuple(get_preset(slug) for slug in picked),
                             priority=presets[priority]['name'] if priority else None,
-                            trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect)
+                            trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
                     else:
                         options=completion_options(draft,energy,core,gameplay,
                             candidate_decks=tuple(get_preset(slug) for slug in presets),
                             screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
-                            trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect)
+                            trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
                     st.session_state['deck_lab_options']=(spec,options)
                     st.session_state['deck_lab_refinements']={}
                     st.session_state['deck_lab_refinement_history']={}
@@ -383,7 +412,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     if report_state and report_state[0]==spec:
         _show_report(report_state[1])
     if options_state and options_state[0]==spec:
-        st.caption('A triagem usa poucas partidas por rival, com a IA Estratégica nos dois lados. '
+        st.caption('A triagem usa poucas partidas por rival, com a pilotagem selecionada nos dois lados. '
                    'Serve para descartar opções frágeis; confirme em outra semente e com mais partidas.')
         if not options_state[1]:
             st.warning('Nenhuma opção compatível preservou todas as escolhas. '
@@ -464,7 +493,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     try:
                         picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
                         with st.spinner('Comparando tipos de Energia em partidas completas…'):
-                            zones=compare_energy_zones(option,core,get_gameplay(),opponents=tuple(get_preset(slug) for slug in picked),games=battle_games,seed=seed+8_000_000)
+                            zones=compare_energy_zones(option,core,get_gameplay(),opponents=tuple(get_preset(slug) for slug in picked),games=battle_games,seed=seed+8_000_000,pilot_entry=pilot_entry)
                             st.session_state[f'deck_lab_zones_result_{i}']=(spec,zones)
                     except (requests.RequestException,ValueError,TypeError,KeyError,RuleError,UnsupportedEffect) as exc:
                         st.error(f'Não foi possível comparar Zonas: {exc}')
@@ -488,7 +517,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                             previous=history.get(history_key,[])
                             refined=refine_option(option,draft,core,get_gameplay(),
                                 opponents=tuple(get_preset(slug) for slug in picked),
-                                priority=rival_name,seed=seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,
+                                priority=rival_name,seed=seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
                                 excluded=tuple(x['cards'] for x in options_state[1] if x is not option)+tuple(previous))
                             if refined.get('cards'):
                                 history[history_key]=previous+[refined['cards']]
@@ -511,7 +540,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                     'screen':refined['screen_after'],'diagnosis':composition_report(refined['cards'],refined['energy_types'],core,gameplay,trials=int(trials),seed=next_seed,focus_ids=refined['focus'])}
                                 picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
                                 step=refine_option(next_option,draft,core,gameplay,opponents=tuple(get_preset(slug) for slug in picked),
-                                    priority=presets[priority]['name'] if priority else None,seed=next_seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,
+                                    priority=presets[priority]['name'] if priority else None,seed=next_seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
                                     excluded=tuple(refined.get('lineage',[]))+ (refined['baseline_cards'],))
                                 if step.get('recommended'):
                                     step['generation']=generation
@@ -529,7 +558,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
         draft=draft,energy=energy,focus=analysis_focus,objective=objective,allow_indirect=allow_indirect,
         core=core,by_id=by_id,get_gameplay=get_gameplay,presets=presets,get_preset=get_preset,
-        eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT)
+        eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT,pilot_entry=pilot_entry)
 
     if n_cards==20 and energy:
         st.divider()
@@ -541,10 +570,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                               key='deck_lab_rivals')
         games=st.select_slider('Partidas por adversário de teste', options=[4,8,16,32,64,128], value=32,
                                key='deck_lab_full_games')
-        contest=(current,list(chosen),games,seed,tuple(analysis_focus))
+        contest=(current,list(chosen),games,seed,tuple(analysis_focus),pilot_meta["id"])
         if st.button('Testar rascunho em partidas', disabled=not chosen, key='deck_lab_duel'):
             try:
-                with st.spinner('Rodando partidas com a IA Estratégica…'):
+                with st.spinner('Rodando partidas com a pilotagem selecionada…'):
                     gameplay=get_gameplay()
                     diag=inspect_deck(current,core,gameplay)
                     if not diag['technical_demo_ready']:
@@ -557,14 +586,14 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     else:
                         out=run_meta_gauntlet(current,{k:get_preset(k) for k in chosen},core,gameplay,
                             games_per_opponent=games,seed=seed,agent_mode='strategic',
-                            diagnose=True,focus_ids=analysis_focus)
+                            diagnose=True,focus_ids=analysis_focus,pilot_entry=pilot_entry)
                         st.session_state['deck_lab_duel_report']=(contest,out)
             except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
                 st.error(f'Partidas não executadas: {exc}')
         tested=st.session_state.get('deck_lab_duel_report')
         if tested and tested[0]==contest:
             out=tested[1]
-            st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. IA Estratégica dos dois lados.')
+            st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. {pilot_meta["name"]} dos dois lados.')
             if out['completed']:
                 rate = out['outcomes']['left']/out['completed']
                 st.metric('Vitórias nestes confrontos', f'{out["outcomes"]["left"]}/{out["completed"]} ({_rate(rate)})')

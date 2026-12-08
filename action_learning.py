@@ -10,7 +10,7 @@ from collections import Counter
 from training_agent import TrainingPilot, Profile
 from strategic_agent import StrategicAgentV097
 
-VERSION='0.9.23.1'
+VERSION='0.9.23.2'
 FEATURES=('active','hp_fraction','energy','points','damage','ko','finish','threat','danger','next_value','retreat_cost','ready','no_attach','remaining_points','rival_points','bench_count','own_hand','status','damage_when_behind','danger_when_losing','energy_when_ready','future_when_no_damage','active_damage','active_danger')
 N=len(FEATURES)
 MIN_LABELS=12
@@ -67,6 +67,14 @@ def validate_model(model):
     if 'tactic' in model['heads']:
         from action_tactics import TACTIC_FEATURES
         if model.get('tactic_features')!=list(TACTIC_FEATURES) or not model.get('active_exploration'):raise ValueError('Características táticas incompatíveis')
+    if model.get('adaptive_schema') is not None:
+        from action_adaptive import VARIANTS,PAIRS
+        if model['adaptive_schema']!=1 or not model.get('active_exploration'):raise ValueError('Avaliador adaptativo incompatível')
+        for h in model['heads'].values():
+            a=h.get('adaptive',{});v=a.get('variant');w=a.get('weights');c=a.get('cutoff')
+            if v not in VARIANTS or not isinstance(w,list) or len(w)!=(2*N+len(PAIRS) if v.startswith('nonlinear') else N) or any(type(x) not in (int,float) or not isfinite(x) or abs(x)>20 for x in w):raise ValueError('Pesos adaptativos inválidos')
+            if c is not None and (type(c) not in (int,float) or not isfinite(c) or c<=0 or c>1000):raise ValueError('Corte adaptativo inválido')
+    elif any('adaptive' in h for h in model['heads'].values()):raise ValueError('Esquema adaptativo ausente')
     threshold=model.get('threshold')
     if type(threshold) not in (int,float) or not .5<=threshold<=.95:raise ValueError('Limiar inválido')
     return model

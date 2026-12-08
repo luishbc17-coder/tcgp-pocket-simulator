@@ -10,7 +10,7 @@ def rate(v): return '—' if v is None else f'{v:.1%}'.replace('.',',')
 
 
 def render_evolution(*, spec, options, draft, energy, focus, objective, allow_indirect,
-                     core, by_id, get_gameplay, presets, get_preset, eligible, priority, screen_rivals, seed, draft_key):
+                     core, by_id, get_gameplay, presets, get_preset, eligible, priority, screen_rivals, seed, draft_key,pilot_entry=None):
     st.divider()
     st.subheader('Otimização evolutiva automática · v0.9.20')
     st.caption('Várias gerações, limite global de partidas e validação independente. A Zona permanece fixa. Orçamentos altos podem exceder os recursos do Streamlit Cloud.')
@@ -61,7 +61,7 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
                 bar.progress(min(1.,done/total),text=f'{done:,}/{total:,} partidas reservadas · geração {gen} · {label}')
             r=optimize_deck(seeds,fixed,core,get_gameplay(),opponents=[get_preset(x) for x in rivals],
                 priority=presets[priority]['name'] if priority in rivals else None,objective=objective,budget=budget,seed=seed,
-                progress=notify,allow_indirect=allow_indirect)
+                progress=notify,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
             st.session_state['evo_result']=(run_spec,r)
             bar.progress(1.,text=f'Concluído: {r["completed_games"]:,} partidas válidas.')
         except (requests.RequestException,ValueError,TypeError,KeyError,RuleError,UnsupportedEffect) as exc:

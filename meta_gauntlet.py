@@ -89,7 +89,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                       games_per_opponent: int = 100, seed: int = 20261116,
                       agent_mode: str = 'tactical', include_mirror: bool = False,
                       progress: Callable[[int, int], None] | None = None, *,
-                      diagnose=False, focus_ids=()) -> dict:
+                      diagnose=False, focus_ids=(), pilot_entry=None) -> dict:
     """Run every allowed opponent and return per-rival results and blockers.
 
     A fresh compiled deck is loaded for each opponent. Seeds have a
@@ -101,6 +101,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
         raise ValueError('Semente deve ser um inteiro não negativo')
     if agent_mode not in MODE_AGENTS:
         raise ValueError('Política de IA inválida')
+    from deck_pilot import factories,describe
     plan = build_gauntlet_plan(player_payload, opponents, core, gameplay, include_mirror)
     runnable = [r for r in plan['opponents'] if r['status'] == 'ready']
     if games_per_opponent * len(runnable) > MAX_TOTAL_GAMES:
@@ -127,7 +128,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                 energy_right=tuple(deck['energy_types']),
                 line_map=line_map, games=games_per_opponent, seed=pair_seed,
                 agent_mode=agent_mode, keep_replay=False,
-                diagnose=diagnose, focus_ids=focus_ids,
+                diagnose=diagnose, focus_ids=focus_ids,agent_factories=factories(pilot_entry),
                 left_payload=player_payload, right_payload=deck,
                 progress=(lambda n, _expected, previous=rounds_done:
                           progress(previous+n, total)) if progress else None)
@@ -141,7 +142,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
                            'seed': pair_seed, 'planned': games_per_opponent, 'attempted': report['attempted'],
                            'not_attempted': report['not_attempted'], 'completed': completed,
                            'comparison_metrics': report['comparison_metrics'],
-                           'match_diagnostics': report.get('match_diagnostics'),
+                           'match_diagnostics': report.get('match_diagnostics'),'pilot_counts':report.get('pilot_counts',{}),
                            'failed': report['failed'], 'errors': report['errors'],
                            'outcomes': report['outcomes'],
                            'win_rate': round(100 * report['outcomes']['left'] / completed, 2)
@@ -166,7 +167,7 @@ def run_meta_gauntlet(player_payload: dict, opponents: dict[str, dict],
         'validated_competitive': False,
         'disclaimer': ('Dados técnicos de políticas heurísticas e efeitos parciais, '
                        'não probabilidades reais de vitória no metagame.'),
-        'player': player_payload, 'agent_mode': agent_mode,
+        'player': player_payload, 'agent_mode': agent_mode,'pilot_policy':describe(pilot_entry),
         'seed': seed, 'games_per_opponent': games_per_opponent,
         'plan': plan, 'results': result,
         'configured': total, 'attempted': sum(row['attempted'] for row in result),

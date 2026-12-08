@@ -184,7 +184,7 @@ def _water_seeds(fixed, key, get, energy, focus):
 
 
 def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
-                      priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False):
+                      priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False,pilot_entry=None):
     """Return at most one measured candidate per plan, never substitute a decoy."""
     _check_trials(trials,seed)
     fixed=_shape(counts)
@@ -311,7 +311,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
         finals=[]
         for score,sig,cards,role,e in shortlist:
             try:
-                screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE,focus_ids=focus) if rivals else None
+                screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE,focus_ids=focus,pilot_entry=pilot_entry) if rivals else None
             except _HANDLERS:
                 screen=None
             if screen and objective=="competitive":

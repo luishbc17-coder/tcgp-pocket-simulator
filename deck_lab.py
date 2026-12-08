@@ -555,8 +555,9 @@ def _compatible_reference(rec, get, energy=None):
         return None
 
 
-def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=(), failure_details=None, paired=False):
+def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=(), failure_details=None, paired=False, pilot_entry=None):
     from batch_runner import run_technical_batch
+    from deck_pilot import factories,describe
     if order is None:
         order = [cid for cid,n in sorted(cards.items()) for _ in range(n)]
     elif Counter(order) != dict(cards):
@@ -569,7 +570,7 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
             return None
         right = [get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)]
         report = run_technical_batch(deck,right,energy,zone,line_map=line,games=games_per_rival,
-            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids,collect_outcomes=paired)
+            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids,collect_outcomes=paired,agent_factories=factories(pilot_entry))
         if report['completed']!=games_per_rival or report['failed']:
             if failure_details is not None:
                 failure_details.append(dict(rival=label,seed=report['seed'],completed=report['completed'],failed=report['failed'],not_attempted=report['not_attempted'],errors=report['errors'],completed_previous=sum(r['played'] for r in rows)))
@@ -578,14 +579,14 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
                          draws=report['outcomes']['draw'],played=games_per_rival,
                          first_wins=report['first_player_splits']['left_first']['left'],
                          second_wins=report['first_player_splits']['right_first']['left'],
-                         match_diagnostics=report.get('match_diagnostics')))
+                         match_diagnostics=report.get('match_diagnostics'),pilot_counts=report.get('pilot_counts',{})))
         if paired:
             rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
     if not rows:
         return None
     games = games_per_rival*len(rows)
     wins = sum(r['wins'] for r in rows)
-    return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':games_per_rival}
+    return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':games_per_rival,'pilot_policy':describe(pilot_entry)}
 
 
 def _swap_variants(cards, fixed, get, known):
@@ -621,7 +622,7 @@ def _swap_variants(cards, fixed, get, known):
             yield changes, variation, order
 
 
-def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed, focus_ids=()):
+def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed, focus_ids=(), pilot_entry=None):
     """Use real games against the same opponents/seeds, replacing exact slots."""
     chosen_cards, chosen_screen = cards,baseline
     rows = [{'changes':[], 'screen':baseline}]
@@ -629,7 +630,7 @@ def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed, 
         if not _structure(variation,energy,get,line,fixed):
             continue
         try:
-            screen = _screen(variation,energy,rivals,line,get,seed,order=order,focus_ids=focus_ids)
+            screen = _screen(variation,energy,rivals,line,get,seed,order=order,focus_ids=focus_ids,pilot_entry=pilot_entry)
         except _HANDLERS:
             screen = None
         rows.append({'changes':[f'{get(a)[0].name} → {get(b)[0].name}' for a,b in changes],
@@ -644,7 +645,7 @@ def _test_swaps(cards, baseline, fixed, get, known, energy, line, rivals, seed, 
 
 
 def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=(),
-                       screen_opponents=(), trials=128, seed=42, limit=3, focus_ids=None, objective="protagonist", allow_indirect=False):
+                       screen_opponents=(), trials=128, seed=42, limit=3, focus_ids=None, objective="protagonist", allow_indirect=False, pilot_entry=None):
     """Add only; prioritize a working central line, then use real audited duels."""
     _check_trials(trials,seed)
     if type(limit) is not int or not 1 <= limit <= 3:
@@ -760,7 +761,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     tested=[]
     for _,reference,name,origin,cards in pool:
         try:
-            screen = _screen(cards,energy,rivals,line,get,seed,focus_ids=focus) if rivals else None
+            screen = _screen(cards,energy,rivals,line,get,seed,focus_ids=focus,pilot_entry=pilot_entry) if rivals else None
         except _HANDLERS:
             screen = None
         # With a screen configured, a missing/incompatible result never
@@ -777,7 +778,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     for screen,reference,name,origin,cards in tested[:max(limit,5)]:
         swaps = None
         if screen and swap_reviews < _SWAP_FINALISTS:
-            cards,screen,swaps = _test_swaps(cards,screen,fixed,get,known,energy,line,rivals,seed,focus)
+            cards,screen,swaps = _test_swaps(cards,screen,fixed,get,known,energy,line,rivals,seed,focus,pilot_entry=pilot_entry)
             if swaps:
                 swap_reviews += 1
         signature = tuple(sorted(cards.items()))
@@ -847,9 +848,10 @@ def _describe_additions(cards, added, focus, get):
     return roles[:5]
 
 
-def validate_option_against(option, opponent, core, gameplay, *, games=16, seed=42):
+def validate_option_against(option, opponent, core, gameplay, *, games=16, seed=42, pilot_entry=None):
     """Optional audited games against an explicit comparator; never auto-select a rival."""
     _check_trials(games,seed,MAX_FINALIST_GAMES)
+    from deck_pilot import factories
     from batch_runner import run_technical_batch
     catalog,raw=_indexes(core,gameplay)
     get=_compiler(catalog,raw)
@@ -863,10 +865,10 @@ def validate_option_against(option, opponent, core, gameplay, *, games=16, seed=
     return run_technical_batch(left,right,left_e,right_e,games=games,seed=seed,keep_replay=False,
         line_map=evolution_line_map(list(raw.values())),agent_mode='strategic',
         collect_details=False,left_payload=option,right_payload=opponent,diagnose=True,
-        focus_ids=(option.get('diagnosis') or {}).get('focus_ids',()))
+        focus_ids=(option.get('diagnosis') or {}).get('focus_ids',()),agent_factories=factories(pilot_entry))
 
 
-def compare_energy_zones(option, core, gameplay, *, opponents, priority=None, games=64, seed=42):
+def compare_energy_zones(option, core, gameplay, *, opponents, priority=None, games=64, seed=42, pilot_entry=None):
     """Compare the unchanged list across a bounded set of direct-cost zones.
     Exploratory, not a guarantee of optimal multicolor scheduling.
     """
@@ -897,6 +899,6 @@ def compare_energy_zones(option, core, gameplay, *, opponents, priority=None, ga
         if ready and len(rivals)<3: rivals.append((str(entry.get('name','Adversário')),ready,_energy_tuple(entry.get('energy_types'))))
     rows=[]
     for z in zones:
-        report=_screen(cards,z,rivals,line,get,seed,games_per_rival=games,focus_ids=focus)
+        report=_screen(cards,z,rivals,line,get,seed,games_per_rival=games,focus_ids=focus,pilot_entry=pilot_entry)
         rows.append({'energy_types':list(z),'screen':report,'focus':focus_summary(report),'direct':energy_review(focal,z)})
     return {'seed':seed,'games_per_rival':games,'rows':rows,'priority':priority,'cards':cards}
