@@ -11,7 +11,7 @@ import gzip, io, json, math, os, sqlite3, subprocess, sys, tempfile
 from queue import Queue, Empty
 from threading import Thread
 
-VERSION='0.9.22.2'
+VERSION='0.9.22.3'
 CHECKPOINT_SCHEMA=1
 CASE_CHUNK=16
 BENCH_CHUNK=64

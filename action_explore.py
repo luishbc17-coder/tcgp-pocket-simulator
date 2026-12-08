@@ -13,14 +13,18 @@ from training_agent import TrainingPilot, public_state
 from action_learning import (ActionPilot, FEATURES, N, MIN_LABELS, _clip, _sigmoid,
                              vector, difference, legal, legacy_choice,index_of, validate_model)
 
-KINDS=('energy','retreat','supporter')
+from action_tactics import TACTIC_FEATURES,tactic_options,tactic_vector,tactic_name,execute_tactic,effect_group
+
+KINDS=('energy','retreat','supporter','tactic')
+PROFILE_FLAG={'energy':'energy','retreat':'mobility','supporter':'trainer','tactic':'trainer'}
 TRAINER_FEATURES=('defer','research','copycat','irida','net_draw','draw_count','critical_evolutions_lost','heal_total','heal_active','survival_crossing','hand_size','opponent_hand_size','deck_size','active_hp_fraction','active_energy','active_damage','active_threat','active_danger','own_points','foe_points','bench_count','critical_hand','draw_when_low','heal_when_danger')
 
 def choice_index(p,k,m):
+    if k=='tactic':return list(m) if m is not None else None
     if k=='supporter':return next((i for i,c in enumerate(p.hand) if c is m),None)
     return index_of(p,m)
 
-def choice_at(p,k,i):return None if i is None else (p.hand if k=='supporter' else p.all_in_play())[i]
+def choice_at(p,k,i):return None if i is None else tuple(i) if k=='tactic' else (p.hand if k=='supporter' else p.all_in_play())[i]
 
 def name(m,k):return None if m is None else m.name if k=='supporter' else m.card.name
 
@@ -40,6 +44,7 @@ def supporter_options(b,p):
 
 def alternatives(pilot,b,p,k,chosen):
     if b is None or not p.active or not b.players[1-b.current].active:return []
+    if k=='tactic':return [m for m in tactic_options(b,p) if m!=chosen]
     if k=='supporter':
         opts=supporter_options(b,p)
         if not any(m is chosen for m in opts):return []
@@ -51,6 +56,7 @@ def alternatives(pilot,b,p,k,chosen):
     return [m for m in opts if m is not chosen and legal(b,p,k,m)]
 
 def action_vector(pilot,b,p,k,m):
+    if k=='tactic':return tactic_vector(pilot,b,p,m)
     if k!='supporter':return vector(pilot,b,p,k,m)
     foe=b.players[1-b.current];a=p.active;effect=m.effect if m is not None else ''
     remaining=[c for c in p.hand if c is not m]
@@ -63,6 +69,7 @@ def action_vector(pilot,b,p,k,m):
     return [_clip(x) for x in (m is None,effect=='research',effect=='copycat',effect=='irida',net/5,draw/5,critical/3 if effect=='copycat' else 0,heal/120,ah/40,hp<=threat<hp+ah,len(p.hand)/10,len(foe.hand)/10,len(p.deck)/20,hp/max(1,a.max_hp),len(a.energy)/4,hit['damage']/150,threat/150,danger,p.points/3,foe.points/3,len(p.bench)/3,critical/3,draw/5*float(len(p.hand)<=3),heal/120*danger)]
 
 def protected(pilot,b,p,k,a,z):
+    if k=='tactic':return bool(a[16] and not z[16])
     if k!='supporter':return bool(a[6] and not z[6])
     foe=b.players[1-b.current];hit=pilot._forecast(b,p.active,foe.active,p.bench,owner=p)
     return bool(hit['ko'] and (p.points+foe.active.card.points>=3 or not foe.bench))
@@ -72,7 +79,7 @@ class ExplorationPilot(ActionPilot):
     def choose(self,b,p,k,chosen):
         h=self.model['heads'].get(k,{})
         if b is None or h.get('n',0)<MIN_LABELS or k not in self.model.get('enabled_heads',KINDS):return chosen
-        if not getattr(self.profile,{'energy':'energy','retreat':'mobility','supporter':'trainer'}[k]):return chosen
+        if not getattr(self.profile,PROFILE_FLAG[k]):return chosen
         opts=alternatives(self,b,p,k,chosen)
         if not opts:return chosen
         a=action_vector(self,b,p,k,chosen);self.action_counts[k+'_compared']+=1
@@ -85,6 +92,9 @@ class ExplorationPilot(ActionPilot):
         if best is not chosen:self.action_counts[k+'_overrides']+=1
         return best
     def _supporter_decision(self,b,choice):return self.choose(b,b.players[b.current],'supporter',choice)
+    def _early_tactic(self,b):
+        if 'tactic' not in self.model['heads']:return
+        p=b.players[b.current];execute_tactic(b,p,self.choose(b,p,'tactic',None))
 
 def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,max_alternatives=2,repetitions=1):
     if not 1<=max_alternatives<=3 or repetitions not in (1,2):raise ValueError('Orçamento de exploração inválido')
@@ -98,18 +108,19 @@ def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,
             def __init__(self):super().__init__(line,profile,record=False);self.ordinal=0
             def probe(self,b,p,k,chosen):
                 nonlocal eligible,verified
-                if b is None or not getattr(profile,{'energy':'energy','retreat':'mobility','supporter':'trainer'}[k]):return chosen
+                if b is None or not getattr(profile,PROFILE_FLAG[k]):return chosen
                 self.ordinal+=1
                 if branch:
                     if self.ordinal!=rec['ordinal']:return chosen
                     if k!=rec['decision'] or _state(b)!=rec['_snapshot'] or choice_index(p,k,chosen)!=rec['chosen_index']:raise ValueError('Prefixo ou escolha divergente')
                     alt=choice_at(p,k,alternative)
-                    if alt is not chosen and not any(x is alt for x in alternatives(self,b,p,k,chosen)):raise ValueError('Alternativa não legal')
+                    if alt != chosen and k=='tactic' and alt not in alternatives(self,b,p,k,chosen) or k!='tactic' and alt is not chosen and not any(x is alt for x in alternatives(self,b,p,k,chosen)):raise ValueError('Alternativa não legal')
                     verified=True
                     if continuation is not None:b.rng.seed(continuation)
                     return alt
-                if kind_filter and k!=kind_filter:return chosen
+                if kind_filter and k!=kind_filter.split(':')[0]:return chosen
                 opts=alternatives(self,b,p,k,chosen)
+                if k=='tactic' and kind_filter and ':' in kind_filter:opts=[x for x in opts if effect_group(p.hand[x[0]].effect)==kind_filter.split(':')[1]]
                 if not opts:return chosen
                 eligible+=1
                 # Reservoir sample one eligible decision across the entire game.
@@ -117,11 +128,14 @@ def collect_active(left,right,zl,zr,line,seed,offset,profile,*,kind_filter=None,
                 a=action_vector(self,b,p,k,chosen);rng.shuffle(opts)
                 opts=[x for x in opts if not protected(self,b,p,k,a,action_vector(self,b,p,k,x))]
                 if not opts:return chosen
-                rec.clear();rec.update(ordinal=self.ordinal,decision=k,chosen_index=choice_index(p,k,chosen),chosen=name(chosen,k),state=public_state(b),feature_schema=1,_snapshot=_state(b),options=[dict(alternative_index=choice_index(p,k,x),alternative=name(x,k),feature_difference=difference(a,action_vector(self,b,p,k,x))) for x in opts[:max_alternatives]])
+                rec.clear();rec.update(ordinal=self.ordinal,decision=k,chosen_index=choice_index(p,k,chosen),chosen=tactic_name(b,p,chosen) if k=='tactic' else name(chosen,k),state=public_state(b),feature_schema=1,_snapshot=_state(b),options=[dict(alternative_index=choice_index(p,k,x),alternative=tactic_name(b,p,x) if k=='tactic' else name(x,k),feature_difference=difference(a,action_vector(self,b,p,k,x))) for x in opts[:max_alternatives]])
                 return chosen
             def select_energy_target(self,p):return self.probe(self._context_battle,p,'energy',super().select_energy_target(p))
             def _retreat_option(self,b):return self.probe(b,b.players[b.current],'retreat',super()._retreat_option(b))
             def _supporter_decision(self,b,choice):return self.probe(b,b.players[b.current],'supporter',choice)
+            def _early_tactic(self,b):
+                if not kind_filter or not kind_filter.startswith('tactic'):return
+                p=b.players[b.current];execute_tactic(b,p,self.probe(b,p,'tactic',None))
         agents=[StrategicAgentV097(line),StrategicAgentV097(line)];agents[side]=Probe()
         for a,d in zip(agents,decks):
             if hasattr(a,'configure_own_deck'):a.configure_own_deck(d)
@@ -162,7 +176,7 @@ def grouped(labels,k):
     groups=defaultdict(list);seen=set()
     for x in labels:
         if x.get('decision')!=k:continue
-        q=preference(x);key=(x.get('deck'),x.get('rival'),x.get('seed'));sub=(key,tuple(x.get('feature_difference',[])),x.get('alternative_index')) if q else None
+        q=preference(x);key=(x.get('deck'),x.get('rival'),x.get('seed'));sub=(key,tuple(x.get('feature_difference',[])),str(x.get('alternative_index'))) if q else None
         if not q or sub in seen:continue
         seen.add(sub);groups[key].append(q)
     return groups
@@ -179,9 +193,9 @@ def weights(groups):
             w=[_clip(a+.6*(g/len(groups)-.12*a),-10,10) for a,g in zip(w,grad)]
     return w
 
-def fit_active(labels):
+def fit_active(labels,*,directed=False):
     heads={}
-    for k in KINDS:
+    for k in KINDS if directed else KINDS[:3]:
         gs=grouped(labels,k);w=weights(gs);pred=[];folds=[]
         # Held-out deck in either role never enters that fold's fit. Score by pilot deck.
         for d in sorted({key[0] for key in gs},key=str):
@@ -198,4 +212,4 @@ def fit_active(labels):
         threshold=acceptable[0]['threshold'] if acceptable else .85
         rows=[v for g in gs.values() for v,_ in g]
         heads[k]=dict(n=len(gs),pairs=len(rows),weights=w,threshold=threshold,training_preference_accuracy=sum(sum(a*b for a,b in zip(w,v))>0 for v in rows)/len(rows) if rows else None,deck_cv=folds,calibration=table,calibration_supported=bool(acceptable))
-    return validate_model(dict(schema=1,features=list(FEATURES),trainer_features=list(TRAINER_FEATURES),heads=heads,threshold=.65,minimum_labels=MIN_LABELS,active_exploration=True))
+    return validate_model(dict(schema=1,features=list(FEATURES),trainer_features=list(TRAINER_FEATURES),heads=heads,threshold=.65,minimum_labels=MIN_LABELS,active_exploration=True,**({'tactic_features':list(TACTIC_FEATURES)} if directed else {})))

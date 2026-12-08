@@ -230,7 +230,7 @@ if current_view == 'Montador':
 if current_view == 'Treinamento':
     from training_ui import render_training
     from action_ui import render_action_training
-    mode=st.radio('Modo de treinamento',['Laboratório de decisões (v0.9.22.2)','Evolução de parâmetros (v0.9.21.3)'],key='training_mode')
+    mode=st.radio('Modo de treinamento',['Laboratório de decisões (v0.9.22.3)','Evolução de parâmetros (v0.9.21.3)'],key='training_mode')
     if mode.startswith('Laboratório'):
         render_action_training(payload(),DECKS,get_preset,fetch_gameplay_catalog)
     else:

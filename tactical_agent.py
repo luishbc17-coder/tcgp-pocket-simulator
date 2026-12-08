@@ -237,6 +237,13 @@ class TacticalAgent(RuleAgent):
                 battle.play_trainer(trade)
 
         self._draw_refresh_when_useful(battle, merchant_only=True)
+        # Optional experimental decision before automatic tools. Historical agents have no hook.
+        early_tactic = getattr(self, "_early_tactic", None)
+        if early_tactic is not None:
+            early_tactic(battle)
+            if battle.finished:
+                battle.end_turn()
+                return
         # Tool attachment: Deceptive Needle has an effect only on a Darkness
         # Pokemon in the Active Spot; don't waste it on a non-Dark Pokemon.
         for card in [c for c in list(p.playable_hand()) if c.kind == 'tool']:
