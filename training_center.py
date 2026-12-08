@@ -24,7 +24,7 @@ def identity(d):
 def profile_key(p): return json.dumps(p.export(),sort_keys=True,separators=(',',':'))
 def parse_imports(reports):
     """Historical reports are evidence/warm starts, not training or holdout wins."""
-    decks={}; evidence=[]; starts=[]; resumed=[]; blocks=[]; situations=BalancedMemory(MAX_SITUATIONS); seen=set(); archive={}; labels={}
+    decks={}; evidence=[]; starts=[]; resumed=[]; blocks=[]; situations=BalancedMemory(MAX_SITUATIONS); seen=set(); archive={}; labels={}; action_labels={}; action_package={}
     def add(d):
         if not isinstance(d,dict): return
         try:
@@ -36,7 +36,7 @@ def parse_imports(reports):
     for r in reports:
         if not isinstance(r,dict): continue
         kind=r.get('kind')
-        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION):
+        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22'):
             for d in r.get('decks',[]):add(d)
             own_blocks=[]
             for b in r.get('used_seed_blocks',[]):
@@ -68,6 +68,14 @@ def parse_imports(reports):
                 if isinstance(e,dict) and e not in evidence and len(evidence)<1000:evidence.append(e)
             for c in r.get('counterfactual_labels',[])[:1000]:
                 if isinstance(c,dict) and c.get('id') and c.get('status')=='verified':labels.setdefault(c['id'],c)
+            for c in r.get('action_labels',[])[:20000]:
+                if isinstance(c,dict) and c.get('id') and c.get('status')=='verified' and c.get('verified'):action_labels.setdefault(c['id'],c)
+            if not action_package and r.get('action_model'):
+                try:
+                    from action_learning import validate_model
+                    validate_model(r['action_model']); p=Profile(**r.get('action_model_profile',r['profile']))
+                    action_package=dict(action_model=r['action_model'],action_model_profile=p.export(),action_model_status=r.get('action_model_status','inconclusive'))
+                except (ValueError,TypeError,KeyError):pass
             continue
         digest=sha256(json.dumps(r,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
         if digest in seen:continue
@@ -113,7 +121,7 @@ def parse_imports(reports):
     if any(s.get('outcome')=='right' and s.get('decision') in ('mobility','retreat') and
            type(s.get('chosen_index')) is int and s['chosen_index']>0 for s in situations.records.values()):
         starts.append(Profile(margin=56,damage_guard=1.,damage_weight=1.5,cost_weight=1.5))
-    return dict(decks=list(decks.values()),profiles=list(dict.fromkeys(resumed+starts)),seed_blocks=sorted({tuple(b) for b in blocks}),situations=situations.values(),evidence=evidence[:1000],champions=list(archive.values())[:32],counterfactual_labels=list(labels.values())[:1000])
+    return dict(decks=list(decks.values()),profiles=list(dict.fromkeys(resumed+starts)),seed_blocks=sorted({tuple(b) for b in blocks}),situations=situations.values(),evidence=evidence[:1000],champions=list(archive.values())[:32],counterfactual_labels=list(labels.values())[:1000],action_labels=list(action_labels.values())[-20000:],action_package=action_package)
 
 def _pairs(pool,rotation=0):
     # Rotate directed opponents across generations, but never inside comparisons.
@@ -276,7 +284,7 @@ def train(train_decks, validation_decks, gameplay, *, games=128,generations=3,se
     archived={effective_key(Profile(**x['profile'])):x for x in imp.get('champions',[]) if isinstance(x,dict)}
     archived[effective_key(selected)]=dict(profile=selected.export(),validation_status=status,source=str(seed))
     model=dict(kind='pilot_training_memory',version=VERSION,profile=selected.export(),validation_status=status,
-        decks=list({signature(d):d for d in imp['decks']+t+v}.values()),used_seed_blocks=[list(x) for x in used],evidence=evidence,situations=memory.values(),champions=list(archived.values())[-32:],counterfactual_labels=labels[-1000:])
+        decks=list({signature(d):d for d in imp['decks']+t+v}.values()),used_seed_blocks=[list(x) for x in used],evidence=evidence,situations=memory.values(),champions=list(archived.values())[-32:],counterfactual_labels=labels[-1000:],action_labels=imp.get("action_labels",[]),**imp.get("action_package",{}))
     return dict(kind='pilot_training_report',version=VERSION,training_decks=t,validation_decks=v,validation_previously_seen=[d['name'] for d in v if tuple(sorted(d['cards'].items())) in {tuple(sorted(x['cards'].items())) for x in imp['decks']}],seed=seed,rival_mode=rival_mode,
         configured=total,charged=attempted,completed=completed,errors=errors,generations=history,selected=selected.export(),
         training_champion=champion.export(),holdout=dict(seed=seed+100*100000,control=base,candidate=final,comparison=comparison,status=status),

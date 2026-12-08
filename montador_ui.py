@@ -585,3 +585,5 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
 
         render_pilot_benchmark(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
         render_pilot_ablation(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
+        from action_ui import render_action_benchmark
+        render_action_benchmark(current,presets,get_preset,get_gameplay,default_rivals)
