@@ -15,14 +15,31 @@ class Profile:
     future_weight: float=.7
     cost_weight: float=1.3
     energy_margin: int=24
+    trainer: bool=False
+    copycat_margin: int=2
+    heal_priority: bool=True
     def __post_init__(self):
-        if type(self.mobility) is not bool or type(self.energy) is not bool: raise ValueError('Flags inválidas')
-        for name,lo,hi in [('margin',16,100),('damage_guard',0,1),('damage_weight',.5,2),('threat_weight',.4,1.5),('future_weight',.2,1.5),('cost_weight',.5,2),('energy_margin',0,100)]:
+        if any(type(getattr(self,k)) is not bool for k in ("mobility","energy","trainer","heal_priority")): raise ValueError('Flags inválidas')
+        for name,lo,hi in [('margin',16,100),('damage_guard',0,1),('damage_weight',.5,2),('threat_weight',.4,1.5),('future_weight',.2,1.5),('cost_weight',.5,2),('energy_margin',0,100),('copycat_margin',1,5)]:
             v=getattr(self,name)
             if type(v) not in (int,float) or not lo<=v<=hi: raise ValueError(f'Parâmetro inválido: {name}')
     def export(self): return asdict(self)
 
 CONTROL=Profile(mobility=False,energy=False)
+
+def active_profile(p):return p.mobility or p.energy or p.trainer
+
+def effective_key(p):
+    d=p.export()
+    if not p.mobility:
+        for k in ('margin','damage_guard'):d.pop(k)
+    if not p.energy:d.pop('energy_margin')
+    if not (p.energy or p.mobility):
+        for k in ('damage_weight','threat_weight','future_weight','cost_weight'):d.pop(k)
+    if not p.trainer:
+        for k in ('copycat_margin','heal_priority'):d.pop(k)
+    return tuple(sorted(d.items()))
+
 
 def public_state(b):
     p,foe=b.players[b.current],b.players[1-b.current]
@@ -97,3 +114,73 @@ class TrainingPilot(AblationPilot):
             self._note('energy_projection',best['name'],options,'Calibração de ganho mínimo de energia.')
             return board[best['index']]
         return self._record_call(b,'energy',choose)
+
+    def _budding_expeditioner_when_useful(self,battle):
+        super()._budding_expeditioner_when_useful(battle)
+        if not self.profile.trainer or battle.finished:return
+        p,foe=battle.players[battle.current],battle.players[1-battle.current]
+        if p.supporter_used or p.trainer_locked or not p.active or not foe.active:return
+        hand=p.playable_hand()
+        # A projected immediate finishing Cyrus target takes priority over draw,
+        # but only for a plain, payable attack and a damaged opposing Bench.
+        cyrus=next((c for c in hand if c.effect=='cyrus'),None)
+        if cyrus and not p.active.has_special_condition and not p.active.mirror_shot_pending:
+            plain=[a for a in p.active.available_attacks if not a.effect and battle.has_attack_resources(p,a)]
+            hit=self._forecast(battle,p.active,foe.active,p.bench,owner=p)
+            if not (hit['ko'] and (p.points+foe.active.card.points>=3 or not foe.bench)):
+                options=[]
+                for j,m in enumerate(foe.bench,1):
+                    if m.damage<=0 or p.points+m.card.points<3 or m.disguise_ready:continue
+                    damage=max((self.predicted_damage(p.active,m,a,len(p.bench),stadium=battle.stadium) for a in plain if battle.can_pay_energy(p.active,a,m)),default=0)
+                    if damage>=m.max_hp-m.damage:options.append((j,m,damage))
+                if options:
+                    j,target,damage=max(options,key=lambda x:x[2]-(x[1].max_hp-x[1].damage))
+                    if self.record and len(self.training_records)<64:
+                        self.training_records.append(dict(state=public_state(battle),chosen_index=j,decision='supporter_control',chosen=cyrus.name,alternatives=[dict(index=0,name='Manter alvo',score=hit['damage'])]+[dict(index=i,name=m.card.name,score=d) for i,m,d in options],alternatives_total=1+len(options)))
+                    battle.play_trainer(cyrus,target=target);return
+        # Preserve other special supporter lines rather than consume their turn.
+        if any(c.kind=='supporter' and c.effect not in ('research','copycat','irida') for c in hand):return
+        if (self._damage_supporter_ko(battle) is not None or self._barry_attack(battle) is not None
+            or self._reserve_will_for_psychic_blaster(battle) or self._lorelei_target_ko(battle) is not None):return
+        research=next((c for c in hand if c.effect=='research'),None)
+        copycat=next((c for c in hand if c.effect=='copycat'),None)
+        irida=next((c for c in hand if c.effect=='irida'),None)
+        state=public_state(battle) if self.record else None
+        choices=[dict(name='Deferir à política antiga',index=0,score=0)]
+        choice=None; idx=0
+        # Research retains the existing hand; Copycat exchanges it. Only public
+        # hand size and own known cards are used, never hidden opponent contents.
+        if research and p.deck and len(p.hand)<=5:
+            choices.append(dict(name=research.name,index=1,score=min(2,len(p.deck))))
+        if copycat and p.deck:
+            remaining=[c for c in p.hand if c is not copycat]
+            critical=sum(c.kind=='pokemon' and c.stage>0 and any(m.card.name.casefold()==c.evolves_from.casefold() for m in p.all_in_play()) for c in remaining)
+            final_size=min(10,len(foe.hand),len(p.deck)+len(remaining))
+            net=final_size-len(remaining)
+            score=net-2*critical
+            choices.append(dict(name=copycat.name,index=2,score=score,net_draw=net,known_evolutions=critical))
+            if research and critical==0 and score>=min(2,len(p.deck))+self.profile.copycat_margin:
+                choice=copycat;idx=2
+        if irida and self.profile.heal_priority and 'water' in p.active.energy and p.active.damage:
+            hp=p.active.max_hp-p.active.damage; healed=min(40,p.active.damage)
+            threat=self._threat(battle,p.active,foe)
+            hit=self._forecast(battle,p.active,foe.active,p.bench,owner=p)
+            # Avoid spending a supporter merely to heal when a finishing attack exists.
+            if hp<=threat<hp+healed and not (hit['ko'] and (p.points+foe.active.card.points>=3 or not foe.bench)):
+                choices.append(dict(name=irida.name,index=3,score=healed,threat=threat,hp=hp));choice=irida;idx=3
+        if self.record and len(choices)>1 and len(self.training_records)<64:
+            self.training_records.append(dict(state=state,chosen_index=idx,decision='supporter',chosen=choice.name if choice else 'Política antiga',alternatives=choices,alternatives_total=len(choices)))
+        if choice is not None:battle.play_trainer(choice)
+
+    def _elegant_cape_when_useful(self,battle):
+        if self.profile.trainer and self.profile.heal_priority and not battle.finished:
+            p,foe=battle.players[battle.current],battle.players[1-battle.current]
+            m=p.active; cape=next((c for c in p.playable_hand() if c.effect=='elegant_cape'),None)
+            if cape and m and m.card.stage==1 and not m.tool and foe.active:
+                hp=m.max_hp-m.damage; threat=self._threat(battle,m,foe)
+                if hp<=threat<hp+30:
+                    if self.record and len(self.training_records)<64:
+                        candidates=[dict(index=i,name=x.card.name,score=int(x is m),hp=x.max_hp-x.damage) for i,x in enumerate(p.all_in_play()) if x.card.stage==1 and not x.tool]
+                        self.training_records.append(dict(state=public_state(battle),chosen_index=0,decision='tool_protection',chosen=m.card.name,alternatives=candidates,alternatives_total=len(candidates)))
+                    battle.equip_tool(cape,m);return
+        super()._elegant_cape_when_useful(battle)
