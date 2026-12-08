@@ -170,7 +170,12 @@ class TrainingPilot(AblationPilot):
                 choices.append(dict(name=irida.name,index=3,score=healed,threat=threat,hp=hp));choice=irida;idx=3
         if self.record and len(choices)>1 and len(self.training_records)<64:
             self.training_records.append(dict(state=state,chosen_index=idx,decision='supporter',chosen=choice.name if choice else 'Política antiga',alternatives=choices,alternatives_total=len(choices)))
+        choice=self._supporter_decision(battle,choice)
         if choice is not None:battle.play_trainer(choice)
+
+    def _supporter_decision(self,battle,choice):
+        """Opt-in decision hook; historical profiles remain exactly unchanged."""
+        return choice
 
     def _elegant_cape_when_useful(self,battle):
         if self.profile.trainer and self.profile.heal_priority and not battle.finished:

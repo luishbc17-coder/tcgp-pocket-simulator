@@ -36,7 +36,7 @@ def parse_imports(reports):
     for r in reports:
         if not isinstance(r,dict): continue
         kind=r.get('kind')
-        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22'):
+        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22','0.9.22.1'):
             for d in r.get('decks',[]):add(d)
             own_blocks=[]
             for b in r.get('used_seed_blocks',[]):
@@ -74,7 +74,7 @@ def parse_imports(reports):
                 try:
                     from action_learning import validate_model
                     validate_model(r['action_model']); p=Profile(**r.get('action_model_profile',r['profile']))
-                    action_package=dict(action_model=r['action_model'],action_model_profile=p.export(),action_model_status=r.get('action_model_status','inconclusive'))
+                    action_package=dict(action_model=r['action_model'],action_model_profile=p.export(),action_model_status=r.get('action_model_status','inconclusive'),action_model_archive=r.get('action_model_archive',[]))
                 except (ValueError,TypeError,KeyError):pass
             continue
         digest=sha256(json.dumps(r,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()

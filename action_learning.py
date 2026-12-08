@@ -10,7 +10,7 @@ from collections import Counter
 from training_agent import TrainingPilot, Profile
 from strategic_agent import StrategicAgentV097
 
-VERSION='0.9.22'
+VERSION='0.9.22.1'
 FEATURES=('active','hp_fraction','energy','points','damage','ko','finish','threat','danger','next_value','retreat_cost','ready','no_attach','remaining_points','rival_points','bench_count','own_hand','status','damage_when_behind','danger_when_losing','energy_when_ready','future_when_no_damage','active_damage','active_danger')
 N=len(FEATURES)
 MIN_LABELS=12
@@ -56,9 +56,14 @@ def difference(a,b):return [x-y for x,y in zip(a,b)]
 def validate_model(model):
     if not isinstance(model,dict) or model.get('schema')!=1 or model.get('features')!=list(FEATURES):raise ValueError('Modelo de ações incompatível')
     if not isinstance(model.get('heads'),dict):raise ValueError('Cabeças ausentes')
-    for k in ('energy','retreat'):
+    for k in ('energy','retreat')+ (('supporter',) if 'supporter' in model['heads'] else ()):
         h=model['heads'].get(k,{})
         if type(h.get('n')) is not int or h['n']<0 or not isinstance(h.get('weights'),list) or len(h['weights'])!=N or any(type(x) not in (int,float) or not isfinite(x) or abs(x)>20 for x in h['weights']):raise ValueError('Pesos inválidos')
+        if 'threshold' in h and (type(h['threshold']) not in (int,float) or not .5<=h['threshold']<=.95):raise ValueError('Limiar de módulo inválido')
+    if model.get('active_exploration'):
+        from action_explore import TRAINER_FEATURES,KINDS
+        if model.get('trainer_features')!=list(TRAINER_FEATURES) or 'supporter' not in model['heads']:raise ValueError('Características de apoiador incompatíveis')
+        if any(k not in KINDS for k in model.get('enabled_heads',KINDS)):raise ValueError('Módulos inválidos')
     threshold=model.get('threshold')
     if type(threshold) not in (int,float) or not .5<=threshold<=.95:raise ValueError('Limiar inválido')
     return model

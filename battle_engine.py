@@ -2527,7 +2527,8 @@ class Battle:
         i = self.current
         self._require_action(i)
         p = self.players[i]
-        if p.retreated or not p.active or incoming not in p.bench or not p.active.can_retreat:
+        slot = next((j for j, mon in enumerate(p.bench) if mon is incoming), None)
+        if p.retreated or not p.active or slot is None or not p.active.can_retreat:
             raise RuleError('Illegal retreat')
         undiscounted = self.retreat_cost(p.active, [], p.retreat_discount, self.stadium)
         need = self.retreat_cost(p.active, p.bench, p.retreat_discount, self.stadium)
@@ -2539,7 +2540,7 @@ class Battle:
         if self.big_air_balloon_applies(current):
             self.log.append(f'P{i} Big Air Balloon: {current.card.name} retreats for 0 Energy')
         current.clear_active_effects()
-        p.bench.remove(incoming)
+        p.bench.pop(slot)
         self._move_to_active(p, incoming)
         p.bench.append(current)
         p.retreated = True
