@@ -291,8 +291,9 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             # Imported results only propose cards; all candidates are rechecked
             # under current rules and simulated with the current policy.
             from deck_memory import proposals
+            from deck_pilot import describe
             history_sigs=set()
-            for rec in proposals(deck_memory or {},fixed,energy,focus,key,priority):
+            for rec in proposals(deck_memory or {},fixed,energy,focus,key,priority,policy=describe(pilot_entry)['id']):
                 cards=rec['cards']
                 if not all(get(cid)[0] for cid in cards) or not _structure(cards,energy,get,line,fixed):continue
                 role=tuple(rec['role'])

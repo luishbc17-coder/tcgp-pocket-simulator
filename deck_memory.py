@@ -70,20 +70,30 @@ def read(payload):
     if d.get('kind')==KIND:
         if d.get('schema')!=1 or not isinstance(d.get('records'),list) or len(d['records'])>MAX_RECORDS:raise ValueError('Memória incompatível')
         return merge(empty(),d['records'])
+    if d.get('kind') in ('deck_common_confirmation','deck_swap_experiment'):
+        if d.get('schema')!=1 or not isinstance(d.get('records'),list):raise ValueError('Relatório incompatível')
+        return merge(empty(),d['records'])
     return merge(empty(),from_diagnostic(d))
 
 def compatible(memory,fixed,energy,focus,plan=None):
     return [r for r in memory.get('records',[]) if (plan is None or r['plan']==plan) and sorted(energy)==r['energy_types'] and sorted(focus)==r['focus_ids'] and all(r['cards'].get(k,0)>=v for k,v in fixed.items())]
 
-def proposals(memory,fixed,energy,focus,plan,priority=None,limit=3):
+def proposals(memory,fixed,energy,focus,plan,priority=None,limit=3,policy=None):
     rows=compatible(memory,fixed,energy,focus,plan)
     # Later common-confirmation evidence can guide future proposals for lists
     # already associated with a plan. Never average different pilot/seed blocks.
     comparisons=compatible(memory,fixed,energy,focus,'comparison')
+    seeds=list(rows)
+    for r in comparisons:
+        if r['stage']!='swap_experiment':continue
+        near=[q for q in seeds if all(r['cards'].get(cid,0)>0 for cid in q['role']) and sum(abs(r['cards'].get(k,0)-q['cards'].get(k,0)) for k in set(r['cards'])|set(q['cards']))<=4]
+        if near:
+            q=min(near,key=lambda q:sum(abs(r['cards'].get(k,0)-q['cards'].get(k,0)) for k in set(r['cards'])|set(q['cards'])))
+            rows.append(dict(r,plan=plan,role=q['role']))
     latest={}
     for r in comparisons:
         k=digest(r['cards']);old=latest.get(k)
-        if old is None or r['games']>=old['games']:latest[k]=r
+        if old is None or (r['policy']==policy,r['games'])>=(old['policy']==policy,old['games']):latest[k]=r
     def measured(r):return latest.get(digest(r['cards']),r)
     def rate(r):
         q=measured(r);return q['wins']/q['games']

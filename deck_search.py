@@ -13,12 +13,12 @@ class SearchPaused(Exception):
     """A bounded search stage completed; retry with same session state."""
 
 class SearchRunner:
-    def __init__(self,energy,rivals,line,get,focus,pilot,*,workers=2,state=None,progress=None,seconds=None):
-        self.energy=energy;self.rivals=rivals;self.line=line;self.get=get;self.focus=focus;self.pilot=pilot
+    def __init__(self,energy,rivals,line,get,focus,pilot,*,workers=2,state=None,progress=None,seconds=None,paired=False):
+        self.paired=paired;self.energy=energy;self.rivals=rivals;self.line=line;self.get=get;self.focus=focus;self.pilot=pilot
         self.workers=max(1,min(2,int(workers),resources()['worker_cap']))
         self.state=state if state is not None else {};self.cache=self.state.setdefault('screens',{})
         self.progress=progress;self.pool=[];self.games=0;self.reused=0;self.errors=[];self.started=monotonic();self.seconds=seconds;self.work_done=0
-        self.context=dict(rivals=[dict(name=n,deck=[asdict(get(cid)[0]) for cid,q in sorted(c.items()) for _ in range(q)],energy=z) for n,c,z in rivals],line=line,focus=focus,pilot=pilot)
+        self.context=dict(rivals=[dict(name=n,deck=[asdict(get(cid)[0]) for cid,q in sorted(c.items()) for _ in range(q)],energy=z) for n,c,z in rivals],line=line,focus=focus,pilot=pilot,paired=paired)
         self.namespace=sha256(canonical([self.context,energy]).encode()).hexdigest()
     def check(self):
         if self.seconds is not None and self.work_done and monotonic()-self.started>=self.seconds:raise SearchPaused('Etapa concluída. Continue a busca com os mesmos parâmetros.')
@@ -38,7 +38,7 @@ class SearchRunner:
             def run(key,c,w=None):
                 if any(c==r and set(self.energy)==set(z) for _,r,z in self.rivals):return None
                 if not self.rivals:return None
-                if w is None:return _screen(c,self.energy,self.rivals,self.line,self.get,seed,games_per_rival=n,focus_ids=self.focus,pilot_entry=self.pilot)
+                if w is None:return _screen(c,self.energy,self.rivals,self.line,self.get,seed,games_per_rival=n,focus_ids=self.focus,pilot_entry=self.pilot,paired=self.paired)
                 task=dict(deck=[asdict(self.get(cid)[0]) for cid,q in sorted(c.items()) for _ in range(q)],energy=self.energy,seed=seed,games=n)
                 return w.task('deck_screen',self.context,task)[0]
             if len(group)>1:

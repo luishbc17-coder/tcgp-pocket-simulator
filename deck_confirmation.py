@@ -23,7 +23,7 @@ def confirmation(candidates,fixed,energy,focus,core,gameplay,opponents,*,seed,pi
     if not rivals:raise ValueError('Sem rivais compatíveis.')
     if any(c==other and set(energy)==set(zone) for c in cards for _,other,zone in rivals):raise ValueError('Uma lista é idêntica ao rival; escolha outra.')
     state=state if state is not None else {};stages=[];records=[]
-    with SearchRunner(energy,rivals,line,get,tuple(focus),pilot,workers=workers,state=state,seconds=seconds,progress=progress) as run:
+    with SearchRunner(energy,rivals,line,get,tuple(focus),pilot,workers=workers,state=state,seconds=seconds,progress=progress,paired=True) as run:
         for n,offset in zip(STAGES,(0,1_000_000,2_000_000)):
             if n>maximum:break
             results=run.many(cards,seed+offset,n,f'Confirmação · {n} partidas/rival')

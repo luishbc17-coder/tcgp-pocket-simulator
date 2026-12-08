@@ -252,12 +252,16 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             st.caption(f'{len(labels):,} rótulos disponíveis. A adaptativa é experimental: no ensaio sintético perdeu para a calibrada. Compare políticas antes de confiar no ranking.')
         else:st.caption('Sem memória carregada: somente a Estratégica original está disponível.')
         choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+(fingerprint[:12] if memory else 'none'))
-        pilot_entry=policies[choice];pilot_meta=describe(pilot_entry)
+        from deck_pilot import versus
+        separate=st.checkbox('Fixar outra pilotagem para os adversários',key='montador_asymmetric')
+        rival_choice=st.selectbox('Pilotagem dos adversários',list(policies),index=list(policies).index('Estratégica original'),key='montador_rival_policy') if separate else choice
+        pilot_entry=versus(policies[choice],policies[rival_choice]) if separate else policies[choice]
+        pilot_meta=describe(pilot_entry)
         if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
-        st.caption('Mesma política dos dois lados em todas as listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
+        st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
     from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
     st.session_state.setdefault('builder_memory',empty_deck_memory())
-    with st.expander('Memória cumulativa do Montador · v0.9.24.1a',expanded=True):
+    with st.expander('Memória cumulativa do Montador · v0.9.24.2',expanded=True):
         uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
         if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
             try:
@@ -269,7 +273,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
         builder_memory=st.session_state['builder_memory']
         st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. Resultados históricos propõem listas, não substituem simulações novas.")
-        st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09241.json','application/json',key='builder_memory_download',on_click='ignore')
+        st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09242.json','application/json',key='builder_memory_download',on_click='ignore')
         use_history=st.checkbox('Reaproveitar candidatos históricos compatíveis',value=True,key='builder_use_history')
         st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
@@ -644,7 +648,9 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             return f"{names or 'Lista'} · {r['plan']} · {r['wins']}/{r['games']} histórico · {k[:6]}"
         st.caption('Escolha listas antigas ou novas. Todas são simuladas com a mesma política, adversários e sementes por etapa. Resultados históricos não contam como vitórias novas.')
         selected=st.multiselect('Listas a confirmar (2–12)',list(labels),format_func=label_history,default=list(labels)[:min(6,len(labels))],max_selections=12,key='builder_confirm_lists_'+deck_digest(sorted(labels))[:12])
-        common_choice=st.selectbox('Pilotagem comum',list(policies),index=list(policies).index('Estratégica original'),key='builder_confirm_policy')
+        common_choice=st.selectbox('Pilotagem dos candidatos',list(policies),index=list(policies).index('Estratégica original'),key='builder_confirm_policy')
+        common_rival=st.selectbox('Pilotagem fixa dos rivais',['Igual à dos candidatos']+list(policies),key='builder_confirm_rival')
+        common_pilot=policies[common_choice] if common_rival=='Igual à dos candidatos' else versus(policies[common_choice],policies[common_rival])
         max_games=st.select_slider('Maior etapa: partidas por rival',options=list(STAGES),value=128,key='builder_confirm_max')
         confirm_seed=int(st.number_input('Nova semente da confirmação',min_value=0,max_value=2_000_000_000,value=270000041,step=1,key='builder_confirm_seed'))
         all_finalists=[r for r in pool if r['selected'] or r['stage']=='finalistas' or r['stage'].startswith('confirmation_')]
@@ -652,7 +658,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             st.download_button('Exportar todos os finalistas históricos compatíveis',json.dumps([dict(name=f"{r['plan']} · {deck_digest(r['cards'])[:6]}",cards=r['cards'],energy_types=r['energy_types']) for r in all_finalists],ensure_ascii=False),'todos_finalistas_montador.json','application/json',key='builder_all_finalists_download',on_click='ignore')
         if selected:
             st.download_button('Exportar todas as listas selecionadas',json.dumps([dict(name=label_history(k),cards=labels[k]['cards'],energy_types=labels[k]['energy_types']) for k in selected],ensure_ascii=False),'finalistas_montador.json','application/json',key='builder_finalists_download',on_click='ignore')
-        confirm_key=deck_digest([selected,draft,list(energy),list(analysis_focus),common_choice,describe(policies[common_choice])['id'],max_games,confirm_seed,priority,objective])
+        confirm_key=deck_digest([selected,draft,list(energy),list(analysis_focus),common_choice,describe(common_pilot)['id'],max_games,confirm_seed,priority,objective])
         confirm_upload=st.file_uploader('Restaurar checkpoint da confirmação',type=['json'],key='builder_confirm_checkpoint_upload')
         restore_confirm=st.button('Importar checkpoint e continuar confirmação',disabled=confirm_upload is None or len(selected)<2,key='builder_confirm_checkpoint_restore')
         start_confirm=st.button('Executar / continuar confirmação comum',disabled=len(selected)<2,key='builder_confirm_run')
@@ -666,7 +672,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 if not cache or cache[0]!=full_key:cache=(full_key,{});st.session_state['builder_confirm_cache']=cache
                 bar=st.progress(0,text='Preparando confirmação…')
                 def confirm_progress(phase,done,total,games,reused):bar.progress(done/max(1,total),text=f'{phase} · {games} partidas novas')
-                report=confirmation([labels[k] for k in selected],draft,energy,analysis_focus,core,gameplay,opponents,seed=confirm_seed,pilot=policies[common_choice],maximum=max_games,workers=workers,state=cache[1],seconds=stage_seconds or None,progress=confirm_progress,priority=presets[priority]['name'] if priority else None,objective=objective)
+                report=confirmation([labels[k] for k in selected],draft,energy,analysis_focus,core,gameplay,opponents,seed=confirm_seed,pilot=common_pilot,maximum=max_games,workers=workers,state=cache[1],seconds=stage_seconds or None,progress=confirm_progress,priority=presets[priority]['name'] if priority else None,objective=objective)
                 st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],report['records'])
                 st.session_state['builder_confirm_result']=(confirm_key,report);st.session_state.pop('builder_confirm_paused',None);bar.progress(1.,text='Confirmação concluída')
             except SearchPaused:
@@ -682,11 +688,13 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             for stage in report['stages']:
                 st.markdown(f"**{stage['games_per_rival']} partidas por adversário**")
                 st.dataframe([{'Lista':deck_digest(r['cards'])[:6],'Vitórias':f"{r['screen']['wins']}/{r['screen']['games']}",'Taxa':_rate(r['screen']['rate']),'Foco atacou':_rate(r['focus']['attack_presence']),'Objetivo atendido':r['eligible'],**{x['name']:f"{x['wins']}/{x['played']}" for x in r['screen']['rivals']}} for r in stage['rows']],hide_index=True,width='stretch')
-            st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09241.json','application/json',key='builder_confirm_export',on_click='ignore')
+            st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09242.json','application/json',key='builder_confirm_export',on_click='ignore')
             st.caption(report['note']+' A seleção considera primeiro o objetivo estratégico, depois o confronto prioritário e a taxa geral.')
 
+    from synergy_ui import render_synergy
+    render_synergy(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,presets=presets,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
     updated_memory=st.session_state['builder_memory']
-    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09241.json','application/json',key='builder_memory_latest_download',on_click='ignore')
+    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09242.json','application/json',key='builder_memory_latest_download',on_click='ignore')
     st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
 
     render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
@@ -727,7 +735,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         tested=st.session_state.get('deck_lab_duel_report')
         if tested and tested[0]==contest:
             out=tested[1]
-            st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. {pilot_meta["name"]} dos dois lados.')
+            st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. Política: {pilot_meta["name"]}.')
             if out['completed']:
                 rate = out['outcomes']['left']/out['completed']
                 st.metric('Vitórias nestes confrontos', f'{out["outcomes"]["left"]}/{out["completed"]} ({_rate(rate)})')
