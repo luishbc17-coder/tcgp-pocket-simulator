@@ -10,7 +10,7 @@ from collections import Counter
 from training_agent import TrainingPilot, Profile
 from strategic_agent import StrategicAgentV097
 
-VERSION='0.9.22.1'
+VERSION='0.9.22.2'
 FEATURES=('active','hp_fraction','energy','points','damage','ko','finish','threat','danger','next_value','retreat_cost','ready','no_attach','remaining_points','rival_points','bench_count','own_hand','status','damage_when_behind','danger_when_losing','energy_when_ready','future_when_no_damage','active_damage','active_danger')
 N=len(FEATURES)
 MIN_LABELS=12

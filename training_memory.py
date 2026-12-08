@@ -1,7 +1,7 @@
 """Bounded, stratified memory and compressed portable JSON (not executable)."""
 from collections import Counter, defaultdict
 from hashlib import sha256
-import gzip, heapq, json
+import gzip, heapq, json, io
 
 MAX_SITUATIONS=100_000
 MAX_JSON_BYTES=400_000_000
@@ -14,7 +14,25 @@ def read_json(data):
     return json.loads(data)
 
 def compressed(obj):
-    return gzip.compress(json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode(),compresslevel=5,mtime=0)
+    # Serialize one record at a time to avoid simultaneous full-size JSON str/bytes.
+    buf=io.BytesIO()
+    def encode(x):return json.dumps(x,ensure_ascii=False,separators=(',',':')).encode()
+    with gzip.GzipFile(fileobj=buf,mode='wb',compresslevel=5,mtime=0) as f:
+        if not isinstance(obj,dict):f.write(encode(obj))
+        else:
+            f.write(b'{')
+            for i,(k,v) in enumerate(obj.items()):
+                if i:f.write(b',')
+                f.write(encode(k)+b':')
+                if isinstance(v,list):
+                    f.write(b'[')
+                    for j,x in enumerate(v):
+                        if j:f.write(b',')
+                        f.write(encode(x))
+                    f.write(b']')
+                else:f.write(encode(v))
+            f.write(b'}')
+    return buf.getvalue()
 
 def valid_record(s):
     return isinstance(s,dict) and isinstance(s.get('id'),str) and isinstance(s.get('state'),dict) and isinstance(s.get('alternatives'),list)

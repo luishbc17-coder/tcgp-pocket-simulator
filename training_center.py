@@ -36,7 +36,7 @@ def parse_imports(reports):
     for r in reports:
         if not isinstance(r,dict): continue
         kind=r.get('kind')
-        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22','0.9.22.1'):
+        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22','0.9.22.1','0.9.22.2'):
             for d in r.get('decks',[]):add(d)
             own_blocks=[]
             for b in r.get('used_seed_blocks',[]):

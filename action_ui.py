@@ -2,6 +2,7 @@
 import json
 import streamlit as st
 from action_lab import learn,benchmark,read_memory
+from action_execution import Store,Execution,Paused,resources
 from action_learning import validate_model,MIN_LABELS
 from training_center import identity,signature
 from training_memory import read_json,compressed
@@ -42,14 +43,47 @@ def _scores(h):
     if h['errors']:st.warning(f'{len(h["errors"])} falhas auditadas; veja o relatório.')
 
 def render_action_training(active,presets,get_preset,get_gameplay):
-    st.header('Laboratório de decisões · v0.9.22.1')
+    st.header('Laboratório de decisões · v0.9.22.2')
     st.caption('Treino de preferências para energia, recuo comum e apoiadores de compra/cura (Research, Copycat, Irida). A memória observacional seleciona partidas para reprodução, não rotula ações pela vitória final. A IA histórica e o perfil calibrado continuam intactos.')
     m=_load('action_train')
     if not m:return
     st.write(f'{len(m["situations"]):,} observações preservadas · {len(m.get("champions",[]))} perfis históricos · {len(m.get("action_labels",[]))} rótulos de ação já disponíveis.')
     st.caption('Perfil-base importado: '+str(m.get('validation_status','?')))
     with st.expander('Perfil calibrado utilizado'):st.json(m['profile'])
-    pool=_pool(m,active,presets,get_preset);keys=list(pool)
+    pool=_pool(m,active,presets,get_preset)
+    st.subheader('Processamento e recuperação')
+    f=st.file_uploader('Retomar checkpoint exportado (.json.gz)',type=['gz'],key='action_checkpoint_upload',help='Carregue também a memória original usada para iniciar o experimento. O checkpoint não contém as 100 mil observações.')
+    if st.button('Importar checkpoint',disabled=f is None,key='action_checkpoint_import'):
+        try:
+            restored=Store.restore(f.getvalue());cfg=restored.manifest()['config']
+            try:
+                for d in cfg['train_decks']+cfg['holdout_decks']:
+                    d=identity(d);pool[signature(d)]=d
+                settings={'action_t':[signature(d) for d in cfg['train_decks']],'action_v':[signature(d) for d in cfg['holdout_decks']], 'action_hist':cfg['historical_cases'],'action_fresh':cfg['fresh_per_deck'],'action_games':cfg['games'],'action_rot':cfg['rotation'],'action_seed':cfg['seed'],'action_vs':cfg['champion_rival'],'action_alts':cfg['max_alternatives'],'action_repeats':cfg['repetitions'],'action_ablation':cfg['ablation']}
+            except Exception:restored.delete();raise
+            old=st.session_state.get('action_checkpoint_path')
+            if old:Store(old).delete()
+            st.session_state.update(settings);st.session_state['action_checkpoint_path']=restored.path
+            st.session_state.pop('action_result',None);st.session_state.pop('action_compressed',None)
+            st.success('Checkpoint importado. Configurações restauradas; a memória e o catálogo serão verificados antes de retomar.')
+        except Exception as e:st.error(f'Checkpoint não importado: {type(e).__name__}: {e}')
+    path=st.session_state.get('action_checkpoint_path');store=Store(path) if path else None
+    manifest=store.manifest() if store else None
+    if manifest:
+        for d in manifest['config']['train_decks']+manifest['config']['holdout_decks']:
+            d=identity(d);pool[signature(d)]=d
+        st.caption(f'Checkpoint local · semente {manifest["config"]["seed"]}. Preserve a memória original até concluir.')
+        if st.button('Encerrar checkpoint local / iniciar outro experimento',key='action_checkpoint_clear'):
+            store.delete();st.session_state.pop('action_checkpoint_path',None);st.session_state.pop('action_result',None);st.session_state.pop('action_compressed',None);st.rerun()
+    info=resources();cap=info['worker_cap']
+    if 'action_workers' in st.session_state:st.session_state['action_workers']=min(cap,max(1,int(st.session_state['action_workers'])))
+    workers=st.selectbox('Processos simultâneos',list(range(1,cap+1)),index=min(2,cap)-1,key='action_workers')
+    st.caption(f'CPU detectada: {info["cpu"]} · limite conservador de processos: {cap}. Cada processo recebe apenas cartas compiladas, não a memória inteira.')
+    if info['memory_limit'] is not None:st.caption(f'RAM do grupo: {info["memory_used"]/2**20:.0f} / {info["memory_limit"]/2**20:.0f} MiB (inclui outros processos).')
+    seconds=st.selectbox('Modo de execução',['45 segundos por etapa','90 segundos por etapa','180 segundos por etapa','Contínuo (com checkpoints locais)'],key='action_slice')
+    seconds={'45 segundos por etapa':45,'90 segundos por etapa':90,'180 segundos por etapa':180,'Contínuo (com checkpoints locais)':None}[seconds]
+    st.caption('A etapa pausa entre lotes, não no meio de uma partida. A duração pode exceder o limite enquanto termina o lote ou ajusta o modelo. Não há execução em segundo plano entre etapas. Salve o checkpoint após cada etapa.')
+    keys=list(pool)
     if len(keys)<4:st.warning('São necessários pelo menos quatro decks.');return
     fmt=lambda k:pool[k]['name']+' · '+k[:6]
     # Prioritize known training decks and leave genuinely unused lists to confirmation.
@@ -71,13 +105,38 @@ def render_action_training(active,presets,get_preset,get_gameplay):
     max_games=2*historic+(1+alts)*repeats*len(t)*fresh+(6 if ablation else 3)*len(v)*games*(2 if versus else 1)
     st.metric('Orçamento máximo de partidas',f'{max_games:,}'.replace(',','.'))
     st.caption('Históricos: até duas partidas por caso. Novos: até (1 + alternativas) × continuidades, com prefixo e RNG verificados. A repetição muda somente a aleatoriedade futura, não as cartas ocultas já sorteadas. Rótulos exigem diferença líquida de vitórias; cada partida tem peso limitado. Limiar por módulo estimado em validação cruzada por deck; confirmação final não ajusta o modelo.')
-    if st.button('Aprender decisões e confirmar',type='primary',disabled=not(2<=len(t)<=6 and 2<=len(v)<=4 and max_games<=100000),key='action_run'):
-        bar=st.progress(0,text='Preparando coleta…')
+    if 2<=len(t)<=6 and 2<=len(v)<=4 and max_games<=100000:
+        cfg=dict(train_decks=[pool[k] for k in t],holdout_decks=[pool[k] for k in v],seed=seed,historical_cases=historic,fresh_per_deck=fresh,games=games,rotation=int(rotate),champion_rival=versus,explore=True,max_alternatives=alts,repetitions=repeats,ablation=ablation)
+        st.download_button('Exportar configuração para processamento local',json.dumps(cfg,ensure_ascii=False),'config_treino_v09222.json','application/json',key='action_config_download',on_click='ignore')
+        with st.expander('Executar fora do Streamlit (opcional)'):
+            st.caption('Baixe a configuração, a memória original e o catálogo exato. Use action_cli.py em um computador ou servidor Python.')
+            if st.button('Preparar catálogo para download',key='action_catalog_snapshot'):
+                try:st.download_button('Baixar catálogo de jogo',compressed(get_gameplay()),'catalogo_gameplay_v09222.json.gz','application/gzip',key='action_catalog_download',on_click='ignore')
+                except Exception as e:st.error(f'Catálogo não exportado: {e}')
+
+    if st.button('Processar / continuar treinamento',type='primary',disabled=not(2<=len(t)<=6 and 2<=len(v)<=4 and max_games<=100000),key='action_run'):
+        bar=st.progress(0,text='Preparando coleta…');status=st.empty()
+        if store is None:
+            store=Store();st.session_state['action_checkpoint_path']=store.path
+        execution=Execution(store,workers=workers,seconds=seconds)
         try:
-            st.session_state.pop('action_compressed',None)
-            st.session_state['action_result']=learn(m,[pool[k] for k in t],[pool[k] for k in v],get_gameplay(),seed=seed,historical_cases=historic,fresh_per_deck=fresh,games=games,rotation=int(rotate),champion_rival=versus,explore=True,max_alternatives=alts,repetitions=repeats,ablation=ablation,progress=lambda n,total,msg:bar.progress(min(1,n/max(1,total)),text=f'{msg}: {n}/{total}'))
-        except Exception as e:st.error(f'Treino não concluído: {type(e).__name__}: {e}')
-        finally:bar.empty()
+            st.session_state.pop('action_compressed',None);st.session_state.pop('action_result',None)
+            def progress(n,total,msg):
+                bar.progress(min(1,n/max(1,total)),text=f'{msg}: {n}/{total}')
+                status.caption(f'Lotes novos nesta etapa: {execution.new_chunks} · recuperados: {execution.cached_chunks} · partidas novas: {execution.new_games} · processos: {execution.workers}')
+            st.session_state['action_result']=learn(m,[pool[k] for k in t],[pool[k] for k in v],get_gameplay(),seed=seed,historical_cases=historic,fresh_per_deck=fresh,games=games,rotation=int(rotate),champion_rival=versus,explore=True,max_alternatives=alts,repetitions=repeats,ablation=ablation,execution=execution,progress=progress)
+            st.success('Treinamento concluído.')
+        except Paused:st.info('Etapa concluída. Baixe o checkpoint abaixo e clique em Processar / continuar treinamento para retomar.')
+        except Exception as e:st.error(f'Etapa interrompida: {type(e).__name__}: {e}. Lotes já gravados foram preservados, se o servidor ainda estiver disponível.')
+        finally:bar.empty();status.empty()
+        metrics=execution.stats()
+        st.metric('Partidas novas por segundo nesta etapa',metrics['new_games_per_second'])
+        st.caption(f'{metrics["new_games"]} partidas novas executadas em {metrics["slice_seconds"]:.1f} s, incluindo recuperação, ajuste e preparação.')
+        st.write('Desempenho da etapa:',metrics)
+    if store and store.manifest():
+        st.write('Checkpoint acumulado:',store.stats())
+        st.download_button('Baixar checkpoint parcial / completo',store.export(),f'checkpoint_v09222_{store.manifest()["config"]["seed"]}.json.gz','application/gzip',key='action_checkpoint_download',on_click='ignore')
+        st.caption('Em caso de reboot, importe este checkpoint e a memória original. Não use um checkpoint de outra pessoa para validar resultados.')
     r=st.session_state.get('action_result')
     if not r:return
     st.subheader('Última execução · '+str(r['seed']))
@@ -90,15 +149,17 @@ def render_action_training(active,presets,get_preset,get_gameplay):
     if r['champion_holdout']:st.subheader('Confirmação contra campeão');_scores(r['champion_holdout'])
     st.write('Resultado adicional do modelo:',r['model_status'])
     st.caption('Sem promoção automática. Mesmo uma preferência que reverte uma partida não prova ação ótima em outros estados. Modelos com poucos rótulos ou sem intervenções continuam experimentais.')
-    st.download_button('Baixar relatório de ações',json.dumps({k:v for k,v in r.items() if k!='memory'},ensure_ascii=False),'aprendizado_v09221.json','application/json',key='action_report')
+    st.download_button('Baixar relatório de ações',json.dumps({k:v for k,v in r.items() if k!='memory'},ensure_ascii=False),'aprendizado_v09222.json','application/json',key='action_report')
     if 'action_compressed' not in st.session_state:st.session_state['action_compressed']=compressed(r['memory'])
-    st.download_button('Baixar memória + modelo',st.session_state['action_compressed'],'memoria_ia_v09221.json.gz','application/gzip',key='action_export')
+    st.download_button('Baixar memória + modelo',st.session_state['action_compressed'],'memoria_ia_v09222.json.gz','application/gzip',key='action_export')
     def resume():
+        path=st.session_state.pop('action_checkpoint_path',None)
+        if path:Store(path).delete()
         st.session_state['action_memory']=r['memory'];st.session_state['action_seed']=min(max(b[1] for b in r['memory']['used_seed_blocks'])+10000,2_000_000_000)
     st.button('Continuar com esta memória (ou testar no Montador)',on_click=resume,key='action_resume')
 
 def render_action_benchmark(current,presets,get_preset,get_gameplay,defaults):
-    st.divider();st.subheader('Pilotagem aprendida · v0.9.22.1 (experimental)')
+    st.divider();st.subheader('Pilotagem aprendida · v0.9.22.2 (experimental)')
     st.caption('Compara listas fixas, sem interferir no otimizador. Importar memória com modelo ou carregar a última memória no Laboratório de decisões.')
     m=_load('action_bench')
     if not m or 'action_model' not in m:return
@@ -117,4 +178,4 @@ def render_action_benchmark(current,presets,get_preset,get_gameplay,defaults):
     r=st.session_state.get('action_benchmark')
     if r:
         st.caption(f'Último teste: {r["deck"]["name"]} · semente {r["seed"]}');_scores(r)
-        st.download_button('Baixar comparação de ações',json.dumps(r,ensure_ascii=False),'pilotagem_aprendida_v09221.json','application/json',key='action_bench_report')
+        st.download_button('Baixar comparação de ações',json.dumps(r,ensure_ascii=False),'pilotagem_aprendida_v09222.json','application/json',key='action_bench_report')
