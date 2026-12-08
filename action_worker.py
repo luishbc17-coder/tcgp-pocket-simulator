@@ -11,6 +11,9 @@ def _cards(rows):
     return [Card(**dict(c,attacks=tuple(Attack(**dict(a,cost=tuple(a['cost']))) for a in c['attacks']),tags=tuple(c['tags']))) for c in rows]
 
 def execute(stage,context,task):
+    if stage=='deck_screen':
+        from deck_lab import _screen_compiled
+        return _screen_compiled(_cards(task['deck']),task['energy'],[(r['name'],_cards(r['deck']),r['energy']) for r in context['rivals']],context['line'],task['seed'],games_per_rival=task['games'],focus_ids=context['focus'],pilot_entry=context['pilot'])
     compiled={k:_cards(v) for k,v in context['compiled'].items()};line=context['line'];zones=context['zones']
     if stage=='collect':
         out=[]

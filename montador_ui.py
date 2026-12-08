@@ -355,11 +355,19 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         index=choices.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
         format_func=lambda k:presets[k]['name'] if k else 'Nenhum (geral)',key='deck_lab_priority',
         disabled=mode!='Planos distintos')
-    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"])
+    from action_execution import resources
+    from deck_search import SearchPaused
+    search_mode=st.radio('Velocidade da busca dos planos',('Rápido','Equilibrado','Completo'),horizontal=True,key='deck_lab_search_mode',disabled=mode!='Planos distintos')
+    cap=min(2,resources()['worker_cap'])
+    workers=st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
+    stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
+    st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
+    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode)
     diagnose, suggest=st.columns(2)
     do_report=diagnose.button('Diagnosticar rascunho', key='deck_lab_diagnose',
                               disabled=not (draft and energy), width='stretch')
-    do_options=suggest.button('Sugerir até 3 formas de completar', key='deck_lab_suggest',
+    paused=st.session_state.get('deck_lab_search_paused')==spec
+    do_options=suggest.button('Continuar busca' if paused and mode=='Planos distintos' else 'Sugerir até 3 formas de completar', key='deck_lab_suggest',
                               disabled=not (draft and energy and n_cards<20 and (pokemon or mode=='Variações e trocas')),
                               width='stretch')
     if mode=='Planos distintos' and not pokemon and n_cards<20:
@@ -384,10 +392,25 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                             draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
                     if mode=='Planos distintos':
                         picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
+                        search_spec=(spec,sha256(json.dumps([core,gameplay],sort_keys=True,separators=(',',':')).encode()).hexdigest())
+                        cache=st.session_state.get('deck_lab_search_cache')
+                        if not cache or cache[0]!=search_spec:
+                            cache=(search_spec,{})
+                            st.session_state['deck_lab_search_cache']=cache
+                            st.session_state['deck_lab_options']=(spec,[])
+                        bar=st.progress(0,text='Preparando planos…');detail=st.empty()
+                        def progress(phase,done,total,games,reused):
+                            bar.progress(done/max(1,total),text=phase)
+                            detail.caption(f'{done}/{total} listas nesta etapa · {games:,} partidas concluídas nesta execução · {reused} triagens recuperadas')
+                        def publish(partial):
+                            st.session_state['deck_lab_options']=(spec,partial)
                         options=role_plan_options(draft,energy,core,gameplay,
                             screen_opponents=tuple(get_preset(slug) for slug in picked),
                             priority=presets[priority]['name'] if priority else None,
-                            trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
+                            trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
+                            search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None)
+                        bar.progress(1.,text='Busca concluída')
+                        st.session_state.pop('deck_lab_search_paused',None)
                     else:
                         options=completion_options(draft,energy,core,gameplay,
                             candidate_decks=tuple(get_preset(slug) for slug in presets),
@@ -396,6 +419,9 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     st.session_state['deck_lab_options']=(spec,options)
                     st.session_state['deck_lab_refinements']={}
                     st.session_state['deck_lab_refinement_history']={}
+        except SearchPaused:
+            st.session_state['deck_lab_search_paused']=spec
+            st.info('Etapa pausada. Clique novamente em Sugerir/Continuar busca, sem mudar os parâmetros. As triagens e aberturas concluídas estão na sessão; não sobreviverão a um reboot.')
         except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
             st.error(f'Não foi possível analisar: {exc}')
     energy_state=st.session_state.get('deck_lab_energy_review')
@@ -414,10 +440,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     if options_state and options_state[0]==spec:
         st.caption('A triagem usa poucas partidas por rival, com a pilotagem selecionada nos dois lados. '
                    'Serve para descartar opções frágeis; confirme em outra semente e com mais partidas.')
-        if not options_state[1]:
+        if not options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
             st.warning('Nenhuma opção compatível preservou todas as escolhas. '
                        'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
-        if mode=='Planos distintos' and options_state[1]:
+        if mode=='Planos distintos' and options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
             offered={o.get('plan_key') for o in options_state[1]}
             missing=[label for k,label in PLAN_NAMES.items() if k not in offered]
             if missing:
@@ -425,6 +451,11 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         for i, option in enumerate(options_state[1],1):
             with st.expander(f'Opção {i}: {option["name"]}', expanded=i==1):
                 st.write(option['rationale'])
+                search=option.get('search')
+                if search:
+                    st.caption(f"Busca {search['mode']} · {search['shortlisted']} listas triadas · {search['joint_packages']} pacotes de duas trocas · {search['workers']} processo(s).")
+                    if search['errors']:st.warning('Alguns testes não concluíram; resultados ausentes não contam como derrotas.')
+                    if search['mode']!='Completo':st.caption('Resultado mostrado: finalistas em sementes novas. A triagem curta pode eliminar listas boas; confirme com séries maiores.')
                 e=option.get('plan_evidence')
                 if e:
                     key=option['plan_key']

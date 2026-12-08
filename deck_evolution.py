@@ -304,7 +304,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         if r['approved']: approved.append(r)
     chosen=ranked(approved)[0] if approved else original
     from deck_pilot import describe
-    return dict(version='0.9.23.2',pilot_policy=describe(pilot_entry),objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
+    return dict(version='0.9.24',pilot_policy=describe(pilot_entry),objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
                 charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
                 validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
                 intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],

@@ -563,12 +563,17 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
     elif Counter(order) != dict(cards):
         raise ValueError('A ordem experimental não corresponde à lista.')
     deck = [get(cid)[0] for cid in order]
+    # Compile once before sending a candidate to an isolated worker.
+    if any(dict(cards)==dict(other) and set(energy)==set(zone) for _,other,zone in rivals):return None
+    opponents=[(label,[get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)],zone) for label,other,zone in rivals]
+    return _screen_compiled(deck,energy,opponents,line,seed,games_per_rival=games_per_rival,focus_ids=focus_ids,failure_details=failure_details,paired=paired,pilot_entry=pilot_entry)
+
+
+def _screen_compiled(deck,energy,opponents,line,seed,*,games_per_rival,focus_ids=(),failure_details=None,paired=False,pilot_entry=None):
+    from batch_runner import run_technical_batch
+    from deck_pilot import factories,describe
     rows = []
-    for index,(label,other,zone) in enumerate(rivals):
-        if dict(cards) == dict(other) and set(energy)==set(zone):
-            # No mirror scores: skip this candidate's whole comparable screen.
-            return None
-        right = [get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)]
+    for index,(label,right,zone) in enumerate(opponents):
         report = run_technical_batch(deck,right,energy,zone,line_map=line,games=games_per_rival,
             seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids,collect_outcomes=paired,agent_factories=factories(pilot_entry))
         if report['completed']!=games_per_rival or report['failed']:
@@ -580,12 +585,9 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
                          first_wins=report['first_player_splits']['left_first']['left'],
                          second_wins=report['first_player_splits']['right_first']['left'],
                          match_diagnostics=report.get('match_diagnostics'),pilot_counts=report.get('pilot_counts',{})))
-        if paired:
-            rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
-    if not rows:
-        return None
-    games = games_per_rival*len(rows)
-    wins = sum(r['wins'] for r in rows)
+        if paired:rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
+    if not rows:return None
+    games=games_per_rival*len(rows);wins=sum(r['wins'] for r in rows)
     return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':games_per_rival,'pilot_policy':describe(pilot_entry)}
 
 

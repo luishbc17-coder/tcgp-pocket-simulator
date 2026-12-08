@@ -10,7 +10,7 @@ from collections import Counter
 from training_agent import TrainingPilot, Profile
 from strategic_agent import StrategicAgentV097
 
-VERSION='0.9.23.2'
+VERSION='0.9.24'
 FEATURES=('active','hp_fraction','energy','points','damage','ko','finish','threat','danger','next_value','retreat_cost','ready','no_attach','remaining_points','rival_points','bench_count','own_hand','status','damage_when_behind','danger_when_losing','energy_when_ready','future_when_no_damage','active_damage','active_danger')
 N=len(FEATURES)
 MIN_LABELS=12
@@ -126,5 +126,21 @@ class ActionPilot(TrainingPilot):
             self.action_counts[kind+'_overrides']+=1
             return prior
         return candidate
-    def select_energy_target(self,p):return self.choose(self._context_battle,p,'energy',super().select_energy_target(p))
-    def _retreat_option(self,b):return self.choose(b,b.players[b.current],'retreat',super()._retreat_option(b))
+    def _routes(self,b,p,foe,board=None,*,cards=True):
+        # Exact memo only during one pure decision (no actions or RNG consumed).
+        # All InPlay fields are included; identity is not used as a state key.
+        cache=getattr(self,'_projection_cache',None)
+        if cache is None:return super()._routes(b,p,foe,board,cards=cards)
+        board=board or p.all_in_play()
+        if cards and not any(c.effect in ('leaf','x_speed') for c in p.playable_hand()):cards=False
+        key=(cards,tuple(tuple(tuple(v) if isinstance(v,list) else v for v in vars(m).values()) for m in board))
+        if key not in cache:cache[key]=super()._routes(b,p,foe,board,cards=cards)
+        return cache[key]
+    def select_energy_target(self,p):
+        self._projection_cache={}
+        try:return self.choose(self._context_battle,p,'energy',super().select_energy_target(p))
+        finally:self._projection_cache=None
+    def _retreat_option(self,b):
+        self._projection_cache={}
+        try:return self.choose(b,b.players[b.current],'retreat',super()._retreat_option(b))
+        finally:self._projection_cache=None

@@ -26,7 +26,7 @@ MAX_GAMES=100_000
 MAX_LABELS=20_000
 
 def read_memory(m):
-    if not isinstance(m,dict) or m.get('kind')!='pilot_training_memory' or m.get('version') not in ('0.9.21.2','0.9.21.3','0.9.22','0.9.22.1','0.9.22.2','0.9.22.3','0.9.23','0.9.23.1',VERSION):raise ValueError('Importe uma memória de treinamento compatível')
+    if not isinstance(m,dict) or m.get('kind')!='pilot_training_memory' or m.get('version') not in ('0.9.21.2','0.9.21.3','0.9.22','0.9.22.1','0.9.22.2','0.9.22.3','0.9.23','0.9.23.1','0.9.23.2',VERSION):raise ValueError('Importe uma memória de treinamento compatível')
     Profile(**m['profile'])
     for k in ('decks','situations','used_seed_blocks'):
         if not isinstance(m.get(k),list):raise ValueError('Memória inválida: '+k)

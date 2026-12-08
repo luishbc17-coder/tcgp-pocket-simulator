@@ -184,8 +184,11 @@ def _water_seeds(fixed, key, get, energy, focus):
 
 
 def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
-                      priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False,pilot_entry=None):
+                      priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False,pilot_entry=None,
+                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None):
     """Return at most one measured candidate per plan, never substitute a decoy."""
+    from deck_search import MODES,SearchRunner,joint_packages
+    opening_sample,first_games,finalists_n,final_games=MODES[search_mode]
     _check_trials(trials,seed)
     fixed=_shape(counts)
     energy=_energy_tuple(energy_types)
@@ -236,115 +239,162 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
     }
     reserved=set()
     options=[]
-    for key,title in PLAN_NAMES.items():
-        raw_candidates=[]
-        themed=list(_water_seeds(fixed,key,get,energy,focus))
-        raw_candidates.extend(themed)
-        support = []
-        if key=='consistency':
-            support=[({},())]
-        elif key=='tempo':
-            alts=[c for c in basics if c.name.casefold() not in linked and _ready_hit(c,energy)>=25]
-            support=[({c.id:1},(c.id,)) for c in alts[:12]]
-        else:
-            gifts=[c for c in known if c.kind=='pokemon' and c.name.casefold() not in linked
-                   and 'energy_team' in profile(c,energy,focused,focused)['roles']]
-            dedup={}
-            for c in sorted(gifts,key=lambda c:(c.stage,-c.hp,c.id)):
-                dedup.setdefault(c.name.casefold(),c)
-            # Generic support is considered even when a themed seed exists.
-            support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:8]]
-            for c in trainers:
-                if 'energy_team' in profile(c,energy,focused,focused)['roles'] and c.effect in ('misty','electric_generator'):
-                    if not any(c.id in p for p,_ in support): support.append(({c.id:2},(c.id,)))
-            intrinsic=tuple(c.id for c in focused if 'energy_self' in profile(c,energy,focused,focused)['roles'])
-            if intrinsic: support.append(({},intrinsic))
-        for package,role in support:
-            pins=_forced(fixed,package,get,energy)
-            if pins is None:
+    with SearchRunner(energy,rivals,line,get,focus,pilot_entry,workers=workers,state=search_state,progress=progress,seconds=seconds) as runner:
+        opening_cache=runner.state.setdefault('opening',{})
+        def evidence_for(cards,role,key,samples):
+            sig=(runner.namespace,key,tuple(sorted(cards.items())),tuple(role),seed,samples)
+            if sig not in opening_cache:
+                runner.check()
+                opening_cache[sig]=_evidence(cards,energy,line,focus,role,key,get,seed,samples)
+                runner.work_done+=1
+            return opening_cache[sig]
+        for key,title in PLAN_NAMES.items():
+            if progress:progress(title+" · aberturas",0,1,runner.games,runner.reused)
+            raw_candidates=[]
+            themed=list(_water_seeds(fixed,key,get,energy,focus))
+            raw_candidates.extend(themed)
+            support = []
+            if key=='consistency':
+                support=[({},())]
+            elif key=='tempo':
+                alts=[c for c in basics if c.name.casefold() not in linked and _ready_hit(c,energy)>=25]
+                support=[({c.id:1},(c.id,)) for c in alts[:12]]
+            else:
+                gifts=[c for c in known if c.kind=='pokemon' and c.name.casefold() not in linked
+                       and 'energy_team' in profile(c,energy,focused,focused)['roles']]
+                dedup={}
+                for c in sorted(gifts,key=lambda c:(c.stage,-c.hp,c.id)):
+                    dedup.setdefault(c.name.casefold(),c)
+                # Generic support is considered even when a themed seed exists.
+                support=[({c.id:1},(c.id,)) for c in list(dedup.values())[:8]]
+                for c in trainers:
+                    if 'energy_team' in profile(c,energy,focused,focused)['roles'] and c.effect in ('misty','electric_generator'):
+                        if not any(c.id in p for p,_ in support): support.append(({c.id:2},(c.id,)))
+                intrinsic=tuple(c.id for c in focused if 'energy_self' in profile(c,energy,focused,focused)['roles'])
+                if intrinsic: support.append(({},intrinsic))
+            for package,role in support:
+                pins=_forced(fixed,package,get,energy)
+                if pins is None:
+                    continue
+                w=weights[key].copy()
+                if not any(c.stage==1 for c in focused):
+                    w.pop('elegant_cape',None)
+                if not any(c.stage>0 for c in focused):
+                    w.pop('sightseer',None)
+                for i in range(6):
+                    variant_weights=w.copy()
+                    if i%3==1: variant_weights.update(copycat=10,iono=8,may=9,sightseer=8)
+                    if i%3==2: variant_weights.update(elegant_cape=11,giant_cape=10,lucky_ice_pop=7)
+                    cards=_fill(pins,energy,get,species,line,basics,trainers,variant_weights,i)
+                    if cards:
+                        raw_candidates.append((cards,role))
+            ranked=[]
+            signatures=set()
+            for cards,role in raw_candidates:
+                sig=tuple(sorted(cards.items()))
+                if sig in signatures or sig in reserved or not _structure(cards,energy,get,line,fixed):
+                    continue
+                signatures.add(sig)
+                e=evidence_for(cards,role,key,min(trials,opening_sample))
+                if e['failed'] or not e['valid']:
+                    continue
+                if (key=='tempo' and e['damage3']<.08) or (key=='energy' and e['extra3']<.08):
+                    continue
+                ranked.append((_role_score(key,e),sig,cards,role,e))
+            ranked.sort(key=lambda r:(-r[0],r[1]))
+            # Keep different attackers/energizers in the shortlist where possible.
+            shortlist=[]
+            seen_roles=set()
+            if themed and key=='tempo':
+                # Keep the Water pivot + recovery package in the race: Suicune's
+                # attack depends on both benches, so a passive opponent with
+                # no bench systematically underrates it.
+                shortlist.extend([row for row in ranked if row[3]==('a4a-020',)
+                                  and row[2].get('c1-107',0)==2
+                                  and row[2].get('b2-145',0)==2])
+                seen_roles.update(row[3] for row in shortlist)
+            if key!='consistency':
+                for row in ranked:
+                    if row[3] not in seen_roles:
+                        shortlist.append(row)
+                        seen_roles.add(row[3])
+                    if len(shortlist)>=5:
+                        break
+            shortlist=shortlist[:_MATCHUP_SHORTLIST]
+            shortlist.extend([x for x in ranked if x not in shortlist][:_MATCHUP_SHORTLIST-len(shortlist)])
+            # Test a bounded joint exchange in a real match, not a hand-written
+            # synergy score. Keep the candidate count fixed and the role intact.
+            package_sigs=set()
+            if search_mode!='Completo' and len(ranked)>=2:
+                top=ranked[0]
+                for donor in ranked[1:5]:
+                    for c in joint_packages(top[2],donor[2],fixed,get,lambda c:_structure(c,energy,get,line,fixed) and all(c.get(x,0)>0 for x in top[3])):
+                        sig=tuple(sorted(c.items()))
+                        if sig in signatures or sig in reserved:continue
+                        signatures.add(sig)
+                        e=evidence_for(c,top[3],key,min(trials,opening_sample))
+                        if e['failed'] or not e['valid'] or (key=='tempo' and e['damage3']<.08) or (key=='energy' and e['extra3']<.08):continue
+                        if len(shortlist)>=_MATCHUP_SHORTLIST:shortlist.pop()
+                        shortlist.insert(0,(_role_score(key,e),sig,c,top[3],e));package_sigs.add(sig)
+                        if len(package_sigs)>=2:break
+                    if len(package_sigs)>=2:break
+            def rank_screen(score,screen):
+                if screen and objective=='competitive':
+                    row=next((r for r in screen['rivals'] if r['name']==priority),None)
+                    return .6*row['wins']/row['played']+.4*screen['rate'] if row else screen['rate']
+                return _matchup_rank(screen,score,priority)+objective_bonus(objective,screen)
+            def order(row):return (objective_eligible(objective,row[6],focus),row[0],row[1],row[2])
+            def evaluate(rows,rs,n,phase):
+                results=runner.many([r[2] for r in rows],rs,n,title+' · '+phase) if rivals else [None]*len(rows)
+                return [(screen is not None,rank_screen(score,screen),score,sig,cards,role,screen) for (score,sig,cards,role,e),screen in zip(rows,results)]
+            preliminary=evaluate(shortlist,seed,first_games,'triagem')
+            trace=[]
+            def record(rows,stage,rs,n):
+                for row in rows:
+                    screen=row[6]
+                    trace.append(dict(stage=stage,seed=rs,games_per_rival=n,cards=row[4],joint_package=row[3] in package_sigs,wins=screen['wins'] if screen else None,games=screen['games'] if screen else 0,role_score=row[2],focus=focus_summary(screen),rivals=[dict(name=r['name'],wins=r['wins'],played=r['played']) for r in screen['rivals']] if screen else []))
+            record(preliminary,'triagem',seed,first_games)
+            if search_mode!='Completo' and rivals:
+                # Finalists use one new common block; no mixing preliminary wins.
+                winners=sorted(preliminary,key=order,reverse=True)[:finalists_n]
+                # Reuse opening evidence only, never outcomes, on the new seeds.
+                lookup={r[1]:r for r in shortlist}
+                finals=evaluate([lookup[r[3]] for r in winners],seed+1_000_000,final_games,'finalistas')
+                record(finals,'finalistas',seed+1_000_000,final_games)
+            else:finals=preliminary
+            if not finals:
                 continue
-            w=weights[key].copy()
-            if not any(c.stage==1 for c in focused):
-                w.pop('elegant_cape',None)
-            if not any(c.stage>0 for c in focused):
-                w.pop('sightseer',None)
-            for i in range(6):
-                variant_weights=w.copy()
-                if i%3==1: variant_weights.update(copycat=10,iono=8,may=9,sightseer=8)
-                if i%3==2: variant_weights.update(elegant_cape=11,giant_cape=10,lucky_ice_pop=7)
-                cards=_fill(pins,energy,get,species,line,basics,trainers,variant_weights,i)
-                if cards:
-                    raw_candidates.append((cards,role))
-        ranked=[]
-        signatures=set()
-        for cards,role in raw_candidates:
-            sig=tuple(sorted(cards.items()))
-            if sig in signatures or sig in reserved or not _structure(cards,energy,get,line,fixed):
+            _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(objective_eligible(objective,row[6],focus),row[0],row[1],row[2]))
+            # Avoid repeating full opening diagnostics after an interrupted stage.
+            dkey=(runner.namespace,'diagnosis',sig,seed,trials)
+            if dkey not in opening_cache:
+                runner.check();opening_cache[dkey]=_report(cards,energy,catalog,get,raw,trials,seed,line,focus);runner.work_done+=1
+            from copy import deepcopy
+            diag=deepcopy(opening_cache[dkey])
+            if diag['metrics'].get('failed') or not diag['metrics'].get('completed'):
                 continue
-            signatures.add(sig)
-            e=_evidence(cards,energy,line,focus,role,key,get,seed,min(trials,_PLAN_SAMPLE))
-            if e['failed'] or not e['valid']:
+            evidence=evidence_for(cards,role,key,trials)
+            if evidence['failed'] or not evidence['valid']:
                 continue
-            if (key=='tempo' and e['damage3']<.08) or (key=='energy' and e['extra3']<.08):
-                continue
-            ranked.append((_role_score(key,e),sig,cards,role,e))
-        ranked.sort(key=lambda r:(-r[0],r[1]))
-        # Keep different attackers/energizers in the shortlist where possible.
-        shortlist=[]
-        seen_roles=set()
-        if themed and key=='tempo':
-            # Keep the Water pivot + recovery package in the race: Suicune's
-            # attack depends on both benches, so a passive opponent with
-            # no bench systematically underrates it.
-            shortlist.extend([row for row in ranked if row[3]==('a4a-020',)
-                              and row[2].get('c1-107',0)==2
-                              and row[2].get('b2-145',0)==2])
-            seen_roles.update(row[3] for row in shortlist)
-        if key!='consistency':
-            for row in ranked:
-                if row[3] not in seen_roles:
-                    shortlist.append(row)
-                    seen_roles.add(row[3])
-                if len(shortlist)>=5:
-                    break
-        shortlist.extend([x for x in ranked if x not in shortlist][:_MATCHUP_SHORTLIST-len(shortlist)])
-        finals=[]
-        for score,sig,cards,role,e in shortlist:
-            try:
-                screen=_screen(cards,energy,rivals,line,get,seed,games_per_rival=_MATCHUP_SAMPLE,focus_ids=focus,pilot_entry=pilot_entry) if rivals else None
-            except _HANDLERS:
-                screen=None
-            if screen and objective=="competitive":
-                row=next((r for r in screen["rivals"] if r["name"]==priority),None)
-                merit=.6*row["wins"]/row["played"]+.4*screen["rate"] if row else screen["rate"]
-            else: merit=_matchup_rank(screen,score,priority)+objective_bonus(objective,screen)
-            finals.append((screen is not None,merit,score,sig,cards,role,screen))
-        if not finals:
-            continue
-        _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(objective_eligible(objective,row[6],focus),row[0],row[1],row[2]))
-        diag=_report(cards,energy,catalog,get,raw,trials,seed,line,focus)
-        if diag['metrics'].get('failed') or not diag['metrics'].get('completed'):
-            continue
-        evidence=_evidence(cards,energy,line,focus,role,key,get,seed,trials)
-        if evidence['failed'] or not evidence['valid']:
-            continue
-        reserved.add(sig)
-        added={cid:n-fixed.get(cid,0) for cid,n in sorted(cards.items()) if n>fixed.get(cid,0)}
-        names=', '.join(dict.fromkeys(get(cid)[0].name for cid in role))
-        rationale={
-            'consistency':'Prioriza colocar a linha principal em jogo sem lotar o baralho de atacantes.',
-            'tempo':f'{names} pode atacar enquanto a linha principal ainda está se preparando.',
-            'energy':f'{names} faz parte do pacote de Energia. O ensaio conta anexações extras à linha principal, não simples transferências.',
-        }[key]
-        if key=='energy' and any(get(cid)[0].ability=='wash_out' for cid in cards):
-            rationale += ' Vaporeon pode mover Água já anexada, mas essa movimentação não conta como aceleração.'
-        if key=='energy' and any(get(cid)[0].effect=='misty' for cid in role):
-            rationale += ' Misty depende de moeda; não garante anexação.'
-        if screen:
-            row=next((r for r in screen['rivals'] if r['name']==priority),None)
-            if row and row['wins']/row['played']<.5:
-                diag['advice'].insert(0,f'O confronto prioritário ainda foi desfavorável: {row["wins"]}/{row["played"]} vitórias nesta amostra.')
-        options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
-                            screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
-                            plan_key=key,plan_evidence=evidence,plan_cards=list(role),objective=objective,focus_summary=focus_summary(screen)))
+            reserved.add(sig)
+            added={cid:n-fixed.get(cid,0) for cid,n in sorted(cards.items()) if n>fixed.get(cid,0)}
+            names=', '.join(dict.fromkeys(get(cid)[0].name for cid in role))
+            rationale={
+                'consistency':'Prioriza colocar a linha principal em jogo sem lotar o baralho de atacantes.',
+                'tempo':f'{names} pode atacar enquanto a linha principal ainda está se preparando.',
+                'energy':f'{names} faz parte do pacote de Energia. O ensaio conta anexações extras à linha principal, não simples transferências.',
+            }[key]
+            if key=='energy' and any(get(cid)[0].ability=='wash_out' for cid in cards):
+                rationale += ' Vaporeon pode mover Água já anexada, mas essa movimentação não conta como aceleração.'
+            if key=='energy' and any(get(cid)[0].effect=='misty' for cid in role):
+                rationale += ' Misty depende de moeda; não garante anexação.'
+            if screen:
+                row=next((r for r in screen['rivals'] if r['name']==priority),None)
+                if row and row['wins']/row['played']<.5:
+                    diag['advice'].insert(0,f'O confronto prioritário ainda foi desfavorável: {row["wins"]}/{row["played"]} vitórias nesta amostra.')
+            options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
+                                screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
+                                plan_key=key,plan_evidence=evidence,plan_cards=list(role),objective=objective,focus_summary=focus_summary(screen),
+                                search=dict(mode=search_mode,workers=runner.workers,opening_candidates=len(ranked),shortlisted=len(shortlist),joint_packages=len(package_sigs),selected_joint_package=sig in package_sigs,trace=trace,completed_games_this_run=runner.games,cached_screens=runner.reused,errors=list(runner.errors))))
+            if publish:publish(list(options))
     return options
