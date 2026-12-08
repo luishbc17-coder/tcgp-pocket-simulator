@@ -106,3 +106,10 @@ def finalists(memory,fixed,energy,focus):
     for r in sorted(rows,key=lambda r:(r['selected'],r['stage']=='finalistas',r['games'],r['wins']/r['games']),reverse=True):
         by.setdefault(digest(r['cards']),r)
     return list(by.values())
+
+
+def available_zones(memory,fixed,focus):
+    """Zones with lists matching the draft and focus; do not change user selection."""
+    zones={tuple(r['energy_types']) for r in memory.get('records',[])}
+    return [(list(zone),len(pool)) for zone in sorted(zones)
+            if (pool:=finalists(memory,fixed,zone,focus))]

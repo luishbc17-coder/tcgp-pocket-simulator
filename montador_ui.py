@@ -257,7 +257,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         st.caption('Mesma política dos dois lados em todas as listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
     from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
     st.session_state.setdefault('builder_memory',empty_deck_memory())
-    with st.expander('Memória cumulativa do Montador · v0.9.24.1',expanded=True):
+    with st.expander('Memória cumulativa do Montador · v0.9.24.1a',expanded=True):
         uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
         if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
             try:
@@ -621,9 +621,24 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
 
     with st.expander('Finalistas históricos · confirmação com pilotagem comum',expanded=False):
         from deck_confirmation import confirmation,STAGES
+        from deck_memory import available_zones
         archive=st.session_state['builder_memory']
         pool=archived_finalists(archive,draft,energy,analysis_focus)
         labels={deck_digest(r['cards']):r for r in pool}
+        if not pool:
+            zone_text=', '.join(LABELS.get(e,e) for e in energy) or 'nenhuma'
+            focus_text=', '.join(by_id.get(cid,{}).get('name',cid) for cid in analysis_focus) or 'nenhum'
+            st.warning(f"Nenhuma lista compatível entre {len(archive['records'])} registros. Zona atual: {zone_text}. Foco: {focus_text}.")
+            zones=available_zones(archive,draft,analysis_focus)
+            if zones:
+                st.caption('Há listas com o mesmo rascunho e foco nas zonas abaixo. Selecione a zona explicitamente para comparar.')
+                for zone,count in zones:
+                    zone_name=', '.join(LABELS.get(e,e) for e in zone)
+                    if st.button(f'Usar {zone_name} · {count} listas disponíveis',key='builder_history_zone_'+deck_digest(zone)[:12]):
+                        st.session_state['_deck_lab_next_energy']=zone
+                        st.rerun()
+            else:
+                st.caption('Nenhuma zona histórica contém listas que satisfaçam simultaneamente todas as cartas do rascunho e o foco. Confira os IDs e a memória importada.')
         def label_history(k):
             r=labels[k]; names=', '.join(f'{q}× {by_id.get(cid,{}).get("name",cid)}' for cid,q in r['cards'].items() if by_id.get(cid,{}).get('type')=='Pokémon')
             return f"{names or 'Lista'} · {r['plan']} · {r['wins']}/{r['games']} histórico · {k[:6]}"
