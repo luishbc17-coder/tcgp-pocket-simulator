@@ -185,7 +185,7 @@ def _water_seeds(fixed, key, get, energy, focus):
 
 def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
                       priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False,pilot_entry=None,
-                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None):
+                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None,deck_memory=None):
     """Return at most one measured candidate per plan, never substitute a decoy."""
     from deck_search import MODES,SearchRunner,joint_packages
     opening_sample,first_games,finalists_n,final_games=MODES[search_mode]
@@ -288,6 +288,18 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                     cards=_fill(pins,energy,get,species,line,basics,trainers,variant_weights,i)
                     if cards:
                         raw_candidates.append((cards,role))
+            # Imported results only propose cards; all candidates are rechecked
+            # under current rules and simulated with the current policy.
+            from deck_memory import proposals
+            history_sigs=set()
+            for rec in proposals(deck_memory or {},fixed,energy,focus,key,priority):
+                cards=rec['cards']
+                if not all(get(cid)[0] for cid in cards) or not _structure(cards,energy,get,line,fixed):continue
+                role=tuple(rec['role'])
+                if key!='consistency' and not role:
+                    role=next((tuple(r) for _,r in raw_candidates if r and all(cards.get(cid,0)>0 for cid in r)),())
+                if key!='consistency' and not role:continue
+                raw_candidates.insert(0,(cards,role));history_sigs.add(tuple(sorted(cards.items())))
             ranked=[]
             signatures=set()
             for cards,role in raw_candidates:
@@ -338,6 +350,11 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                         shortlist.insert(0,(_role_score(key,e),sig,c,top[3],e));package_sigs.add(sig)
                         if len(package_sigs)>=2:break
                     if len(package_sigs)>=2:break
+            # Reserve up to three slots for history; still leave room for new
+            # packages and new attackers. No historical win rate enters scoring.
+            historical=[r for r in ranked if r[1] in history_sigs][:3]
+            shortlist=historical+[r for r in shortlist if r not in historical]
+            shortlist=shortlist[:_MATCHUP_SHORTLIST]
             def rank_screen(score,screen):
                 if screen and objective=='competitive':
                     row=next((r for r in screen['rivals'] if r['name']==priority),None)
@@ -352,7 +369,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             def record(rows,stage,rs,n):
                 for row in rows:
                     screen=row[6]
-                    trace.append(dict(stage=stage,seed=rs,games_per_rival=n,cards=row[4],joint_package=row[3] in package_sigs,wins=screen['wins'] if screen else None,games=screen['games'] if screen else 0,role_score=row[2],focus=focus_summary(screen),rivals=[dict(name=r['name'],wins=r['wins'],played=r['played']) for r in screen['rivals']] if screen else []))
+                    trace.append(dict(stage=stage,seed=rs,games_per_rival=n,cards=row[4],joint_package=row[3] in package_sigs,historical=row[3] in history_sigs,role=list(row[5]),wins=screen['wins'] if screen else None,games=screen['games'] if screen else 0,role_score=row[2],focus=focus_summary(screen),rivals=[dict(name=r['name'],wins=r['wins'],played=r['played']) for r in screen['rivals']] if screen else []))
             record(preliminary,'triagem',seed,first_games)
             if search_mode!='Completo' and rivals:
                 # Finalists use one new common block; no mixing preliminary wins.
@@ -395,6 +412,6 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
                                 screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
                                 plan_key=key,plan_evidence=evidence,plan_cards=list(role),objective=objective,focus_summary=focus_summary(screen),
-                                search=dict(mode=search_mode,workers=runner.workers,opening_candidates=len(ranked),shortlisted=len(shortlist),joint_packages=len(package_sigs),selected_joint_package=sig in package_sigs,trace=trace,completed_games_this_run=runner.games,cached_screens=runner.reused,errors=list(runner.errors))))
+                                search=dict(context=runner.namespace,historical_candidates=len(historical),selected_historical=sig in history_sigs,mode=search_mode,workers=runner.workers,opening_candidates=len(ranked),shortlisted=len(shortlist),joint_packages=len(package_sigs),selected_joint_package=sig in package_sigs,trace=trace,completed_games_this_run=runner.games,cached_screens=runner.reused,errors=list(runner.errors))))
             if publish:publish(list(options))
     return options

@@ -255,6 +255,23 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         pilot_entry=policies[choice];pilot_meta=describe(pilot_entry)
         if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
         st.caption('Mesma política dos dois lados em todas as listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
+    from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
+    st.session_state.setdefault('builder_memory',empty_deck_memory())
+    with st.expander('Memória cumulativa do Montador · v0.9.24.1',expanded=True):
+        uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
+        if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
+            try:
+                combined=st.session_state['builder_memory']
+                for upload in uploads:combined=merge_deck_memory(combined,read_deck_memory(upload.getvalue())['records'])
+                st.session_state['builder_memory']=combined
+                st.session_state.pop('deck_lab_search_cache',None);st.session_state.pop('deck_lab_search_paused',None)
+                st.success('Experiências incorporadas sem duplicar registros iguais.')
+            except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
+        builder_memory=st.session_state['builder_memory']
+        st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. Resultados históricos propõem listas, não substituem simulações novas.")
+        st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09241.json','application/json',key='builder_memory_download',on_click='ignore')
+        use_history=st.checkbox('Reaproveitar candidatos históricos compatíveis',value=True,key='builder_use_history')
+        st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
     st.session_state.setdefault('deck_lab_name', active_payload['name'] or 'Meu rascunho')
     st.session_state.setdefault('deck_lab_energy', list(active_payload['energy_types']))
@@ -362,7 +379,12 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     workers=st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
     stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
     st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
-    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode)
+    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,use_history)
+    from deck_checkpoint import export_checkpoint,restore_checkpoint
+    with st.expander('Checkpoint portátil da busca',expanded=False):
+        resume_file=st.file_uploader('Restaurar checkpoint do Montador',type=['json'],key='builder_checkpoint_upload')
+        resume_search=st.button('Importar checkpoint e continuar',disabled=resume_file is None or mode!='Planos distintos' or not(draft and energy and n_cards<20),key='builder_checkpoint_restore')
+        st.caption('Use somente seus próprios checkpoints. Importe primeiro as mesmas memórias e mantenha as configurações originais. O checksum não autentica os resultados.')
     diagnose, suggest=st.columns(2)
     do_report=diagnose.button('Diagnosticar rascunho', key='deck_lab_diagnose',
                               disabled=not (draft and energy), width='stretch')
@@ -370,6 +392,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     do_options=suggest.button('Continuar busca' if paused and mode=='Planos distintos' else 'Sugerir até 3 formas de completar', key='deck_lab_suggest',
                               disabled=not (draft and energy and n_cards<20 and (pokemon or mode=='Variações e trocas')),
                               width='stretch')
+    do_options=do_options or resume_search
     if mode=='Planos distintos' and not pokemon and n_cards<20:
         st.caption('Adicione pelo menos um Pokémon para montar os planos ao redor dele.')
     if n_cards<20:
@@ -392,8 +415,12 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                             draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
                     if mode=='Planos distintos':
                         picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
-                        search_spec=(spec,sha256(json.dumps([core,gameplay],sort_keys=True,separators=(',',':')).encode()).hexdigest())
+                        search_spec=(spec,deck_digest([core,gameplay,[get_preset(slug) for slug in picked],builder_memory if use_history else {}]))
                         cache=st.session_state.get('deck_lab_search_cache')
+                        if resume_search:
+                            restored=restore_checkpoint(resume_file.getvalue(),'plans',search_spec)
+                            cache=(search_spec,restored);st.session_state['deck_lab_search_cache']=cache
+                            st.session_state['deck_lab_options']=(spec,[])
                         if not cache or cache[0]!=search_spec:
                             cache=(search_spec,{})
                             st.session_state['deck_lab_search_cache']=cache
@@ -408,8 +435,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                             screen_opponents=tuple(get_preset(slug) for slug in picked),
                             priority=presets[priority]['name'] if priority else None,
                             trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
-                            search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None)
-                        bar.progress(1.,text='Busca concluída')
+                            search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,deck_memory=builder_memory if use_history else None)
+                        rows=[r for option in options for r in from_diagnostic(option)]
+                        st.session_state['builder_memory']=merge_deck_memory(builder_memory,rows)
+                        bar.progress(1.,text='Busca concluída · experiências incorporadas')
                         st.session_state.pop('deck_lab_search_paused',None)
                     else:
                         options=completion_options(draft,energy,core,gameplay,
@@ -421,9 +450,13 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     st.session_state['deck_lab_refinement_history']={}
         except SearchPaused:
             st.session_state['deck_lab_search_paused']=spec
-            st.info('Etapa pausada. Clique novamente em Sugerir/Continuar busca, sem mudar os parâmetros. As triagens e aberturas concluídas estão na sessão; não sobreviverão a um reboot.')
+            st.info('Etapa pausada. Clique novamente em Sugerir/Continuar busca, sem mudar os parâmetros. As triagens e aberturas concluídas estão na sessão. Baixe o checkpoint para recuperar após reboot.')
         except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
             st.error(f'Não foi possível analisar: {exc}')
+    if st.session_state.get('deck_lab_search_paused')==spec:
+        cached=st.session_state.get('deck_lab_search_cache')
+        if cached and cached[0][0]==spec:
+            st.download_button('Baixar checkpoint parcial do Montador',export_checkpoint('plans',cached[0],cached[1]),'checkpoint_montador_v09241.json','application/json',key='builder_checkpoint_download',on_click='ignore')
     energy_state=st.session_state.get('deck_lab_energy_review')
     if energy_state and energy_state[0]==spec:
         review=energy_state[1]
@@ -585,6 +618,61 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     failed_step=st.session_state.get(f'deck_lab_failed_step_{i}')
                     if failed_step and failed_step[0]==spec:
                         st.download_button('Baixar tentativa de nova geração',json.dumps(failed_step[1],ensure_ascii=False),f'geracao_{i}_{failed_step[2]}.json','application/json',key=f'geracao_export_{i}')
+
+    with st.expander('Finalistas históricos · confirmação com pilotagem comum',expanded=False):
+        from deck_confirmation import confirmation,STAGES
+        archive=st.session_state['builder_memory']
+        pool=archived_finalists(archive,draft,energy,analysis_focus)
+        labels={deck_digest(r['cards']):r for r in pool}
+        def label_history(k):
+            r=labels[k]; names=', '.join(f'{q}× {by_id.get(cid,{}).get("name",cid)}' for cid,q in r['cards'].items() if by_id.get(cid,{}).get('type')=='Pokémon')
+            return f"{names or 'Lista'} · {r['plan']} · {r['wins']}/{r['games']} histórico · {k[:6]}"
+        st.caption('Escolha listas antigas ou novas. Todas são simuladas com a mesma política, adversários e sementes por etapa. Resultados históricos não contam como vitórias novas.')
+        selected=st.multiselect('Listas a confirmar (2–12)',list(labels),format_func=label_history,default=list(labels)[:min(6,len(labels))],max_selections=12,key='builder_confirm_lists_'+deck_digest(sorted(labels))[:12])
+        common_choice=st.selectbox('Pilotagem comum',list(policies),index=list(policies).index('Estratégica original'),key='builder_confirm_policy')
+        max_games=st.select_slider('Maior etapa: partidas por rival',options=list(STAGES),value=128,key='builder_confirm_max')
+        confirm_seed=int(st.number_input('Nova semente da confirmação',min_value=0,max_value=2_000_000_000,value=270000041,step=1,key='builder_confirm_seed'))
+        all_finalists=[r for r in pool if r['selected'] or r['stage']=='finalistas' or r['stage'].startswith('confirmation_')]
+        if all_finalists:
+            st.download_button('Exportar todos os finalistas históricos compatíveis',json.dumps([dict(name=f"{r['plan']} · {deck_digest(r['cards'])[:6]}",cards=r['cards'],energy_types=r['energy_types']) for r in all_finalists],ensure_ascii=False),'todos_finalistas_montador.json','application/json',key='builder_all_finalists_download',on_click='ignore')
+        if selected:
+            st.download_button('Exportar todas as listas selecionadas',json.dumps([dict(name=label_history(k),cards=labels[k]['cards'],energy_types=labels[k]['energy_types']) for k in selected],ensure_ascii=False),'finalistas_montador.json','application/json',key='builder_finalists_download',on_click='ignore')
+        confirm_key=deck_digest([selected,draft,list(energy),list(analysis_focus),common_choice,describe(policies[common_choice])['id'],max_games,confirm_seed,priority,objective])
+        confirm_upload=st.file_uploader('Restaurar checkpoint da confirmação',type=['json'],key='builder_confirm_checkpoint_upload')
+        restore_confirm=st.button('Importar checkpoint e continuar confirmação',disabled=confirm_upload is None or len(selected)<2,key='builder_confirm_checkpoint_restore')
+        start_confirm=st.button('Executar / continuar confirmação comum',disabled=len(selected)<2,key='builder_confirm_run')
+        if start_confirm or restore_confirm:
+            try:
+                gameplay=get_gameplay();picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3];opponents=[get_preset(k) for k in picked]
+                full_key=deck_digest([confirm_key,core,gameplay,opponents])
+                cache=st.session_state.get('builder_confirm_cache')
+                if restore_confirm:
+                    cache=(full_key,restore_checkpoint(confirm_upload.getvalue(),'confirmation',full_key));st.session_state['builder_confirm_cache']=cache
+                if not cache or cache[0]!=full_key:cache=(full_key,{});st.session_state['builder_confirm_cache']=cache
+                bar=st.progress(0,text='Preparando confirmação…')
+                def confirm_progress(phase,done,total,games,reused):bar.progress(done/max(1,total),text=f'{phase} · {games} partidas novas')
+                report=confirmation([labels[k] for k in selected],draft,energy,analysis_focus,core,gameplay,opponents,seed=confirm_seed,pilot=policies[common_choice],maximum=max_games,workers=workers,state=cache[1],seconds=stage_seconds or None,progress=confirm_progress,priority=presets[priority]['name'] if priority else None,objective=objective)
+                st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],report['records'])
+                st.session_state['builder_confirm_result']=(confirm_key,report);st.session_state.pop('builder_confirm_paused',None);bar.progress(1.,text='Confirmação concluída')
+            except SearchPaused:
+                st.info('Etapa pausada. Clique novamente sem alterar a seleção ou parâmetros.')
+                st.session_state['builder_confirm_paused']=confirm_key
+            except (ValueError,TypeError,KeyError,RuleError,UnsupportedEffect,requests.RequestException) as exc:st.error(f'Confirmação não concluída: {exc}')
+        if st.session_state.get('builder_confirm_paused')==confirm_key:
+            cached=st.session_state.get('builder_confirm_cache')
+            if cached:st.download_button('Baixar checkpoint parcial da confirmação',export_checkpoint('confirmation',cached[0],cached[1]),'checkpoint_confirmacao_v09241.json','application/json',key='builder_confirm_checkpoint_download',on_click='ignore')
+        result=st.session_state.get('builder_confirm_result')
+        if result and result[0]==confirm_key:
+            report=result[1]
+            for stage in report['stages']:
+                st.markdown(f"**{stage['games_per_rival']} partidas por adversário**")
+                st.dataframe([{'Lista':deck_digest(r['cards'])[:6],'Vitórias':f"{r['screen']['wins']}/{r['screen']['games']}",'Taxa':_rate(r['screen']['rate']),'Foco atacou':_rate(r['focus']['attack_presence']),'Objetivo atendido':r['eligible'],**{x['name']:f"{x['wins']}/{x['played']}" for x in r['screen']['rivals']}} for r in stage['rows']],hide_index=True,width='stretch')
+            st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09241.json','application/json',key='builder_confirm_export',on_click='ignore')
+            st.caption(report['note']+' A seleção considera primeiro o objetivo estratégico, depois o confronto prioritário e a taxa geral.')
+
+    updated_memory=st.session_state['builder_memory']
+    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09241.json','application/json',key='builder_memory_latest_download',on_click='ignore')
+    st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
 
     render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
         draft=draft,energy=energy,focus=analysis_focus,objective=objective,allow_indirect=allow_indirect,
