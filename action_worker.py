@@ -15,11 +15,12 @@ def execute(stage,context,task):
     if stage=='collect':
         out=[]
         for a,b,rs,offset,prof,kind,active,*entries in task['cases']:
-            pe,re=entries if entries else (None,None)
+            pe,re=entries[:2] if entries else (None,None)
+            focus=entries[2] if len(entries)>2 else False
             args=(compiled[a],compiled[b],tuple(zones[a]),tuple(zones[b]),line,rs,offset,Profile(**prof))
-            out.append(collect_active(*args,kind_filter=kind,max_alternatives=task['max_alternatives'],repetitions=task['repetitions'],pilot_entry=pe,rival_entry=re) if active else collect_pair(*args,kind_filter=kind))
+            out.append(collect_active(*args,kind_filter=kind,max_alternatives=task['max_alternatives'],repetitions=task['repetitions'],pilot_entry=pe,rival_entry=re,review=focus,resample=task.get('resample_hidden',False)) if active else collect_pair(*args,kind_filter=kind))
         return out
-    if stage not in ('holdout','champion'):raise ValueError('Etapa desconhecida')
+    if stage not in ('holdout','champion','selection'):raise ValueError('Etapa desconhecida')
     name=task['policy'];model=task['model'];p=Profile(**task['profile']);rp=Profile(**task['rival_profile']) if task['rival_profile'] else None
     local=dict(model,enabled_heads=[name.removesuffix('_only')]) if name.endswith('_only') else model
     pilot=ExplorationPilot if model.get('active_exploration') else ActionPilot

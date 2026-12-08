@@ -23,19 +23,20 @@ def make_agent(line,e):
     return cls(line,p,e['model'])
 
 
-def league(profile, archives, candidate=None, generation=1):
+def league(profile, archives, candidate=None, generation=1, preferred=None):
     roster=[entry('campeã',profile),entry('estratégica')]
     for i,a in enumerate(archives):roster.append(entry(f'histórica_{i+1}',a['profile'],a['model']))
     if candidate is not None:roster.insert(0,entry(f'geração_{generation-1}',profile,candidate))
+    if preferred is not None:roster.insert(0,preferred)
     unique={}
     for e in roster:unique.setdefault(policy_id(e),e)
     return list(unique.values())
 
 
-def assign(roster,deck_index,group):
+def assign(roster,deck_index,group,prefer_primary=False):
     # In half the groups the latest learned model pilots; other groups rotate
     # among all calibrated/learned entries. Strategic can be an opponent.
     pilots=[e for e in roster if e['model'] is not None] or [roster[0]]
-    left=pilots[0] if group%2==0 else pilots[(group//2+deck_index)%len(pilots)]
+    left=(roster[0] if prefer_primary else pilots[0]) if group%2==0 else pilots[(group//2+deck_index)%len(pilots)]
     right=roster[(group//2+deck_index+group%2)%len(roster)]
     return left,right

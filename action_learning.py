@@ -10,7 +10,7 @@ from collections import Counter
 from training_agent import TrainingPilot, Profile
 from strategic_agent import StrategicAgentV097
 
-VERSION='0.9.23'
+VERSION='0.9.23.1'
 FEATURES=('active','hp_fraction','energy','points','damage','ko','finish','threat','danger','next_value','retreat_cost','ready','no_attach','remaining_points','rival_points','bench_count','own_hand','status','damage_when_behind','danger_when_losing','energy_when_ready','future_when_no_damage','active_damage','active_danger')
 N=len(FEATURES)
 MIN_LABELS=12
@@ -103,6 +103,7 @@ class ActionPilot(TrainingPilot):
     def __init__(self,line_map=None,profile=None,model=None):
         super().__init__(line_map,profile,record=False);self.model=validate_model(model);self.action_counts=self.pilot_counts
     def choose(self,b,p,kind,candidate):
+        self._calibrated_choice=candidate
         h=self.model['heads'][kind]
         if b is None or h['n']<MIN_LABELS or not p.active or not b.players[1-b.current].active:return candidate
         if not getattr(self.profile,'energy' if kind=='energy' else 'mobility'):return candidate

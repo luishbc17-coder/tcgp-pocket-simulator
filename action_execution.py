@@ -11,7 +11,7 @@ import gzip, io, json, math, os, sqlite3, subprocess, sys, tempfile
 from queue import Queue, Empty
 from threading import Thread
 
-VERSION='0.9.23'
+VERSION='0.9.23.1'
 CHECKPOINT_SCHEMA=1
 CASE_CHUNK=16
 BENCH_CHUNK=64
@@ -102,7 +102,7 @@ class Store:
     def stats(self):
         with self.connect() as db:
             rows=db.execute('SELECT id,seconds FROM tasks').fetchall()
-        return dict(chunks=len(rows),sum_chunk_seconds=round(sum(r[1] for r in rows),3),by_stage={s:sum(k.startswith(s+':') for k,_ in rows) for s in ('collect','fit','holdout','champion')})
+        return dict(chunks=len(rows),sum_chunk_seconds=round(sum(r[1] for r in rows),3),by_stage={s:sum(k.startswith(s+':') for k,_ in rows) for s in ('collect','fit','holdout','champion','selection')})
     def export(self):
         manifest=self.manifest()
         if manifest is None:raise ValueError('Nenhum experimento iniciado')
@@ -131,7 +131,7 @@ class Store:
                 for row in tasks:
                     if not isinstance(row,list) or len(row)!=3:raise ValueError('Registro de checkpoint inválido')
                     k,r,s=row
-                    if not isinstance(k,str) or len(k)>120 or k.split(':')[0] not in ('collect','fit','holdout','champion') or not isinstance(r,(dict,list)) or type(s) not in (int,float) or not math.isfinite(s) or s<0:raise ValueError('Registro de checkpoint inválido')
+                    if not isinstance(k,str) or len(k)>120 or k.split(':')[0] not in ('collect','fit','holdout','champion','selection') or not isinstance(r,(dict,list)) or type(s) not in (int,float) or not math.isfinite(s) or s<0:raise ValueError('Registro de checkpoint inválido')
                     db.execute('INSERT INTO tasks VALUES (?,?,?)',(k,canonical(r),s))
             return st
         except BaseException:
@@ -190,7 +190,7 @@ class Execution:
         if self.new_chunks and ((self.seconds is not None and monotonic()-self.started>=self.seconds) or (self.max_chunks is not None and self.new_chunks>=self.max_chunks)):raise Paused('Lote concluído; checkpoint disponível.')
     @staticmethod
     def games(stage,result):
-        return sum(r['runs_attempted'] for r in result) if stage=='collect' else result['attempted'] if stage in ('holdout','champion') else 0
+        return sum(r['runs_attempted'] for r in result) if stage=='collect' else result['attempted'] if stage in ('holdout','champion','selection') else 0
     def _key(self,stage,task):return stage+':'+sha256(canonical(task).encode()).hexdigest()
     def value(self,stage,task,fn):
         key=self._key(stage,task);r=self.store.get(key)
