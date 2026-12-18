@@ -22,6 +22,8 @@ def policy_id(e):
     if e.get('direct'):parts.append(e['direct'])
     if e.get('opening'):parts.append(e['opening'])
     if e.get('win_proof'):parts.append(e['win_proof'])
+    if e.get('development'):parts.append(e['development'])
+    if e.get('integrated'):parts.append(e['integrated'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -31,6 +33,15 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('integrated'):
+            from development_model import IntegratedPilot,integrated_policy
+            planner={k:v for k,v in e.items() if k not in ('opening','development','integrated')}
+            if integrated_policy(planner,e['opening'],e.get('development'))['integrated']!=e['integrated']:raise ValueError('Referência integrada incompatível')
+            return IntegratedPilot(line,p,e['model'],e['opening'],e.get('development'))
+        if e.get('development'):
+            from development_model import DevelopmentPilot,development_policy
+            development_policy({k:v for k,v in e.items() if k not in ('opening','development')},e['opening'],e['development'])
+            return DevelopmentPilot(line,p,e['model'],e['opening'],e['development'])
         if e.get('win_proof'):
             from winning_turn import WinProofPilot,proof_policy
             if proof_policy({k:v for k,v in e.items() if k!='win_proof'})['win_proof']!=e['win_proof']:raise ValueError('Referência de vitória incompatível')
