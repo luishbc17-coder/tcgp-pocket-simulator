@@ -10,14 +10,31 @@
 
 ## Interpretação
 
-O avaliador usa regressão logística sobre 22 características da posição, incluindo intercepto. A referência de Brier usa a frequência de vitórias no treino de cada divisão. Menor erro de Brier indica melhor previsão. O conjunto observacional é selecionado e contém vários momentos da mesma partida. Esse teste não estima o efeito de mudar uma jogada. A pilotagem não usa os pesos do avaliador nesta beta.
+O avaliador usa regressão logística sobre 22 características da posição, incluindo intercepto. A referência de Brier usa a frequência de vitórias no treino de cada divisão. Menor erro de Brier indica melhor previsão. O conjunto observacional é selecionado e contém vários momentos da mesma partida. Esse teste não estima o efeito de mudar uma jogada. Apenas a Posicional usa esses pesos, mediante escolha explícita na comparação.
 
 O modelo de decisões usa cerca de dois terços das sementes para seleção e ajuste com validação cruzada por deck. O terço restante calibra o limite de intervenção com os pesos congelados. A calibração é exploratória. A confirmação usa partidas separadas. Perfis importados podem ter exposição histórica incompleta. Um histórico ausente não garante ineditismo.
 
-A memória admite até 50 mil rótulos de ação e 100 mil observações. O treino dá prioridade a derrotas nos replays e distribui novos casos conforme a cobertura e os efeitos disponíveis. As ações ainda são energia, recuo, apoiadores e táticas. Busca Monte Carlo e uso do avaliador para escolher jogadas ficam para uma etapa posterior.
+A memória admite até 50 mil rótulos de ação e 100 mil observações. O treino dá prioridade a derrotas nos replays e distribui novos casos conforme a cobertura e os efeitos disponíveis. As ações ainda são energia, recuo, apoiadores e táticas. A busca Monte Carlo fica para uma etapa posterior.
 
 ## Teste mínimo
 
 Execute na raiz com as dependências instaladas.
 
     python -m unittest discover -s tests -p test_learning_cycle.py -v
+
+## Comparação da Posicional
+
+No Montador, carregue a memória de IA e uma lista de 20 cartas. Abra **Planejamento · comparar pilotagens no mesmo deck**, prepare a Posicional ou reutilize o avaliador da mesma memória. Inclua a Planejadora e a Posicional na seleção. O relatório mostra o saldo pareado independentemente da ordem das duas. A Posicional permanece fora das buscas automáticas de listas.
+
+A avaliação da posição corrige a nota das sequências de recuo e cura em até 12 pontos. Para energia, a IA pode redirecionar do banco ao ativo se o valor previsto subir pelo menos 0,03, sem sacrificar ataque disponível, dano projetado ou valor do turno seguinte. Ela preserva nocautes previstos e evita repetir a carga se todos os ataques já estiverem pagos. O modelo não identifica qual carta do banco deveria receber energia. Relacionar energia no ativo a vitórias é uma hipótese observacional sujeita a viés.
+
+### Repetição local com adversário estratégico fixo
+
+Cada linha usa 256 partidas por IA contra cada um de três rivais, na ordem Mega Altaria/Greninja, Hoopa/Mega Absol e Suicune/Baxcalibur. As sementes iniciais da interface foram 850000000 e 850100000, respectivamente. A simulação acrescentou 100000 e variou 1000 por rival.
+
+| Lista | Planejadora | Posicional | Mudanças favoráveis / desfavoráveis | Diferença e intervalo aproximado |
+|---|---:|---:|---:|---:|
+| Glaceon/Suicune | 447/768 | 462/768 | 35 / 20 | +1,95 p.p. [−1,45 a +5,32] |
+| Mega Altaria/Greninja | 341/768 | 336/768 | 2 / 7 | −0,65 p.p. [−2,19 a +0,90] |
+
+Sementes novas, com arquétipos presentes na memória. Os resultados não demonstram superioridade nem equivalência. O teste não mede a taxa de vitórias no jogo oficial.
