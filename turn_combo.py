@@ -304,7 +304,7 @@ class CombinedPilot(SequencePilot):
 
 def fast_draw_policy(planner):
     """Freeze a lightweight ablation of the combined pilot's draw step."""
-    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw','selective','direct')):
+    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw','selective','direct','opening','win_proof')):
         raise ValueError('Prepare a Planejadora geral.')
     from self_play import policy_id
     return dict(planner,name=FAST_NAME,fast_draw=dict(schema=1,reference_id=policy_id(planner)))
