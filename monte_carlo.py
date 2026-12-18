@@ -31,7 +31,7 @@ ORDER_EFFECTS={'pokedex','rotom','hiker','morty','mythical_slab','penny'}
 
 
 def rollout_policy(planner,memory,gameplay,value):
-    if not planner.get('planner') or planner.get('position') or planner.get('specialist'):
+    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw')):
         raise ValueError('Prepare a Planejadora geral.')
     w=value.get('weights',[])
     if value.get('schema')!=1 or value.get('features')!=list(FEATURES) or len(w)!=len(FEATURES) or any(type(x) not in (int,float) or not isfinite(x) or abs(x)>20 for x in w):
