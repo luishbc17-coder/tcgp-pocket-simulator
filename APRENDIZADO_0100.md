@@ -134,3 +134,84 @@ segunda rodada. Os decks já podem estar presentes na memória e os resultados
 são condicionais a este motor simplificado e aos rivais avaliados. A candidata
 permanece experimental; a próxima etapa deve melhorar a escolha de ações
 candidatas e ampliar a confirmação para listas ainda não avaliadas.
+
+
+## Turno combinado e evolução rápida
+
+A comparação ganhou duas políticas experimentais, separadas de Monte Carlo.
+O restante do turno da IA estratégica foi extraído para um método sem alterar
+a ordem das ações históricas. Em um teste de paridade, as 384 partidas de
+referência (24 confrontos × 16 sementes) reproduziram exatamente os resultados
+anteriores. Nenhuma política experimental é promovida automaticamente.
+
+**Turno combinado:** após a preparação, evoluções e habilidades iniciais,
+gera até uma sequência tática de três ações (Apoiador, energia, recuo ou item
+de mobilidade) e uma alternativa de compra (Research, Copycat ou Iono).
+A proposta tática usa um feixe limitado de estados públicos, com ranking
+heurístico de dano, pontos e recursos. A validação usa seis hipóteses pareadas
+para cada alternativa e executa o restante *completo* do turno usando a
+Planejadora congelada, inclusive Treinadores e ataque, depois dois turnos
+com a IA estratégica. Após uma compra antecipada, o planejador de evolução
+já existente reavalia evoluções e habilidades elegíveis antes de prosseguir.
+O limiar da intervenção permanece +0,12 de valor médio, quatro deltas acima
+de 0,02 e no máximo um abaixo de −0,02. Até duas buscas por partida. Não há
+treinamento de novos pesos; as decisões são locais à posição simulada.
+
+**Evolução rápida:** ablação leve que antecipa a compra apenas quando uma
+evolução está ao alcance no multiconjunto conhecido de cartas da própria
+lista restante, não na ordem de compras, e não existe outro Apoiador
+concorrente além dos três de compra. Research mantém o limite de cinco
+cartas em mão. Depois de comprar, reavalia evoluções e habilidades
+imediatamente. Não constrói hipóteses nem realiza rollouts. A decisão é uma
+heurística independente, não uma política treinada.
+
+As hipóteses do turno combinado mantêm as limitações descritas acima.
+O simulador não reproduz todo o jogo oficial. A busca não enumera todo
+o espaço de ações e não garante a escolha ótima. Não se usa a identidade
+das cartas ocultas reais do oponente nem o estado real do RNG para comparar
+os cenários. A evolução rápida conhece somente a composição não ordenada
+do próprio restante do deck e tamanho da mão adversária.
+
+### Comparação local
+
+Usou a mesma Planejadora congelada (ID 59095dd79d6ece1d), avaliador
+posicional da memória anterior, hipóteses da memória cumulativa e
+seis rivais fixos na ordem descrita na seção Monte Carlo. Sementes
+1010000000 e 1020000000, acrescidas de 10000 por deck e 1000 por rival.
+128 partidas por política e rival. As quatro primeiras listas já faziam
+parte da avaliação; Hydreigon/Mega Absol e Mega Blaziken/Greninja são novas
+como listas pilotadas neste comparador, mas podem estar na memória.
+O teste rápido foi uma ablação posterior sobre blocos idênticos, permitindo
+comparação pareada; as duas execuções reproduziram todas as referências.
+
+| Lista | Ref. rodada 1 | Combinado 1 | Rápida 1 | Ref. rodada 2 | Combinado 2 | Rápida 2 |
+|---|---:|---:|---:|---:|---:|---:|
+| Glaceon / Suicune | 353 | 354 | 355 | 351 | 355 | 352 |
+| Mega Altaria / Greninja | 295 | 322 | 330 | 333 | 349 | 361 |
+| Mega Charizard Y / Entei | 399 | 403 | 400 | 404 | 407 | 405 |
+| Mega Lucario / Lucario | 414 | 423 | 417 | 437 | 448 | 437 |
+| Hydreigon / Mega Absol | — | — | — | 448 | 457 | 453 |
+| Mega Blaziken / Greninja | — | — | — | 375 | 397 | 397 |
+| Consolidado | 1461/3072 | 1502/3072 | 1502/3072 | 2348/4608 | 2413/4608 | 2405/4608 |
+
+Na primeira rodada, ambas as candidatas ganham +1,33 p.p. Na repetição,
+Combinado +1,41 p.p. (74 melhoradas e 9 pioradas), Rápida +1,24 p.p.
+(70 melhoradas e 13 pioradas). Intervalos aproximados, ajustados para
+21 comparações (três pares de políticas × seis listas e total), na repetição:
+Combinado contra referência [+0,56; +2,26] p.p., Rápida [+0,36; +2,10] p.p.,
+Combinado contra Rápida [−0,97; +1,32] p.p. A vantagem entre as duas
+candidatas é inconclusiva. A primeira rodada ajustada para 15 comparações
+deu [+0,25; +2,41] e [+0,19; +2,47] p.p., respectivamente.
+
+Total de 30.720 partidas executadas incluindo a referência repetida nos
+testes da Rápida; 23.040 combinações distintas de política/partida.
+Combinado executou 11.027 buscas, 68.658 pares de cenários, 404 intervenções
+(355 compras antecipadas e 49 sequências táticas), zero cenários inválidos
+reportados nas avaliações finais. Rápida executou 1.471 compras antecipadas.
+Na repetição, os tempos somados por política foram 374,7 s (Combinado)
+contra 57,4 s (referência do Combinado), e 53,8 s (Rápida) contra 53,9 s
+(referência da Rápida). Medições locais em paralelo, sujeitas a contenção
+da máquina; não representam latência do Streamlit. A busca Combinada
+teve custo cerca de 6,5 vezes superior; a Rápida teve custo aproximadamente
+igual à sua referência. A Rápida é candidata prioritária para testar
+eficiência; não há prova de ganho de 3–5 p.p. no conjunto completo.
