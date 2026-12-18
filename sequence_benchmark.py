@@ -21,7 +21,7 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
         if c:rivals.append((str(r['name']),c,_energy_tuple(r['energy_types'])))
     if not rivals:raise ValueError('Sem adversários compatíveis')
     # Account for every additional comparison to the fixed planning reference.
-    comparison_count=len(policies)-1+sum(any(p and p.get(flag) for p in policies) for flag in ('position','specialist','rollout'))
+    comparison_count=len(policies)-1+sum(any(p and p.get(flag) for p in policies) for flag in ('position','specialist','rollout','combo','fast_draw'))
     state={} if state is None else state;rows=[];records=[];new=0;reused=0;start=monotonic()
     for i,policy in enumerate(policies):
         actual=versus(policy,rival_policy)
@@ -57,4 +57,20 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
         if reference:
             c=compare(candidate['screen'],reference['screen'],comparisons=comparison_count)
             if c['paired']:paired_rollout=dict(c,reference=reference['policy']['name'])
-    return dict(rollout_comparison=paired_rollout,specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
+    paired_combo=None
+    from turn_combo import NAME as COMBO
+    candidate=next((r for r in rows if r['policy']['name']==COMBO),None)
+    if candidate:
+        reference=by_id.get(candidate['policy'].get('combo_reference'))
+        if reference:
+            c=compare(candidate['screen'],reference['screen'],comparisons=comparison_count)
+            if c['paired']:paired_combo=dict(c,reference=reference['policy']['name'])
+    paired_fast=None
+    from turn_combo import FAST_NAME
+    candidate=next((r for r in rows if r['policy']['name']==FAST_NAME),None)
+    if candidate:
+        reference=by_id.get(candidate['policy'].get('fast_reference'))
+        if reference:
+            c=compare(candidate['screen'],reference['screen'],comparisons=comparison_count)
+            if c['paired']:paired_fast=dict(c,reference=reference['policy']['name'])
+    return dict(fast_comparison=paired_fast,combo_comparison=paired_combo,rollout_comparison=paired_rollout,specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
