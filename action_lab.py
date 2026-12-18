@@ -61,7 +61,10 @@ def _historical(memory,allowed,limit,rng):
         if key in seen:continue
         seen.add(key);groups[(s['deck'],s['rival'],k)][key]=(s['deck'],s['rival'],start,s['seed']-start,p,k,s.get('outcome'))
     rows=[list(g.values()) for g in groups.values()];rng.shuffle(rows)
-    for g in rows:rng.shuffle(g)
+    for g in rows:
+        rng.shuffle(g)
+        # pop() prioritizes losses within each matchup, retaining round-robin coverage.
+        g.sort(key=lambda row:row[-1]=='right')
     out=[]
     while rows and len(out)<limit:
         remaining=[]
@@ -89,11 +92,15 @@ def historical_models(m,limit=3):
         if len(entries)>=limit:break
     return entries
 
-def directed_bucket(cards,offset):
+def compatible_buckets(cards):
     effects={c.effect for c in cards}
     possible={effect_group(e) for e in effects if e in TACTIC_EFFECTS}
     buckets=[k for k in BUCKETS if not k.startswith('tactic:') or k.split(':')[1] in possible]
     buckets=[k for k in buckets if k!='supporter' or effects.intersection({'research','copycat','irida'})]
+    return buckets
+
+def directed_bucket(cards,offset):
+    buckets=compatible_buckets(cards)
     return buckets[offset%len(buckets)]
 
 def _benchmark(pairs,compiled,line,profile,model,games,seed,rival_profile=None,progress=None,ablation=False,execution=None,context=None,archives=(),stage=None):
@@ -187,6 +194,13 @@ def learn(memory,train_decks,holdout_decks,gameplay,*,seed=180000041,historical_
         config=dict(train_decks=t,holdout_decks=v,seed=seed,historical_cases=historical_cases,fresh_per_deck=fresh_per_deck,games=games,rotation=rotation,champion_rival=champion_rival,explore=explore,max_alternatives=max_alternatives,repetitions=repetitions,ablation=ablation,directed=directed,compare_history=compare_history,self_play_generations=self_play_generations,review_mode=review_mode,resample_hidden=resample_hidden,selection_games=selection_games)
         execution.store.bind(make_manifest(m,config,context))
     cases=_historical(m,allowed,historical_cases,rng);historic_count=len(cases)
+    # Holdout excluded in BOTH roles; self-play can use previous examples from
+    # additional decks, not only the current training roster.
+    held={signature(d) for d in v}
+    previous=m.get('action_labels',[])
+    prior=[x for x in previous if x.get('deck') not in held and x.get('rival') not in held] if self_play_generations else [x for x in previous if x.get('deck') in allowed and x.get('rival') in allowed]
+    from learning_cycle import coverage,schedule
+    evidence=coverage(prior) if directed else {}
     fresh_pairs=[]
     # Split each deck's budget into up to two directed matchups. Offset parity
     # stays global, with a multiple-of-four boundary to preserve balanced seats.
@@ -195,14 +209,12 @@ def learn(memory,train_decks,holdout_decks,gameplay,*,seed=180000041,historical_
         second=_pairs(t,rotation+1)[i][1] if split else b
         fresh_pairs.append(dict(deck=a['name'],rival=b['name'],cases=split or fresh_per_deck))
         if split:fresh_pairs.append(dict(deck=a['name'],rival=second['name'],cases=fresh_per_deck-split))
+        if directed:
+            counts={k:sum(key[0]==signature(a) for key in groups) for k,groups in evidence.items()}
+            plan=schedule(compatible_buckets(compiled[signature(a)]),counts,fresh_per_deck)
         for j in range(fresh_per_deck):
             rival=second if split and j>=split else b
-            cases.append((signature(a),signature(rival),seed+i*2000,j,p,directed_bucket(compiled[signature(a)],j) if directed else KINDS[j%3] if explore else ('energy' if j%2==0 else 'retreat'),None))
-    # Holdout excluded in BOTH roles; self-play can use previous examples from
-    # additional decks, not only the current training roster.
-    held={signature(d) for d in v}
-    previous=m.get('action_labels',[])
-    prior=[x for x in previous if x.get('deck') not in held and x.get('rival') not in held] if self_play_generations else [x for x in previous if x.get('deck') in allowed and x.get('rival') in allowed]
+            cases.append((signature(a),signature(rival),seed+i*2000,j,p,next(plan) if directed else KINDS[j%3] if explore else ('energy' if j%2==0 else 'retreat'),None))
     prior_ids={x['id'] for x in prior if x.get('id')}
     labels={x['id']:x for x in prior if isinstance(x,dict) and x.get('id')};all_labels={x['id']:x for x in previous if isinstance(x,dict) and x.get('id')};audits=[];runs=0
     generation_reports=[];generation_models=[];model=None;processed=0;audited_cases=[];selection_attempted=0;selection_reports=[]
@@ -329,7 +341,7 @@ def learn(memory,train_decks,holdout_decks,gameplay,*,seed=180000041,historical_
     if entry not in archive:archive.append(entry)
     out=dict(m,version=VERSION,action_model_archive=archive[-16:],decks=list({signature(d):d for d in m['decks']+t+v}.values()),used_seed_blocks=[list(b) for b in sorted(set(old_blocks+new_blocks))],action_labels=list(all_labels.values())[-MAX_LABELS:],action_model=model,action_model_status=status,action_model_profile=p.export())
     deck_names={signature(d):d['name'] for d in m['decks']+t+v}
-    return dict(execution=execution.stats() if execution else None,kind='action_learning_report',version=VERSION,seed=seed,training_decks=t,validation_decks=v,validation_previously_seen=[d['name'] for d in v if signature(d) in {signature(x) for x in m['decks']}],profile=p.export(),historical_cases_requested=historical_cases,historical_cases_used=historic_count,fresh_cases=len(cases)-historic_count,case_status=dict(Counter(c['status'] for c in audits)),counterfactual_games_attempted=runs,selection_games_attempted=selection_attempted,total_games_attempted=runs+selection_attempted+h['attempted']+(h2['attempted'] if h2 else 0),historical_models=archives,self_play=dict(enabled=bool(self_play_generations),bootstrap_heads={k:dict(variant=h['adaptive']['variant'],cutoff=h['adaptive']['cutoff'],n=h['n']) for k,h in bootstrap['heads'].items()} if bootstrap else None,generations=generation_reports,selection=selection_reports,review_mode=review_mode,resample_hidden=resample_hidden,selection_games=selection_games,prior_labels_excluded=len(previous)-len(prior)),exploration=dict(enabled=explore,directed=directed,requested_buckets=dict(Counter(row[5] for row in cases[historic_count:])),bucket_status={k:dict(Counter(c['status'] for c,row in zip(audits,audited_cases) if row[5]==k)) for k in sorted({row[5] for row in cases})},max_alternatives=max_alternatives,repetitions=repetitions,ablation=ablation,verified_branches=sum(len(c.get('branches',[])) if 'branches' in c else int(c['status']=='verified') for c in audits),new_eligible_labels=len(set(labels)-prior_ids),fresh_matchups=fresh_pairs,labels_by_kind=dict(Counter(x['decision'] for x in labels.values())),new_labels_by_kind=dict(Counter(x['decision'] for k,x in labels.items() if k not in prior_ids)),labels_by_deck=dict(Counter(deck_names.get(x['deck'],x['deck']) for x in labels.values()))),labels_eligible=len(labels),prior_labels_eligible=len(prior),observations_preserved=len(m['situations']),labels_evicted=max(0,len(all_labels)-MAX_LABELS),model=model,holdout=h,champion_holdout=h2,model_status=status,model_status_by_rival=rival_statuses,audits=audits,max_games=max_games,memory=out,note='Modelo pareado por tipo de decisão; self-play compara variantes lineares e não lineares. Rótulos apenas de intervenções verificadas com alteração de vitória; amostras observacionais selecionam replays. Exploração opcional de ações adicionais; sem promoção automática. Confirmação fora do ajuste.')
+    return dict(execution=execution.stats() if execution else None,kind='action_learning_report',version=VERSION,seed=seed,training_decks=t,validation_decks=v,validation_previously_seen=[d['name'] for d in v if signature(d) in ({signature(x) for x in m['decks']} | {x.get(k) for x in previous for k in ('deck','rival')})],profile=p.export(),historical_cases_requested=historical_cases,historical_cases_used=historic_count,fresh_cases=len(cases)-historic_count,case_status=dict(Counter(c['status'] for c in audits)),counterfactual_games_attempted=runs,selection_games_attempted=selection_attempted,total_games_attempted=runs+selection_attempted+h['attempted']+(h2['attempted'] if h2 else 0),historical_models=archives,self_play=dict(enabled=bool(self_play_generations),bootstrap_heads={k:dict(variant=h['adaptive']['variant'],cutoff=h['adaptive']['cutoff'],n=h['n']) for k,h in bootstrap['heads'].items()} if bootstrap else None,generations=generation_reports,selection=selection_reports,review_mode=review_mode,resample_hidden=resample_hidden,selection_games=selection_games,prior_labels_excluded=len(previous)-len(prior)),exploration=dict(enabled=explore,directed=directed,requested_buckets=dict(Counter(row[5] for row in cases[historic_count:])),bucket_status={k:dict(Counter(c['status'] for c,row in zip(audits,audited_cases) if row[5]==k)) for k in sorted({row[5] for row in cases})},max_alternatives=max_alternatives,repetitions=repetitions,ablation=ablation,verified_branches=sum(len(c.get('branches',[])) if 'branches' in c else int(c['status']=='verified') for c in audits),new_eligible_labels=len(set(labels)-prior_ids),fresh_matchups=fresh_pairs,labels_by_kind=dict(Counter(x['decision'] for x in labels.values())),new_labels_by_kind=dict(Counter(x['decision'] for k,x in labels.items() if k not in prior_ids)),labels_by_deck=dict(Counter(deck_names.get(x['deck'],x['deck']) for x in labels.values()))),labels_eligible=len(labels),prior_labels_eligible=len(prior),observations_preserved=len(m['situations']),labels_evicted=max(0,len(all_labels)-MAX_LABELS),model=model,holdout=h,champion_holdout=h2,model_status=status,model_status_by_rival=rival_statuses,audits=audits,max_games=max_games,memory=out,note='Modelo pareado por tipo de decisão; self-play compara variantes lineares e não lineares. Rótulos apenas de intervenções verificadas com alteração de vitória; amostras observacionais selecionam replays. Exploração opcional de ações adicionais; sem promoção automática. Confirmação fora do ajuste.')
 
 def benchmark(memory,deck,rivals,gameplay,*,games=256,seed=190000041):
     m=read_memory(memory);p=Profile(**m.get('action_model_profile',m['profile']));model=validate_model(m.get('action_model'))
