@@ -367,6 +367,16 @@ class TacticalAgent(RuleAgent):
                       and mon.damage + 30 < mon.max_hp):
                     battle.use_ability(mon)
 
+        return self._after_setup(battle)
+
+    def _after_setup(self, battle: Battle):
+        """Remaining turn after setup/evolution/initial abilities.
+
+        Historical pilots follow the same sequence as before. Experimental
+        policies may compare continuations starting at this exact boundary.
+        """
+        i = battle.current
+        p, foe = battle.players[i], battle.players[1-i]
         # Misty is a Supporter: spend it to accelerate an own Water Pokémon
         # with a not-yet-payable attack. Coin results come only from Battle.rng.
         if not p.supporter_used and p.energy_types==('water',):
