@@ -140,7 +140,7 @@ def fit_gate(rows,reference_id):
 
 def selective_policy(planner,memory,gameplay,value,gate):
     from self_play import policy_id
-    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw','selective','direct')):raise ValueError('Prepare a Planejadora geral.')
+    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw','selective','direct','opening','win_proof')):raise ValueError('Prepare a Planejadora geral.')
     if (gate.get('schema')!=1 or gate.get('features')!=list(FEATURES) or gate.get('reference_id')!=policy_id(planner)
         or len(gate.get('weights',[]))!=len(FEATURES) or not all(type(v) in (int,float) and isfinite(v) and abs(v)<10 for v in gate['weights'])
         or type(gate.get('cutoff')) not in (int,float) or not 0<gate['cutoff']<1):
@@ -196,7 +196,7 @@ DIRECT_NAME='Decisão aprendida · experimental'
 
 def direct_policy(planner,gate):
     from self_play import policy_id
-    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw','selective','direct')):raise ValueError('Prepare a Planejadora geral.')
+    if not planner.get('planner') or any(planner.get(k) for k in ('position','specialist','rollout','combo','fast_draw','selective','direct','opening','win_proof')):raise ValueError('Prepare a Planejadora geral.')
     if gate.get('schema')!=1 or gate.get('features')!=list(FEATURES) or gate.get('reference_id')!=policy_id(planner) or len(gate.get('weights',[]))!=len(FEATURES) or not all(type(v) in (int,float) and isfinite(v) and abs(v)<10 for v in gate['weights']) or type(gate.get('cutoff')) not in (int,float) or not 0<gate['cutoff']<1:
         raise ValueError('Modelo seletivo não calibrado ou referência diferente.')
     return dict(planner,name=DIRECT_NAME,direct=gate)
