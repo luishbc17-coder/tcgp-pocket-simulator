@@ -262,7 +262,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
     from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
     st.session_state.setdefault('builder_memory',empty_deck_memory())
-    with st.expander('Memória cumulativa do Montador · v0.9.24.3',expanded=True):
+    with st.expander('Memória cumulativa do Montador · v0.9.24.4',expanded=True):
         uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
         if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
             try:

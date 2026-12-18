@@ -1,0 +1,59 @@
+import unittest
+import json
+from pathlib import Path
+from unittest.mock import patch
+from battle_engine import Card, Attack
+from deck_evolution import optimize_deck, pareto, distance
+from deck_objectives import objective_eligible
+from deck_lab import _structure
+
+
+def mon(cid,damage=40,stage=0,parent=''):
+    return Card(cid,cid,'pokemon',stage=stage,evolves_from=parent,hp=100,points=1,element='water',attacks=(Attack('Hit',('water',),damage),))
+
+class EvolutionTests(unittest.TestCase):
+    def setup_data(self):
+        cards=[mon('focus'),mon('b'),mon('c'),mon('d'),mon('e'),mon('f'),mon('g',80),mon('rival',60),mon('child',80,1,'b')]
+        cards += [Card(cid,cid,kind,effect=effect) for cid,kind,effect in [('ball','item','pokeball'),('draw','supporter','research'),('cape','tool','giant_cape'),('speed','item','x_speed'),('misty','supporter','misty'),('iono','supporter','iono')]]
+        by={c.id:c for c in cards}; get=lambda cid:(by.get(cid),'')
+        core=[{'id':c.id,'name':c.name} for c in cards]
+        base={cid:2 for cid in ('focus','b','c','d','e','f','ball','draw','cape','speed')}
+        other={cid:2 for cid in ('rival','b','c','d','e','f','ball','draw','cape','speed')}
+        opt={'cards':base,'energy_types':['water'],'diagnosis':{'focus_ids':['focus']}}
+        rivals=[{'name':'rival','cards':other,'energy_types':['water']}]
+        return get,core,base,opt,rivals
+    def test_real_engine_budget_pin_and_holdout(self):
+        get,core,base,opt,rivals=self.setup_data()
+        with patch('deck_evolution._compiler',return_value=get):
+            r=optimize_deck([opt],{'focus':2},core,core,opponents=rivals,priority='rival',objective='competitive',budget=320,seed=12)
+        self.assertLessEqual(r['charged_games'],320)
+        self.assertEqual(r['completed_games'],r['charged_games'])
+        self.assertGreater(r['candidates'],1)
+        self.assertGreater(len(r['history']),0)
+        self.assertEqual(r['finalists'][0]['cards'],base)
+        self.assertNotEqual(r['search_seed'],r['validation_seed'])
+        self.assertTrue(all(_structure(x['cards'],('water',),get,{}, {'focus':2}) for x in r['finalists']+r['search_results']))
+        self.assertTrue(all(x['screen']['games']==r['validation_games_per_rival'] for x in r['finalists']))
+        json.dumps(r)
+        print('Evolution real engine:',r['candidates'],'lists;',r['charged_games'],'games;',len(r['finalists']),'holdout lists')
+    def test_budget_and_reproducibility_mock(self):
+        get,core,base,opt,rivals=self.setup_data(); calls=[]
+        def screen(cards,energy,rivals,line,get,seed,*,games_per_rival,focus_ids,**kwargs):
+            n=games_per_rival; calls.append((tuple(sorted(cards.items())),seed,n)); wins=n//2
+            return {'games':n,'wins':wins,'rate':wins/n,'rivals':[{'name':'rival','played':n,'wins':wins,'losses':n-wins,'first_wins':wins//2,'second_wins':wins-wins//2,'match_diagnostics':{'focus_ids':focus_ids,'groups':{'win':{'games':wins,'attacks':wins*2,'focus_attacks':wins},'loss':{'games':n-wins,'attacks':n-wins,'focus_attacks':0}}}}]}
+        with patch('deck_evolution._compiler',return_value=get),patch('deck_evolution._screen',side_effect=screen):
+            a=optimize_deck([opt],{'focus':2},core,core,opponents=rivals,budget=1000,seed=123,objective='competitive'); first=calls[:]; calls.clear()
+            b=optimize_deck([opt],{'focus':2},core,core,opponents=rivals,budget=1000,seed=123,objective='competitive')
+        self.assertEqual(a,b); self.assertEqual(first,calls); self.assertEqual(len(calls),len(set(calls))); self.assertLessEqual(sum(x[2] for x in calls),1000)
+        self.assertFalse(a['recommended']); self.assertEqual(a['preferred_cards'],base); self.assertTrue(a['intermediate_results'])
+    def test_umbreon_objectives(self):
+        s={'rivals':[{'match_diagnostics':{'focus_ids':['a4-112'],'groups':{'all':{'games':384,'focus_absent':108,'focus_no_attack':143,'attacks':1196,'focus_attacks':373}}}}]}
+        self.assertFalse(objective_eligible('protagonist',s,['a4-112']))
+        self.assertTrue(objective_eligible('competitive',s,['a4-112']))
+        self.assertTrue(objective_eligible('shared',s,['a4-112']))
+    def test_pareto_and_distance(self):
+        def r(w,a): return {'metrics':{'win':w,'priority':w,'first':w,'second':w,'worst':w,'focus':{'attack_share':a,'attack_presence':a,'presence':a}}}
+        a,b,c=r(.6,.3),r(.4,.7),r(.3,.2)
+        self.assertEqual(pareto([a,b,c],'protagonist'),[a,b]); self.assertEqual(distance({'a':2,'b':1},{'a':1,'b':2}),1)
+
+if __name__=='__main__': unittest.main()

@@ -8,7 +8,7 @@ from action_learning import legal
 from tactical_finish import _AttackPreview, _NonDeterministic
 from battle_engine import RuleError
 
-PLANNER_SCHEMA=1
+PLANNER_SCHEMA=2
 BEAM=8
 MARGIN=22
 
@@ -61,6 +61,53 @@ class SequencePilot(ExplorationPilot):
         super().__init__(line,profile,model)
         self._sequence_turn=None
         self._sequence_phases=set()
+
+    def _winning_ability(self,b):
+        """Try a single public knockout, optionally after evolution or Candy."""
+        p,enemy=b.players[b.current],b.players[1-b.current]
+        targets=[i for i,m in enumerate(enemy.all_in_play())
+                 if m.max_hp-m.damage<=20 and (p.points+m.card.points>=3 or (i==0 and not enemy.bench))]
+        if not targets:
+            return False
+        candy=_card(p,'rare_candy')
+        forms=[c for c in p.hand if c.kind=='pokemon' and c.ability=='water_shuriken']
+        def apply(view,slot,evo,use_candy,dest):
+            own=view.players[view.current]
+            source=own.all_in_play()[slot]
+            target=view.players[1-view.current].all_in_play()[dest]
+            if use_candy:
+                view.rare_candy(candy,source,evo,self.line_map)
+            elif evo:
+                view.evolve(source,evo)
+            if not view.finished:
+                view.use_ability(source,target)
+        for evo in [None]+forms:
+            for slot,mon in enumerate(p.all_in_play()):
+                if evo is None and mon.ability!='water_shuriken':
+                    continue
+                use_candy=bool(evo and evo.stage==2 and mon.card.stage==0)
+                if use_candy and not candy:
+                    continue
+                for dest in targets:
+                    v=_preview(b)
+                    self.pilot_counts['ability_finish_checks']+=1
+                    try:
+                        apply(v,slot,evo,use_candy,dest)
+                    except (RuleError,_NonDeterministic):
+                        continue
+                    if v.finished and v.winner==b.current:
+                        apply(b,slot,evo,use_candy,dest)
+                        self.pilot_counts['ability_finishes']+=1
+                        self.pilot_counts['finish_evolutions']+=int(bool(evo))
+                        self.pilot_counts['finish_candy']+=int(use_candy)
+                        return True
+        return False
+
+    def _guzma_when_useful(self,battle,*,urgent_only=False):
+        # First hook after begin_turn. The caller checks finished immediately.
+        if urgent_only and not battle.finished and self._winning_ability(battle):
+            return
+        return super()._guzma_when_useful(battle,urgent_only=urgent_only)
 
     def _plans(self,b,prior):
         p=b.players[b.current];foe=b.players[1-b.current]
@@ -132,6 +179,12 @@ class SequencePilot(ExplorationPilot):
         if turn!=self._sequence_turn:self._sequence_turn=turn;self._sequence_phases.clear()
         # Expensive search only if a relevant mobility/healing card is legal.
         relevant=(p.bench and not p.retreated and p.active.can_retreat and (_card(p,'leaf') or _card(p,'x_speed'))) or (p.active.damage and (_card(p,'potion') or _card(p,'irida')))
+        if not relevant and can_attach and p.bench and not p.retreated and p.active.can_retreat:
+            # Include ordinary retreats when one attachment could unlock a KO.
+            cost=b.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium)
+            relevant=cost<=len(p.active.energy)+1 and any(
+                a.damage>=foe.active.max_hp-foe.active.damage
+                and len(a.cost)<=len(m.energy)+1 for m in p.bench for a in m.card.attacks)
         if phase in self._sequence_phases or not relevant:return super()._leaf_retreat_when_useful(b)
         self._sequence_phases.add(phase)
         # Use learned attachment as reference, but do not count speculative
@@ -148,9 +201,12 @@ class SequencePilot(ExplorationPilot):
         plans=self._plans(b,prior)
         self.pilot_counts['sequence_searches']+=1
         self.pilot_counts['sequence_candidates']+=len(plans)
-        if not plans:return super()._leaf_retreat_when_useful(b)
+        def keep(reason):
+            self.pilot_counts['sequence_skip_'+reason]+=1
+            return super(SequencePilot,self)._leaf_retreat_when_useful(b)
+        if not plans:return keep('empty')
         refs=[r for r in plans if r['attach']==prior and not r['heal'] and not r['dest']]
-        if not refs:return super()._leaf_retreat_when_useful(b)
+        if not refs:return keep('no_reference')
         ref=refs[0]
         best=max(plans,key=lambda r:(r['score'],r['attach']==prior,not r['dest'],not r['heal']))
         # Don't trade an immediate payoff for speculative preparation. Healing
@@ -159,8 +215,9 @@ class SequencePilot(ExplorationPilot):
         useful=bool(best['dest'] or best['heal']) and best['attack'] is not None
         if best['heal'] and not best['dest'] and not (ref['danger'] and not best['danger']):useful=False
         if ref['finish'] or (ref['damage']>=20 and best['damage']<ref['damage']*.8 and (not ref['danger'] or best['danger'])):useful=False
-        if not useful or best['score']<ref['score']+MARGIN:return super()._leaf_retreat_when_useful(b)
-        if _make_view(b,best) is None:return super()._leaf_retreat_when_useful(b)
+        if not useful:return keep('guard' if best['dest'] or best['heal'] else 'stay')
+        if best['score']<ref['score']+MARGIN:return keep('margin')
+        if _make_view(b,best) is None:return keep('invalid')
         # Execute the verified deterministic prefix using the live audited API.
         # Never force an attack forecast: subsequent abilities/Trainers may
         # change the table, so the original attack phase chooses afresh.

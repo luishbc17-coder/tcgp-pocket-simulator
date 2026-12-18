@@ -1,3 +1,7 @@
+# TCG Pocket Lab v0.9.24.4
+
+No Montador, importe a memória de pilotagem e use um rascunho completo ou uma lista histórica compatível. A comparação mostra vitórias ganhas e perdidas contra a referência e motivos para manter a jogada. A Planejadora experimental considera recuos sem desconto para possíveis nocautes e verifica finalizações por Water Shuriken, inclusive após evolução ou Rare Candy. Use um novo checkpoint para a Planejadora v2. Não há promoção automática ou superioridade comprovada.
+
 # TCG Pocket Lab v0.9.24.3 — Planejamento de sequências
 
 Planejadora experimental com memória de pilotagem, comparação independente de políticas no mesmo deck e adversários fixos. Veja [CHANGELOG_V09243.md](CHANGELOG_V09243.md).
