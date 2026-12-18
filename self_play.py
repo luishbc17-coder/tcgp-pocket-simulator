@@ -16,6 +16,8 @@ def policy_id(e):
     if e.get('position'):parts.append(e['position'])
     if e.get('specialist'):parts.append(e['specialist'])
     if e.get('rollout'):parts.append(e['rollout'])
+    if e.get('combo'):parts.append(e['combo'])
+    if e.get('fast_draw'):parts.append(e['fast_draw'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -25,6 +27,13 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('fast_draw'):
+            from turn_combo import FastDrawPilot
+            if e['fast_draw'].get('schema')!=1:raise ValueError('Evolução rápida incompatível')
+            return FastDrawPilot(line,p,e['model'])
+        if e.get('combo'):
+            from turn_combo import CombinedPilot
+            return CombinedPilot(line,p,e['model'],e['combo'])
         if e.get('rollout'):
             from monte_carlo import MonteCarloPilot
             return MonteCarloPilot(line,p,e['model'],e['rollout'])
