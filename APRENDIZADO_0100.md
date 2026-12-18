@@ -14,7 +14,7 @@ O avaliador usa regressão logística sobre 22 características da posição, in
 
 O modelo de decisões usa cerca de dois terços das sementes para seleção e ajuste com validação cruzada por deck. O terço restante calibra o limite de intervenção com os pesos congelados. A calibração é exploratória. A confirmação usa partidas separadas. Perfis importados podem ter exposição histórica incompleta. Um histórico ausente não garante ineditismo.
 
-A memória admite até 50 mil rótulos de ação e 100 mil observações. O treino dá prioridade a derrotas nos replays e distribui novos casos conforme a cobertura e os efeitos disponíveis. As ações ainda são energia, recuo, apoiadores e táticas. A busca Monte Carlo fica para uma etapa posterior.
+A memória admite até 50 mil rótulos de ação e 100 mil observações. O treino dá prioridade a derrotas nos replays e distribui novos casos conforme a cobertura e os efeitos disponíveis. As ações ainda são energia, recuo, apoiadores e táticas. A busca Monte Carlo experimental está descrita abaixo.
 
 ## Teste mínimo
 
@@ -73,3 +73,64 @@ A confirmação usou sementes 950000000 + 100000 por deck e três rivais fora da
 | Mega Lucario / Lycanroc | não avaliada | 221/384 | 221/384 |
 
 Total 10.752 partidas. Os intervalos de confirmação da Especialista contra a Planejadora com novos rótulos incluem zero em todas as listas. As duas listas fora das famílias calibradas reproduziram exatamente os resultados gerais. No conjunto de quatro listas, o aprendizado geral caiu de 1.433 para 1.413 vitórias, e a Especialista chegou a 1.416. Isso mostra que adicionar rótulos e aumentar a cobertura não garantem ganho de jogo. A candidata continua experimental; antes de substituir a referência, é necessário melhorar a qualidade de ações e validar com novas sementes e listas.
+
+
+## Planejamento Monte Carlo experimental
+
+No Montador, abra a comparação de pilotagens, escolha a referência geral (atual
+ou importada de uma memória anterior) e prepare Monte Carlo com a memória
+cumulativa de IA. Compare a candidata com a mesma referência. A política é
+congelada e independente da seleção automática de decks.
+
+O piloto examina uma alternativa plausível de energia ou recuo protegida pelos
+critérios táticos da Planejadora, em até duas buscas por partida. Cada busca
+compara seis cenários com o mesmo sorteio para ambas as ações. A busca usa até
+80 listas distintas compatíveis da memória para reconstruir as zonas ocultas
+condicionadas às cartas visíveis e tamanhos das zonas. Não lê a identidade das
+cartas ocultas reais nem a ordem de compra ou o estado do gerador de moedas real.
+A energia configurada do adversário é conhecida no simulador. A hipótese não
+modela a posteriori exata, nem efeitos que revelam a ordem das próprias compras.
+Sem hipótese compatível, com cenário inválido ou sem ganho consistente, mantém
+a escolha original.
+
+O restante do turno corrente é aproximado (energia ou recuo, possível recuo
+simples e ataque, sem novos Treinadores intermediários). Depois são executados
+dois turnos completos com a IA estratégica e o motor auditado. O valor final é
+vitória, empate, derrota ou avaliação posicional congelada. O limiar de +0,12
+de valor médio, quatro de seis deltas superiores a 0,02 e no máximo um inferior
+a −0,02 é heurístico, não uma probabilidade de vitória validada. Busca
+restrita por amostras, não uma árvore Monte Carlo completa.
+
+### Confirmação local
+
+Referência: Planejadora da memória anterior à coleta dos especialistas.
+Hipóteses: memória cumulativa após a coleta dos especialistas; avaliador
+posicional congelado da memória anterior. Seis adversários fixos em ordem:
+Hoopa/Mega Absol, Mega Altaria/Greninja, Suicune/Baxcalibur, Giratina/Dragonair,
+Pikachu/Pawmot e Hoopa/Greninja. Adversário com política estratégica original.
+Sementes iniciais 980000000 e 990000000, acrescidas de 10000 por deck e 1000
+por rival, na ordem da tabela. A primeira rodada usa 128 partidas por política
+e rival; a repetição usa 256. As sementes são iguais entre as duas políticas e
+distintas entre rodadas. Intervalos aproximados de discordância pareada,
+ajustados para cinco comparações (quatro decks e total).
+
+| Deck | Referência 1 | Monte Carlo 1 | Referência 2 | Monte Carlo 2 | Δ p.p. na repetição |
+|---|---:|---:|---:|---:|---:|
+| Glaceon / Suicune | 353/768 | 369/768 | 740/1536 | 774/1536 | +2,21 |
+| Mega Altaria / Greninja | 300/768 | 306/768 | 620/1536 | 621/1536 | +0,07 |
+| Mega Charizard Y / Entei | 392/768 | 394/768 | 847/1536 | 854/1536 | +0,46 |
+| Mega Lucario / Lucario | 468/768 | 472/768 | 871/1536 | 868/1536 | −0,20 |
+| Total | 1513/3072 | 1541/3072 | 3078/6144 | 3117/6144 | +0,63 |
+
+Primeira rodada: +0,91 p.p. Repetição: +0,63 p.p., 66 pares melhorados e 27
+piorados, intervalo aproximado ajustado de +0,015 a +1,253 p.p. A repetição
+envolve 12.288 partidas; as duas rodadas totalizam 18.432. Foram realizadas
+9.790 buscas, 58.740 cenários pareados e 550 mudanças de decisão, com zero
+cenários inválidos reportados. Na repetição, o tempo somado das séries foi
+243,2 s contra 77,4 s da referência (cerca de 3,1 vezes, medido nesta máquina
+com execução em paralelo, não benchmark de latência no Streamlit).
+Glaceon/Suicune apresentou ganho maior; Lucario teve pequena regressão na
+segunda rodada. Os decks já podem estar presentes na memória e os resultados
+são condicionais a este motor simplificado e aos rivais avaliados. A candidata
+permanece experimental; a próxima etapa deve melhorar a escolha de ações
+candidatas e ampliar a confirmação para listas ainda não avaliadas.
