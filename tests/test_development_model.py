@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import replace
 from copy import deepcopy
+from unittest.mock import patch
 from battle_engine import Battle,InPlay,Card,Attack
 from test_ablation_v09211 import varied
 from test_match_diagnostics import deck
@@ -51,6 +52,17 @@ class DevelopmentTests(unittest.TestCase):
         self.assertTrue(_proof_feasible(b))
         p.zone_energy=None;p.energy_used=True
         self.assertFalse(_proof_feasible(b))
+    def test_reference_comparison(self):
+        from test_evolution_v0919 import EvolutionTests
+        from sequence_benchmark import benchmark
+        get,core,cards,opt,rivals=EvolutionTests().setup_data()
+        policies=[fast_draw_policy(self.base),opening_policy(self.base,self.opening),self.policy,integrated_policy(self.base,self.opening,self.dev)]
+        with patch('sequence_benchmark._compiler',return_value=get):
+            report=benchmark(cards,{'focus':2},['water'],['focus'],core,core,rivals,policies=policies,seed=3101,games=32,workers=1,objective='competitive')
+        c=report['development_comparison']
+        self.assertTrue(c[self.policy['name']]['paired'])
+        self.assertTrue(c[policies[3]['name']]['paired'])
+        self.assertEqual(c[policies[3]['name']]['reference'],self.policy['name'])
     def test_capture_replay(self):
         row,n=collect_case(varied(),deck('rival'),('water',),('water',),{},Profile(energy=True,mobility=True),self.base['model'],self.opening,15470,0)
         self.assertGreaterEqual(n,1)
