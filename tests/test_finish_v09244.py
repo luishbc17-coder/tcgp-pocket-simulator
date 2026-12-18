@@ -36,3 +36,13 @@ class FinishTests(unittest.TestCase):
         p.bench[0].energy=[]
         ai._leaf_retreat_when_useful(b)
         self.assertEqual(ai.pilot_counts['sequence_searches'],1)
+
+class MirrorTests(unittest.TestCase):
+    def test_mirror_only_by_request(self):
+        from deck_search import SearchRunner
+        get,_,base,_,_=seq.evolution_tests.EvolutionTests().setup_data()
+        args=(('water',),[('mirror',base,('water',))],{},get,(),None)
+        with SearchRunner(*args) as run:
+            self.assertIsNone(run.many([base],21,4,'search')[0])
+        with SearchRunner(*args,paired=True,allow_mirror=True) as run:
+            self.assertEqual(run.many([base],21,4,'compare')[0]['games'],4)

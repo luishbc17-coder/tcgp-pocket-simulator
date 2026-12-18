@@ -13,7 +13,8 @@ class SearchPaused(Exception):
     """A bounded search stage completed; retry with same session state."""
 
 class SearchRunner:
-    def __init__(self,energy,rivals,line,get,focus,pilot,*,workers=2,state=None,progress=None,seconds=None,paired=False):
+    def __init__(self,energy,rivals,line,get,focus,pilot,*,workers=2,state=None,progress=None,seconds=None,paired=False,allow_mirror=False):
+        self.allow_mirror=allow_mirror
         self.paired=paired;self.energy=energy;self.rivals=rivals;self.line=line;self.get=get;self.focus=focus;self.pilot=pilot
         self.workers=max(1,min(2,int(workers),resources()['worker_cap']))
         self.state=state if state is not None else {};self.cache=self.state.setdefault('screens',{})
@@ -36,9 +37,9 @@ class SearchRunner:
         for start in range(0,len(items),self.workers):
             self.check();group=items[start:start+self.workers]
             def run(key,c,w=None):
-                if any(c==r and set(self.energy)==set(z) for _,r,z in self.rivals):return None
+                if not self.allow_mirror and any(c==r and set(self.energy)==set(z) for _,r,z in self.rivals):return None
                 if not self.rivals:return None
-                if w is None:return _screen(c,self.energy,self.rivals,self.line,self.get,seed,games_per_rival=n,focus_ids=self.focus,pilot_entry=self.pilot,paired=self.paired)
+                if w is None:return _screen(c,self.energy,self.rivals,self.line,self.get,seed,games_per_rival=n,focus_ids=self.focus,pilot_entry=self.pilot,paired=self.paired,allow_mirror=self.allow_mirror)
                 task=dict(deck=[asdict(self.get(cid)[0]) for cid,q in sorted(c.items()) for _ in range(q)],energy=self.energy,seed=seed,games=n)
                 return w.task('deck_screen',self.context,task)[0]
             if len(group)>1:

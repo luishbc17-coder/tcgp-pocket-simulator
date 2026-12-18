@@ -23,7 +23,7 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
     state={} if state is None else state;rows=[];records=[];new=0;reused=0;start=monotonic()
     for i,policy in enumerate(policies):
         actual=versus(policy,rival_policy)
-        with SearchRunner(energy,rivals,line,get,tuple(focus),actual,workers=workers,state=state,paired=True) as run:
+        with SearchRunner(energy,rivals,line,get,tuple(focus),actual,workers=workers,state=state,paired=True,allow_mirror=True) as run:
             # Use exactly the same cache key on resume. A series is atomic;
             # stage deadline is checked between series, not mid-game.
             key=(run.namespace,tuple(sorted(cards.items())),seed,games)

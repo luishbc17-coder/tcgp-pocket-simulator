@@ -555,7 +555,7 @@ def _compatible_reference(rec, get, energy=None):
         return None
 
 
-def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=(), failure_details=None, paired=False, pilot_entry=None):
+def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_rival=_SCREEN_GAMES, focus_ids=(), failure_details=None, paired=False, pilot_entry=None, allow_mirror=False):
     from batch_runner import run_technical_batch
     from deck_pilot import factories,describe
     if order is None:
@@ -564,7 +564,7 @@ def _screen(cards, energy, rivals, line, get, seed, *, order=None, games_per_riv
         raise ValueError('A ordem experimental não corresponde à lista.')
     deck = [get(cid)[0] for cid in order]
     # Compile once before sending a candidate to an isolated worker.
-    if any(dict(cards)==dict(other) and set(energy)==set(zone) for _,other,zone in rivals):return None
+    if not allow_mirror and any(dict(cards)==dict(other) and set(energy)==set(zone) for _,other,zone in rivals):return None
     opponents=[(label,[get(cid)[0] for cid,n in sorted(other.items()) for _ in range(n)],zone) for label,other,zone in rivals]
     return _screen_compiled(deck,energy,opponents,line,seed,games_per_rival=games_per_rival,focus_ids=focus_ids,failure_details=failure_details,paired=paired,pilot_entry=pilot_entry)
 
