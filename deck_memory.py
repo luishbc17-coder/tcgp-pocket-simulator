@@ -70,7 +70,7 @@ def read(payload):
     if d.get('kind')==KIND:
         if d.get('schema')!=1 or not isinstance(d.get('records'),list) or len(d['records'])>MAX_RECORDS:raise ValueError('Memória incompatível')
         return merge(empty(),d['records'])
-    if d.get('kind') in ('deck_common_confirmation','deck_swap_experiment'):
+    if d.get('kind') in ('deck_common_confirmation','deck_swap_experiment','deck_pilot_comparison'):
         if d.get('schema')!=1 or not isinstance(d.get('records'),list):raise ValueError('Relatório incompatível')
         return merge(empty(),d['records'])
     return merge(empty(),from_diagnostic(d))

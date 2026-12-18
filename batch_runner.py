@@ -250,7 +250,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                 agent=agents[seat]
                 pilot_counts[label].update(getattr(agent,'pilot_counts',{}))
                 if len(decision_examples[label])<30 and hasattr(agent,'pilot_counts'):
-                    decision_examples[label].extend([{'seed':round_seed, **note} for note in getattr(agent,'decision_records',[]) if note.get('decision') in ('mobility','energy_projection','retreat','attack')][:30-len(decision_examples[label])])
+                    decision_examples[label].extend([{'seed':round_seed, **note} for note in getattr(agent,'decision_records',[]) if note.get('decision') in ('mobility','energy_projection','retreat','attack','sequence')][:30-len(decision_examples[label])])
             if experience_sink is not None:
                 experience_sink(round_seed, round_index, outcome, getattr(agents[left_side],'training_records',[]))
             if collect_outcomes: round_outcomes.append(outcome)

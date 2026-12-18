@@ -1,3 +1,29 @@
+# TCG Pocket Lab v0.9.24.3 — Planejamento de sequências
+
+Planejadora experimental com memória de pilotagem, comparação independente de políticas no mesmo deck e adversários fixos. Veja [CHANGELOG_V09243.md](CHANGELOG_V09243.md).
+
+---
+
+# TCG Pocket Lab v0.9.24.2 — Laboratório de sinergias
+
+Experimentos de troca A/B, pilotagem independente por lado e preferência histórica regularizada. Veja [CHANGELOG_V09242.md](CHANGELOG_V09242.md).
+
+Memória persistente exportável de listas e avaliações, candidatos históricos reavaliados, confirmação progressiva com política comum e checkpoints portáteis. Veja [CHANGELOG_V09241.md](CHANGELOG_V09241.md). O Laboratório de decisões permanece na versão 0.9.24.
+
+---
+
+# TCG Pocket Lab v0.9.21.3 — Treinamento experimental
+
+Memória estratificada, importação JSON/GZ, arquivo de perfis históricos, rotação de adversários, treinadores experimentais e auditoria contrafactual no treino. Veja [CHANGELOG_V09213.md](CHANGELOG_V09213.md). O agente padrão continua Estratégica.
+
+---
+
+# TCG Pocket Lab v0.9.20 — evolução orientada por evidências
+
+Atualização do Montador: intervenções controladas, seleção com incerteza, validação ampliada, contribuições observadas e exportação de falhas. Veja [CHANGELOG_V0920.md](CHANGELOG_V0920.md). Execute `python -m unittest discover -s tests -v` para os testes locais.
+
+---
+
 # TCG Pocket Lab v0.9.12 — planejamento integrado com feixe limitado
 
 **17/11/2026.** A política experimental `planning` agora compara sequências legais de energia, recuo e ataque, considerando o custo de sobrevivência e a resposta adversária visível. As evoluções e habilidades já suportadas recebem ordenação de prioridade, sem mudar regras.
@@ -171,3 +197,40 @@ A política `planning` (`planning_agent.py`) projeta as consequências de anexos
 A aba **🏆 Matriz → Laboratório de decisões** permite comparar `planning` com `strategic` (v0.9.7), `strategic_v096`, `tactical` e `baseline`, nos conjuntos **Desenvolvimento** e **Validação reservada**. O relatório v0.9.8 inclui auditoria de alternativas, replay, eficiência normalizada por política e ataques/dano nominal por Pokémon. Isso **não** mede dano efetivo atribuído a cada Pokémon nem prova força contra humanos.
 
 O catálogo soma 26 decks: 7 previamente testados e 19 ainda pendentes de auditoria. Cinco novos decks são registrados por versão, sem adicionar ataques ou habilidades ao motor nesse ciclo. Consulte `CHANGELOG_V098.md`, `FONTES_DECKS_V098.md` e `INSTALAR_V098.txt`.
+
+## v0.9.21.1
+
+Estudo de ablação dos componentes de pilotagem, confirmação em novas sementes e reprodução de decisões. Consulte [CHANGELOG_V09211.md](CHANGELOG_V09211.md).
+
+## v0.9.21.2 — Centro de Treinamento de IA
+
+Nova rota **Treinamento**, com ajuste evolutivo de parâmetros de mobilidade e energia, controle histórico, listas e sementes reservadas para confirmação, importação de experiências e exportação de memória em JSON (até 100 mil registros de decisão). Não muda a política padrão. Consulte [CHANGELOG_V09212.md](CHANGELOG_V09212.md).
+
+## v0.9.22 — Laboratório de decisões
+Veja `CHANGELOG_V0922.md` para instalação, treinamento supervisionado por preferências contrafactuais verificadas, confirmação contra agentes históricos e limitações. A evolução de parâmetros anterior continua disponível no menu Treinamento. Não há promoção automática para o Montador.
+
+## v0.9.22.1 — Exploração ativa
+
+Importe a memória v0.9.22 no Laboratório de decisões. Agora há até três alternativas adicionais por decisão e uma segunda continuidade opcional, um módulo restrito de apoiadores (Research, Copycat, Irida), validação cruzada por deck e ablação dos módulos aprendidos. As memórias antigas continuam compatíveis. A IA Estratégica permanece como padrão do otimizador. Veja `CHANGELOG_V09221.md` para orçamento, método, limitações e roteiro de testes.
+
+## v0.9.22.2 — Performance e recuperação
+
+O Laboratório de decisões passa a executar blocos independentes com até dois processos sugeridos (capacidade automática até oito), com checkpoints SQLite locais e exportação JSON.GZ. Selecione a duração aproximada da etapa, execute, baixe o checkpoint e clique em continuar. Para retomar após reboot, carregue a memória original e o checkpoint. A validação de memória/configuração/cartas compiladas impede misturar experimentos. O modelo de IA e o otimizador permanecem iguais. Consulte [CHANGELOG_V09222.md](CHANGELOG_V09222.md) para configuração, limitações, execução local (`action_cli.py`) e benchmark (`action_speed_benchmark.py`).
+
+## Laboratório v0.9.22.3
+
+Consulte [CHANGELOG_V09223.md](CHANGELOG_V09223.md). Importe a última memória de aprendizado, habilite exploração direcionada e comparação com até três modelos históricos. Checkpoints exportados da v0.9.22.2 devem ser concluídos naquela versão; a memória concluída migra normalmente. O relatório diferencia partidas realmente executadas de resultados reutilizados em ablações comprovadamente inativas. A IA padrão não muda.
+
+## Laboratório v0.9.23 — Self-play
+
+Consulte [CHANGELOG_V0923.md](CHANGELOG_V0923.md). Use a memória concluída da v0.9.22.3, selecione 2 gerações de self-play inicialmente, mantenha checkpoints e comparação histórica ativos. Casos novos são distribuídos entre gerações; cada geração aprende com ações reais de políticas congeladas. O ajuste exclui os decks de confirmação em ambos os papéis. O relatório e a memória preservam os modelos intermediários, sem substituir automaticamente a IA do Montador. Checkpoints anteriores são incompatíveis.
+
+## Laboratório v0.9.23.1 — revisão robusta do self-play
+
+Consulte [CHANGELOG_V09231.md](CHANGELOG_V09231.md). Importe a memória concluída da v0.9.23. Ative revisão prioritária, quatro continuidades, reamostragem conservadora de ordem oculta e seleção entre gerações. A seleção não usa a confirmação final e não promove modelos ao Montador. Mãos e demais informações já conhecidas são preservadas. Checkpoints anteriores são incompatíveis.
+
+### v0.9.23.2 — memória aplicada ao Montador
+Veja [CHANGELOG_V09232.md](CHANGELOG_V09232.md). O Montador aceita a memória de ações e permite testar todas as listas candidatas com a mesma política experimental congelada dos dois lados. Não há promoção automática da nova IA. O Laboratório self-play ajusta cinco variantes com validação cruzada por deck antes e depois das gerações. Importe a memória anterior, não checkpoints antigos.
+
+### v0.9.24 — Montador progressivo
+Veja [CHANGELOG_V0924.md](CHANGELOG_V0924.md). Planos distintos oferece busca Rápida, Equilibrada ou Completa, com triagem paralela limitada, cache de projeções, pausas e retomada na mesma sessão, e teste de pacotes de duas trocas. Importe a memória concluída anterior; o Montador não treina pesos novos durante a montagem. A triagem reduzida é exploratória, confirme os finalistas em amostra maior.

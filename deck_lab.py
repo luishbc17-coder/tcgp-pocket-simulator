@@ -585,7 +585,10 @@ def _screen_compiled(deck,energy,opponents,line,seed,*,games_per_rival,focus_ids
                          first_wins=report['first_player_splits']['left_first']['left'],
                          second_wins=report['first_player_splits']['right_first']['left'],
                          match_diagnostics=report.get('match_diagnostics'),pilot_counts=report.get('pilot_counts',{})))
-        if paired:rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
+        if paired:
+            rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
+            if any(v.get('sequence_searches') for v in report.get('pilot_counts',{}).values()):
+                rows[-1]['sequence_examples']={k:[n for n in notes if n.get('decision')=='sequence'][:8] for k,notes in report.get('pilot_examples',{}).items()}
     if not rows:return None
     games=games_per_rival*len(rows);wins=sum(r['wins'] for r in rows)
     return {'wins':wins,'games':games,'rate':wins/games,'rivals':rows,'games_per_rival':games_per_rival,'pilot_policy':describe(pilot_entry)}

@@ -10,6 +10,10 @@ def from_memory(memory):
     model=fit_adaptive(memory.get('action_labels',[]),directed=True)
     return entry('Adaptativa · memória importada',Profile(**memory['profile']).export(),model)
 
+def planner_from_adaptive(e):
+    from sequence_pilot import PLANNER_SCHEMA
+    return dict(e,name="Planejadora · memória importada",planner=PLANNER_SCHEMA)
+
 def versus(left,right):
     return {'versus':True,'left':left,'right':right}
 
@@ -28,4 +32,4 @@ def describe(pilot_entry):
         a,b=describe(pilot_entry['left']),describe(pilot_entry['right'])
         return dict(name=a['name']+' × '+b['name'],id=digest([a['id'],b['id']])[:24],left=a,right=b)
     if pilot_entry is None:return dict(name='Estratégica original',id='strategic')
-    return dict(name=pilot_entry['name'],id=policy_id(pilot_entry),heads={k:dict(variant=h.get('adaptive',{}).get('variant','legacy'),cutoff=h.get('adaptive',{}).get('cutoff'),n=h['n']) for k,h in (pilot_entry.get('model') or {}).get('heads',{}).items()})
+    return dict(name=pilot_entry['name'],id=policy_id(pilot_entry),**({'planner':pilot_entry['planner']} if pilot_entry.get('planner') else {}),heads={k:dict(variant=h.get('adaptive',{}).get('variant','legacy'),cutoff=h.get('adaptive',{}).get('cutoff'),n=h['n']) for k,h in (pilot_entry.get('model') or {}).get('heads',{}).items()})

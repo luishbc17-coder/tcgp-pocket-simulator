@@ -226,7 +226,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     st.markdown(section('Montador de deck', 'Escolha as cartas, teste a abertura e veja como completar a lista.',
                         'CRIAR · DIAGNOSTICAR · TESTAR'), unsafe_allow_html=True)
     st.caption('O rascunho é separado de Meu deck. Nenhuma sugestão troca suas cartas ou energias sem você aplicar.')
-    from deck_pilot import from_memory,describe
+    from deck_pilot import from_memory,describe,planner_from_adaptive
     from action_lab import historical_models,read_memory
     from training_memory import read_json
     from self_play import entry
@@ -245,7 +245,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             if not cached or cached[0]!=fingerprint:
                 with st.spinner('Ajustando a pilotagem uma vez com a memória importada…'):
                     cached=(fingerprint,from_memory(memory));st.session_state['montador_adaptive_policy']=cached
-            policies={'Adaptativa · memória importada':cached[1],**policies,'Campeã calibrada':entry('Campeã calibrada',memory['profile'])}
+            policies={'Adaptativa · memória importada':cached[1],**policies,'Campeã calibrada':entry('Campeã calibrada',memory['profile']),'Planejadora · memória importada':planner_from_adaptive(cached[1])}
             for i,h in enumerate(historical_models(memory,limit=8)):
                 title=f'Histórica {i+1} · {sum(x.get("pairs",x["n"]) for x in h["model"]["heads"].values())} exemplos'
                 policies[title]=entry(title,h['profile'],h['model'])
@@ -258,10 +258,11 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         pilot_entry=versus(policies[choice],policies[rival_choice]) if separate else policies[choice]
         pilot_meta=describe(pilot_entry)
         if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
+        st.caption('Planejadora experimental: busca limitada de energia, descontos, recuo e cura; usa a Adaptativa como referência. Não é busca exaustiva nem promoção automática.')
         st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
     from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
     st.session_state.setdefault('builder_memory',empty_deck_memory())
-    with st.expander('Memória cumulativa do Montador · v0.9.24.2',expanded=True):
+    with st.expander('Memória cumulativa do Montador · v0.9.24.3',expanded=True):
         uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
         if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
             try:
@@ -273,7 +274,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
         builder_memory=st.session_state['builder_memory']
         st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. Resultados históricos propõem listas, não substituem simulações novas.")
-        st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09242.json','application/json',key='builder_memory_download',on_click='ignore')
+        st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_download',on_click='ignore')
         use_history=st.checkbox('Reaproveitar candidatos históricos compatíveis',value=True,key='builder_use_history')
         st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
@@ -688,13 +689,15 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             for stage in report['stages']:
                 st.markdown(f"**{stage['games_per_rival']} partidas por adversário**")
                 st.dataframe([{'Lista':deck_digest(r['cards'])[:6],'Vitórias':f"{r['screen']['wins']}/{r['screen']['games']}",'Taxa':_rate(r['screen']['rate']),'Foco atacou':_rate(r['focus']['attack_presence']),'Objetivo atendido':r['eligible'],**{x['name']:f"{x['wins']}/{x['played']}" for x in r['screen']['rivals']}} for r in stage['rows']],hide_index=True,width='stretch')
-            st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09242.json','application/json',key='builder_confirm_export',on_click='ignore')
+            st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09243.json','application/json',key='builder_confirm_export',on_click='ignore')
             st.caption(report['note']+' A seleção considera primeiro o objetivo estratégico, depois o confronto prioritário e a taxa geral.')
 
+    from sequence_ui import render_sequence
+    render_sequence(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
     from synergy_ui import render_synergy
     render_synergy(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,presets=presets,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
     updated_memory=st.session_state['builder_memory']
-    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09242.json','application/json',key='builder_memory_latest_download',on_click='ignore')
+    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_latest_download',on_click='ignore')
     st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
 
     render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],

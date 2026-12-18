@@ -66,13 +66,13 @@ def render_synergy(*,archive,draft,energy,focus,core,get_gameplay,policies,by_id
                 st.session_state['synergy_paused']=run_key;st.info('Etapa pausada. Continue sem alterar parâmetros.')
             except Exception as exc:st.error(f'Experimento não concluído: {exc}')
         if st.session_state.get('synergy_paused')==run_key:
-            c=st.session_state['synergy_cache'];st.download_button('Baixar checkpoint de sinergias',export_checkpoint('synergy',c[0],c[1]),'checkpoint_sinergias_v09242.json','application/json',key='synergy_ckpt',on_click='ignore')
+            c=st.session_state['synergy_cache'];st.download_button('Baixar checkpoint de sinergias',export_checkpoint('synergy',c[0],c[1]),'checkpoint_sinergias_v09243.json','application/json',key='synergy_ckpt',on_click='ignore')
         result=st.session_state.get('synergy_result')
         if result and result[0]==run_key:
             report=result[1]
             st.dataframe([{'Lista':x['arm'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(100*x['comparison']['delta'],2) if x['comparison'] else 0,'Intervalo p.p.':f'{100*x["comparison"]["lower"]:.1f} a {100*x["comparison"]["upper"]:.1f}' if x['comparison'] else '—','Foco % ataques':round(100*(x['focus']['attack_share'] or 0),1),'Objetivo':x['eligible'],'Aprovada':x['approved']} for x in report['rows']],hide_index=True,width='stretch')
             if report['interaction'] is not None:st.metric('Contraste de interação exploratório',f'{100*report["interaction"]:+.2f} p.p.')
             st.caption(report['note'])
-            st.download_button('Baixar relatório de sinergias',json.dumps(report,ensure_ascii=False),'sinergias_v09242.json','application/json',key='synergy_report',on_click='ignore')
+            st.download_button('Baixar relatório de sinergias',json.dumps(report,ensure_ascii=False),'sinergias_v09243.json','application/json',key='synergy_report',on_click='ignore')
             for x in report['rows']:
                 st.download_button(f'Baixar lista {x["arm"]}',json.dumps(dict(name=x['arm'],cards=x['cards'],energy_types=list(energy)),ensure_ascii=False),f'sinergia_{x["arm"]}.json','application/json',key='synergy_deck_'+x['arm'],on_click='ignore')

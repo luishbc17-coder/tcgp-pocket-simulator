@@ -11,12 +11,18 @@ def entry(name, profile=None, model=None):
 
 
 def policy_id(e):
-    return sha256(json.dumps([e['profile'],e['model']],sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
+    parts=[e['profile'],e['model']]
+    if e.get('planner'):parts.append(e['planner'])
+    return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
 def make_agent(line,e):
     if e['profile'] is None:return StrategicAgentV097(line)
     p=Profile(**e['profile'])
+    if e.get('planner'):
+        from sequence_pilot import SequencePilot,PLANNER_SCHEMA
+        if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        return SequencePilot(line,p,e['model'])
     if e['model'] is None:return TrainingPilot(line,p,record=False)
     from action_explore import ExplorationPilot
     cls=ExplorationPilot if e['model'].get('active_exploration') else ActionPilot

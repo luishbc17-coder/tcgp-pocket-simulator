@@ -1,0 +1,38 @@
+"""Compare frozen pilot policies on exactly one deck with a fixed opponent.
+Each policy has a distinct cache identity; no automatic model promotion.
+"""
+from time import monotonic
+from deck_lab import _indexes,_compiler,_structure,_energy_tuple,_compatible_reference,evolution_line_map,_check_trials
+from deck_search import SearchRunner,SearchPaused
+from deck_pilot import describe,versus
+from deck_memory import clean
+from deck_objectives import focus_summary,objective_eligible,OBJECTIVES
+from evolution_statistics import compare
+
+
+def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_policy=None,seed=310000041,games=64,workers=2,state=None,seconds=None,progress=None,objective='protagonist'):
+    if games not in (32,64,128,256,512) or not 2<=len(policies)<=4 or objective not in OBJECTIVES:raise ValueError('Configuração inválida')
+    if len({describe(p)['id'] for p in policies})!=len(policies):raise ValueError('Escolha políticas distintas')
+    _check_trials(games,seed);catalog,raw=_indexes(core,gameplay);get=_compiler(catalog,raw);line=evolution_line_map(list(raw.values()));energy=_energy_tuple(energy)
+    if not all(get(k)[0] for k in cards) or not _structure(cards,energy,get,line,fixed) or any(k not in cards for k in focus):raise ValueError('Lista incompatível')
+    rivals=[]
+    for r in opponents:
+        c=_compatible_reference(r,get)
+        if c:rivals.append((str(r['name']),c,_energy_tuple(r['energy_types'])))
+    if not rivals:raise ValueError('Sem adversários compatíveis')
+    state={} if state is None else state;rows=[];records=[];new=0;reused=0;start=monotonic()
+    for i,policy in enumerate(policies):
+        actual=versus(policy,rival_policy)
+        with SearchRunner(energy,rivals,line,get,tuple(focus),actual,workers=workers,state=state,paired=True) as run:
+            # Use exactly the same cache key on resume. A series is atomic;
+            # stage deadline is checked between series, not mid-game.
+            key=(run.namespace,tuple(sorted(cards.items())),seed,games)
+            if seconds is not None and new and monotonic()-start>=seconds and key not in run.cache:raise SearchPaused('Continue a comparação com os mesmos parâmetros.')
+            if progress:progress(i,len(policies),new,reused)
+            s=run.many([cards],seed,games,'Comparação de pilotagem')[0]
+            if s is None:raise ValueError('Série incompleta: '+str(run.errors[:2]))
+            new+=run.games;reused+=run.reused
+            rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=len(policies)-1) if rows else None))
+            records.append(clean(dict(cards=cards,energy_types=list(energy),focus_ids=list(focus),role=[],plan='comparison',stage='pilot_comparison',seed=seed,policy=describe(actual)['id'],context=run.namespace,wins=s['wins'],games=s['games'],rivals=s['rivals'])))
+    if progress:progress(len(policies),len(policies),new,reused)
+    return dict(kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
