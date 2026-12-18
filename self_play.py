@@ -14,6 +14,7 @@ def policy_id(e):
     parts=[e['profile'],e['model']]
     if e.get('planner'):parts.append(e['planner'])
     if e.get('position'):parts.append(e['position'])
+    if e.get('specialist'):parts.append(e['specialist'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -23,6 +24,9 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('specialist'):
+            from archetype_policy import SpecialistPilot
+            return SpecialistPilot(line,p,e['model'],e['specialist'])
         if e.get('position'):
             from value_policy import ValuePilot
             return ValuePilot(line,p,e['model'],e['position'])
