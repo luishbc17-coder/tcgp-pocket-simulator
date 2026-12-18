@@ -32,7 +32,13 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
             s=run.many([cards],seed,games,'Comparação de pilotagem')[0]
             if s is None:raise ValueError('Série incompleta: '+str(run.errors[:2]))
             new+=run.games;reused+=run.reused
-            rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=len(policies)-1) if rows else None))
+            rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=len(policies)-1+int(any(p and p.get("position") for p in policies))) if rows else None))
             records.append(clean(dict(cards=cards,energy_types=list(energy),focus_ids=list(focus),role=[],plan='comparison',stage='pilot_comparison',seed=seed,policy=describe(actual)['id'],context=run.namespace,wins=s['wins'],games=s['games'],rivals=s['rivals'])))
     if progress:progress(len(policies),len(policies),new,reused)
-    return dict(kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
+    from value_policy import NAME
+    screens={r['policy']['name']:r['screen'] for r in rows}
+    paired_value=None
+    if NAME in screens and 'Planejadora · memória importada' in screens:
+        c=compare(screens[NAME],screens['Planejadora · memória importada'],comparisons=len(rows))
+        if c['paired']:paired_value=c
+    return dict(position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
