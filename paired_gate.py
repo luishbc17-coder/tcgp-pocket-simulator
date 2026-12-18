@@ -22,11 +22,18 @@ def paired_report(rows, *, min_pairs=100, max_regression=0.03, min_gain=0.03):
     Confidence intervals use a normal approximation on paired differences
     and are descriptive, not a substitute for a preregistered holdout.
     """
-    if not 0 <= max_regression <= 1 or not 0 <= min_gain <= 1:
+    if type(min_pairs) is not int or min_pairs < 2:
+        raise ValueError("min_pairs must be an integer >= 2")
+    if (type(max_regression) not in (float, int) or type(min_gain) not in (float, int)
+            or not 0 <= max_regression <= 1 or not 0 <= min_gain <= 1):
         raise ValueError("Invalid thresholds")
     groups = defaultdict(list)
     seen = set()
     for row in rows:
+        if (type(row["matchup"]) is not str or not row["matchup"]
+                or type(row["seed"]) is not int or type(row["side"]) is not int
+                or row["side"] not in (0, 1)):
+            raise ValueError("Invalid matchup, seed or player side")
         key = (row["matchup"], row["seed"], row["side"])
         if key in seen:
             raise ValueError("Duplicate paired game")
