@@ -231,9 +231,11 @@ def run_technical_batch(left: list[Card], right: list[Card],
             for seat, roster in enumerate((a, b)):
                 if hasattr(agents[seat], 'configure_own_deck'):
                     agents[seat].configure_own_deck(roster)
+            openings=tuple(getattr(agent,'select_opening',None) for agent in agents)
+            extra={'opening_selectors':openings} if any(openings) else {}
             battle = AuditedBattle(a, b, ea, eb, seed=round_seed,
                                    force_first=first_side,
-                                   collect_trace=keep_replay and idx == 0)
+                                   collect_trace=keep_replay and idx == 0,**extra)
             if diagnostics is not None:
                 battle.match_observer = MatchObserver(battle, left_side, focus_ids)
             while not battle.finished:
