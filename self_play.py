@@ -20,6 +20,8 @@ def policy_id(e):
     if e.get('fast_draw'):parts.append(e['fast_draw'])
     if e.get('selective'):parts.append(e['selective'])
     if e.get('direct'):parts.append(e['direct'])
+    if e.get('opening'):parts.append(e['opening'])
+    if e.get('win_proof'):parts.append(e['win_proof'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -29,6 +31,14 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('win_proof'):
+            from winning_turn import WinProofPilot,proof_policy
+            if proof_policy({k:v for k,v in e.items() if k!='win_proof'})['win_proof']!=e['win_proof']:raise ValueError('Referência de vitória incompatível')
+            return WinProofPilot(line,p,e['model'])
+        if e.get('opening'):
+            from opening_model import OpeningPilot,opening_policy
+            opening_policy({k:v for k,v in e.items() if k!='opening'},e['opening'])
+            return OpeningPilot(line,p,e['model'],e['opening'])
         if e.get('selective'):
             from selective_search import SelectivePilot
             return SelectivePilot(line,p,e['model'],e['selective'])
