@@ -91,6 +91,27 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                     defaults.append(ref['name'])
                     st.success('Referência anterior disponível para confronto.')
                 else:st.info('A referência anterior é igual a uma pilotagem já disponível.')
+        from monte_carlo import NAME as MC,rollout_policy,MAX_SEARCHES,SAMPLES,HORIZON
+        with st.container(border=True):
+            st.subheader('Planejamento Monte Carlo')
+            st.caption(f'Até {MAX_SEARCHES} buscas por partida, {SAMPLES} cenários pareados por busca e {HORIZON} turnos completos após o ataque atual. Usa hipóteses da memória, sem ler cartas ocultas reais; execução experimental e mais lenta.')
+            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout'))]
+            mc_base=st.selectbox('Referência da busca',mc_bases,key='sequence_mc_base')
+            mc_key=(id(memory),describe(policies[mc_base])['id'])
+            if st.button('Preparar Monte Carlo',disabled=not observations,key='sequence_mc_fit'):
+                try:
+                    with st.spinner('Preparando hipóteses e avaliador…'):
+                        found=st.session_state.get('position_report')
+                        value=found[1] if found and found[0]==id(observations) else evaluate(observations)
+                        st.session_state['position_report']=(id(observations),value)
+                        st.session_state['sequence_mc']=(mc_key,rollout_policy(policies[mc_base],memory,get_gameplay(),value))
+                except Exception as exc:st.warning(f'Monte Carlo não preparado: {exc}')
+            mc=st.session_state.get('sequence_mc')
+            if mc and mc[0]==mc_key:
+                policies[MC]=mc[1]
+                st.metric('Listas hipotéticas compatíveis com o catálogo',len(mc[1]['rollout']['pool']))
+                defaults=[mc_base,MC]+[k for k in defaults if k not in (mc_base,MC)][:2]
+                st.caption('Compare com a referência selecionada para medir apenas a contribuição da busca.')
         selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+digest(sorted(policies))[:12])
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
@@ -121,6 +142,17 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            if report.get('rollout_comparison'):
+                c=report['rollout_comparison']
+                st.subheader('Monte Carlo × '+c['reference'])
+                u,v,w=st.columns(3)
+                u.metric('Vitórias ganhas',c['improved_pairs'])
+                v.metric('Vitórias perdidas',c['worsened_pairs'])
+                w.metric('Diferença',f"{100*c['delta']:+.2f} p.p.")
+                st.caption(f"Intervalo aproximado de {100*c['lower']:+.2f} a {100*c['upper']:+.2f} p.p. Nenhuma promoção automática.")
+                mc_row=next(x for x in report['rows'] if x['policy']['name']==MC)
+                st.dataframe([{'Métrica':label,'Total':count(mc_row,k)} for k,label in {
+                    'rollout_searches':'Buscas','rollout_pairs':'Cenários pareados','rollout_energy_changes':'Mudanças de energia','rollout_retreat_changes':'Mudanças de recuo','rollout_no_hypothesis':'Sem lista compatível','rollout_invalid':'Cenário inválido'}.items()],hide_index=True)
             if report.get('specialist_comparison'):
                 c=report['specialist_comparison']
                 st.subheader('Especialista × Planejadora')
