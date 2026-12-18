@@ -95,7 +95,7 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
         with st.container(border=True):
             st.subheader('Planejamento Monte Carlo')
             st.caption(f'Até {MAX_SEARCHES} buscas por partida, {SAMPLES} cenários pareados por busca e {HORIZON} turnos completos após o ataque atual. Usa hipóteses da memória, sem ler cartas ocultas reais; execução experimental e mais lenta.')
-            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw'))]
+            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw','selective','direct'))]
             mc_base=st.selectbox('Referência da busca',mc_bases,key='sequence_mc_base')
             mc_key=(id(memory),describe(policies[mc_base])['id'])
             if st.button('Preparar Monte Carlo',disabled=not observations,key='sequence_mc_fit'):
@@ -134,6 +134,32 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                 defaults=[combo_base,COMBO,FAST_NAME]+[k for k in defaults if k not in (combo_base,COMBO,FAST_NAME)][:1]
                 st.metric('Listas hipotéticas',len(combo[1]['combo']['pool']))
                 st.caption('Experimento separado. Compare com a referência congelada para medir somente a contribuição desta busca.')
+        from selective_search import NAME as SELECTIVE,DIRECT_NAME,selective_policy,direct_policy
+        with st.container(border=True):
+            st.subheader('Aprendizado de decisões combinadas')
+            st.caption('Carregue um modelo calibrado em partidas contrafactuais verificadas. A busca seletiva usa o escore para decidir se vale simular. A decisão aprendida é a ablação sem rollouts.')
+            gate_file=st.file_uploader('Aprendizado seletivo (JSON)',type=['json'],key='sequence_gate_upload')
+            if gate_file is not None:
+                try:
+                    if len(gate_file.getvalue())>20_000_000:raise ValueError('Arquivo muito grande')
+                    uploaded=json.loads(gate_file.getvalue())
+                    gate=uploaded.get('gate',uploaded)
+                    if gate.get('reference_id')!=describe(policies[combo_base])['id']:
+                        st.warning('Selecione a mesma Planejadora congelada utilizada na coleta (referência '+str(gate.get('reference_id','—'))+').')
+                    else:
+                        policies[DIRECT_NAME]=direct_policy(policies[combo_base],gate)
+                        st.caption(f"{gate['train']} casos de ajuste · {gate['calibration']} de calibração. Nenhuma promoção automática.")
+                        if st.button('Preparar busca seletiva',disabled=not observations,key='sequence_selective_fit'):
+                            with st.spinner('Preparando cenários…'):
+                                found=st.session_state.get('position_report')
+                                value=found[1] if found and found[0]==id(observations) else evaluate(observations)
+                                st.session_state['sequence_selective']=(combo_key,digest(gate),selective_policy(policies[combo_base],memory,get_gameplay(),value,gate))
+                        fitted_gate=st.session_state.get('sequence_selective')
+                        if fitted_gate and fitted_gate[:2]==(combo_key,digest(gate)):
+                            policies[SELECTIVE]=fitted_gate[2]
+                            defaults=[FAST_NAME,DIRECT_NAME,SELECTIVE,combo_base]
+                        else:defaults=[FAST_NAME,DIRECT_NAME,combo_base]
+                except Exception as exc:st.warning(f'Modelo não preparado: {exc}')
         selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+digest(sorted(policies))[:12])
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
@@ -164,6 +190,15 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            for name,c in report.get('selective_comparison',{}).items():
+                st.subheader(name+' × '+c['reference'])
+                a,b,d=st.columns(3)
+                a.metric('Vitórias ganhas',c['improved_pairs'])
+                b.metric('Vitórias perdidas',c['worsened_pairs'])
+                d.metric('Diferença',f"{100*c['delta']:+.2f} p.p.")
+                row=next(x for x in report['rows'] if x['policy']['name']==name)
+                st.caption(f"Intervalo aproximado de {100*c['lower']:+.2f} a {100*c['upper']:+.2f} p.p.")
+                st.dataframe([{'Métrica':label,'Total':count(row,key)} for key,label in {'selective_skipped':'Buscas evitadas','selective_searches':'Buscas realizadas','selective_pairs':'Cenários pareados','selective_changes':'Intervenções confirmadas','selective_invalid':'Falhas na busca','direct_changes':'Intervenções diretas'}.items() if count(row,key)],hide_index=True)
             if report.get('fast_comparison'):
                 c=report['fast_comparison']
                 st.subheader('Evolução rápida × '+c['reference'])
