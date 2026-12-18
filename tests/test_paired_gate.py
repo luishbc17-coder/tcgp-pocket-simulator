@@ -60,5 +60,28 @@ class PairedGateTests(unittest.TestCase):
         self.assertFalse(paired_report(losses)["accepted"])
         self.assertIn("A", paired_report(losses)["regression_risks"])
 
+
+    def test_reject_one_sided_evaluation(self):
+        rows = [dict(matchup="A", seed=i, side=0,
+                     baseline=0, candidate=1) for i in range(120)]
+        report = paired_report(rows)
+        self.assertFalse(report["accepted"])
+        self.assertFalse(report["balanced_sides"])
+
+    def test_reject_uneven_sides(self):
+        rows = [dict(matchup="A", seed=i, side=0 if i < 90 else 1,
+                     baseline=0, candidate=1) for i in range(120)]
+        self.assertFalse(paired_report(rows)["balanced_sides"])
+
+    def test_adjust_for_multiple_matchups(self):
+        rows = [dict(matchup=m, seed=i, side=i % 2,
+                     baseline=i % 3 == 0, candidate=i % 3 != 0)
+                for m in ("A", "B", "C", "D") for i in range(120)]
+        report = paired_report(rows)
+        self.assertTrue(report["balanced_sides"])
+        self.assertEqual(len(report["matchups"]), 4)
+        self.assertLessEqual(report["matchups"]["A"]["ci_low"],
+                             report["overall"]["ci_low"])
+
 if __name__ == "__main__":
     unittest.main()
