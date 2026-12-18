@@ -20,6 +20,8 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
         c=_compatible_reference(r,get)
         if c:rivals.append((str(r['name']),c,_energy_tuple(r['energy_types'])))
     if not rivals:raise ValueError('Sem adversários compatíveis')
+    # Account for every additional comparison to the fixed planning reference.
+    comparison_count=len(policies)-1+sum(any(p and p.get(flag) for p in policies) for flag in ('position','specialist'))
     state={} if state is None else state;rows=[];records=[];new=0;reused=0;start=monotonic()
     for i,policy in enumerate(policies):
         actual=versus(policy,rival_policy)
@@ -32,13 +34,18 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
             s=run.many([cards],seed,games,'Comparação de pilotagem')[0]
             if s is None:raise ValueError('Série incompleta: '+str(run.errors[:2]))
             new+=run.games;reused+=run.reused
-            rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=len(policies)-1+int(any(p and p.get("position") for p in policies))) if rows else None))
+            rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=comparison_count) if rows else None))
             records.append(clean(dict(cards=cards,energy_types=list(energy),focus_ids=list(focus),role=[],plan='comparison',stage='pilot_comparison',seed=seed,policy=describe(actual)['id'],context=run.namespace,wins=s['wins'],games=s['games'],rivals=s['rivals'])))
     if progress:progress(len(policies),len(policies),new,reused)
     from value_policy import NAME
+    from archetype_policy import NAME as EXPERT
     screens={r['policy']['name']:r['screen'] for r in rows}
     paired_value=None
     if NAME in screens and 'Planejadora · memória importada' in screens:
-        c=compare(screens[NAME],screens['Planejadora · memória importada'],comparisons=len(rows))
+        c=compare(screens[NAME],screens['Planejadora · memória importada'],comparisons=comparison_count)
         if c['paired']:paired_value=c
-    return dict(position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
+    paired_expert=None
+    if EXPERT in screens and 'Planejadora · memória importada' in screens:
+        c=compare(screens[EXPERT],screens['Planejadora · memória importada'],comparisons=comparison_count)
+        if c['paired']:paired_expert=c
+    return dict(specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
