@@ -26,7 +26,29 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             return f'{mons or "Lista"} · {r["wins"]}/{r["games"]} histórico · {k[:6]}'
         chosen=st.selectbox('Deck fixo para comparação de pilotagem',keys,format_func=label,key='sequence_base_'+digest(sorted(keys))[:10]);cards=by[chosen]['cards']
         defaults=['Estratégica original','Adaptativa · memória importada','Planejadora · memória importada']
-        selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies')
+        from value_policy import NAME,position_policy
+        from position_value import evaluate
+        memory=st.session_state.get('action_memory') or {}
+        observations=memory.get('situations',[])
+        policies=dict(policies)
+        st.subheader('Avaliador de posições')
+        st.caption('A quarta pilotagem usa o tabuleiro para revisar energia, recuo e cura. Fica disponível somente nesta comparação.')
+        if st.button('Preparar IA Posicional',disabled=not observations,key='sequence_position_fit'):
+            try:
+                with st.spinner('Treinando e validando por deck…'):
+                    st.session_state['position_report']=(id(observations),evaluate(observations))
+            except ValueError as exc:
+                st.warning(str(exc))
+        fitted=st.session_state.get('position_report')
+        if fitted and fitted[0]==id(observations):
+            try:
+                report=fitted[1]
+                policies[NAME]=position_policy(policies[defaults[2]],report)
+                defaults.append(NAME)
+                st.caption(f"Erro de Brier de {report['brier']:.4f} contra {report['baseline']:.4f} da referência. Menor é melhor. A comparação pode incluir decks já vistos.")
+            except ValueError as exc:
+                st.warning(str(exc))
+        selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+str(len(defaults)))
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
         seed=int(st.number_input('Semente da comparação de pilotagem',min_value=0,max_value=2_000_000_000,value=310000041,step=1,key='sequence_seed'))
@@ -50,12 +72,26 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             except SearchPaused:st.session_state['sequence_paused']=spec;st.info('Etapa pausada. Continue sem alterar parâmetros.')
             except Exception as exc:st.error(f'Comparação não concluída: {exc}')
         if st.session_state.get('sequence_paused')==spec:
-            c=st.session_state['sequence_cache'];st.download_button('Baixar checkpoint da comparação',export_checkpoint('sequence',c[0],c[1]),'checkpoint_pilotagem_v09244.json','application/json',key='sequence_ckpt',on_click='ignore')
+            c=st.session_state['sequence_cache'];st.download_button('Baixar checkpoint da comparação',export_checkpoint('sequence',c[0],c[1]),'checkpoint_pilotagem_v0100.json','application/json',key='sequence_ckpt',on_click='ignore')
         result=st.session_state.get('sequence_result')
         if result and result[0]==spec:
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            if report.get('position_comparison'):
+                c=report['position_comparison']
+                st.subheader('Posicional × Planejadora')
+                a,b,d=st.columns(3)
+                a.metric('Saldo de vitórias',f"{c['improved_pairs']-c['worsened_pairs']:+d}")
+                b.metric('Vitórias ganhas',c['improved_pairs'])
+                d.metric('Vitórias perdidas',c['worsened_pairs'])
+                st.caption(f"Diferença de {100*c['delta']:+.2f} p.p. · intervalo aproximado de {100*c['lower']:+.2f} a {100*c['upper']:+.2f} p.p.")
+                if c['lower']<=0<=c['upper']:st.info('O intervalo inclui zero. Ainda não há evidência de superioridade.')
+                screens={x['policy']['name']:x['screen']['rivals'] for x in report['rows']}
+                breakdown=[]
+                for old,new in zip(screens['Planejadora · memória importada'],screens[NAME]):
+                    breakdown.append({'Adversário':old['name'],'Partidas por IA':old['played'],'Planejadora':old['wins'],'Posicional':new['wins'],'Saldo':new['wins']-old['wins']})
+                st.dataframe(breakdown,hide_index=True)
             changes=[{'IA':r['policy']['name'],'Vitórias ganhas':r['comparison']['improved_pairs'],'Vitórias perdidas':r['comparison']['worsened_pairs']} for r in report['rows'][1:] if r['comparison']['paired']]
             if changes:
                 st.caption('Mudanças de resultado em relação à primeira IA, com as mesmas sementes.')
@@ -63,6 +99,9 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             st.caption('Cada busca de recuo ou cura avalia várias opções e executa no máximo uma. Finalizações por habilidade são contadas separadamente.')
             for row in report['rows']:
                 if row['policy'].get('planner'):
+                    st.write(row['policy']['name'])
                     labels={'sequence_searches':'Buscas','sequence_committed':'Executadas','sequence_skip_stay':'Manter ativo','sequence_skip_guard':'Proteção','sequence_skip_margin':'Ganho insuficiente','sequence_skip_empty':'Sem opções','sequence_skip_no_reference':'Sem referência','sequence_skip_invalid':'Prévia inválida','ability_finishes':'Vitórias por habilidade planejada'}
+                    if row['policy']['name']==NAME:
+                        labels.update(position_energy_checks='Comparações de energia',position_energy_changes='Mudanças de alvo',position_funded_guard='Ativo já abastecido',position_sequences='Buscas com avaliação',position_reranked='Mudanças de classificação')
                     st.dataframe([{'Decisão':label,'Total':count(row,key)} for key,label in labels.items()],hide_index=True)
-            st.caption(report['note']);st.download_button('Baixar relatório de pilotagem',json.dumps(report,ensure_ascii=False),'comparacao_pilotagem_v09244.json','application/json',key='sequence_report',on_click='ignore')
+            st.caption(report['note']);st.download_button('Baixar relatório de pilotagem',json.dumps(report,ensure_ascii=False),'comparacao_pilotagem_v0100.json','application/json',key='sequence_report',on_click='ignore')
