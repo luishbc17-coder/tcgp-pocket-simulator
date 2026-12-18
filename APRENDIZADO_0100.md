@@ -38,3 +38,38 @@ Cada linha usa 256 partidas por IA contra cada um de três rivais, na ordem Mega
 | Mega Altaria/Greninja | 341/768 | 336/768 | 2 / 7 | −0,65 p.p. [−2,19 a +0,90] |
 
 Sementes novas, com arquétipos presentes na memória. Os resultados não demonstram superioridade nem equivalência. O teste não mede a taxa de vitórias no jogo oficial.
+
+## Especialistas por arquétipo
+
+A família é identificada usando os IDs dos Pokémon evoluídos ou que valem pelo menos dois pontos, mais o conjunto de energias da própria lista. Se a lista não tiver esses Pokémon, usa o conjunto dos Pokémon. Alterações de Treinadores não mudam a família. Esse critério pode agrupar listas que exigem estratégias diferentes, de modo que a confirmação em partidas continua indispensável.
+
+O modelo local parte do modelo geral, regularizado em direção a ele. Um grupo por partida recebe peso controlado pelo efeito da intervenção e pela quantidade de continuações. A reserva de calibração usa as mesmas sementes segregadas do modelo adaptativo. Exige ao menos 40 partidas para ajuste local e 25 para calibração com suporte; compara a precisão nas mesmas decisões e a evidência de intervenções com a geral. Isso é seleção exploratória de modelos, não prova de ganho em jogos completos. Famílias e decisões sem suporte usam os pesos gerais. A Especialista ainda está restrita à comparação de pilotagens e não é promovida automaticamente.
+
+No Montador, abra o comparador de pilotagens e clique em **Treinar Especialistas** após importar a memória. O diagnóstico lista as famílias e os módulos calibrados. Em **Comparar com uma memória anterior**, importe a memória utilizada antes da coleta para manter uma referência congelada. Essa opção permite testar a regressão do modelo geral após novos rótulos. A interface carrega somente os pesos ajustados da referência na sessão adicional.
+
+### Coleta de evidência
+
+O utilitário expert_collect.py usa o motor e o coletor contrafactual auditados. Exemplo de execução fora do Streamlit.
+
+    python expert_collect.py --memory memoria.json.gz --gameplay cards.gameplay.min.json --roster listas.json --seed 910000000 --cases 192 --workers 2 --output memoria_incrementada.json.gz
+
+O JSON de listas tem as chaves decks e rivals, cada uma com listas de objetos com name, cards (ID para quantidade) e energy_types. Cada caso avalia até duas alternativas em quatro continuações; as sementes são reservadas mesmo quando a decisão não gera rótulo útil. O arquivo de saída mantém as observações e acrescenta somente preferências verificadas. Use uma semente nova, sem sobreposição à memória. O limite é 100 mil partidas por execução.
+
+Em duas coletas locais, com 192 e 512 casos por lista, simulei 23.208 partidas em Glaceon/Suicune, Mega Altaria/Greninja, Mega Charizard Y/Entei e Mega Lucario/Lucario contra Hydreigon/Mega Absol, Mega Blaziken/Greninja e Mega Greninja/Suicune. Foram 2.196 casos verificados, 620 sem escolha elegível, zero erros reportados e 877 rótulos úteis novos. A memória passou de 1.516 para 2.393 rótulos, preservando as 100 mil posições. Nenhuma memória privada foi publicada no GitHub.
+
+A calibração selecionou energia e recuo para a família Mega Lucario/Lucario e recuo para Mega Altaria/Greninja. Não selecionou outros módulos.
+
+### Avaliação das novas políticas
+
+A confirmação usou sementes 950000000 + 100000 por deck e três rivais fora da coleta nova (Giratina/Dragonair, Pikachu/Pawmot e Hoopa/Greninja). Na função de benchmark, soma-se 100000 ao bloco de sementes e 1000 por rival. São partidas independentes do ajuste, mas os decks podem ter aparecido na memória histórica.
+
+| Deck | Planejadora original | Planejadora com novos rótulos | Especialista |
+|---|---:|---:|---:|
+| Glaceon / Suicune | 310/768 | 308/768 | 308/768 |
+| Mega Altaria / Greninja | 284/768 | 282/768 | 284/768 |
+| Mega Charizard Y / Entei | 399/768 | 382/768 | 382/768 |
+| Mega Lucario / Lucario | 440/768 | 441/768 | 442/768 |
+| Mega Sceptile / Greninja | não avaliada | 239/384 | 239/384 |
+| Mega Lucario / Lycanroc | não avaliada | 221/384 | 221/384 |
+
+Total 10.752 partidas. Os intervalos de confirmação da Especialista contra a Planejadora com novos rótulos incluem zero em todas as listas. As duas listas fora das famílias calibradas reproduziram exatamente os resultados gerais. No conjunto de quatro listas, o aprendizado geral caiu de 1.433 para 1.413 vitórias, e a Especialista chegou a 1.416. Isso mostra que adicionar rótulos e aumentar a cobertura não garantem ganho de jogo. A candidata continua experimental; antes de substituir a referência, é necessário melhorar a qualidade de ações e validar com novas sementes e listas.
