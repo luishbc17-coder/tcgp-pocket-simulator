@@ -95,7 +95,7 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
         with st.container(border=True):
             st.subheader('Planejamento Monte Carlo')
             st.caption(f'Até {MAX_SEARCHES} buscas por partida, {SAMPLES} cenários pareados por busca e {HORIZON} turnos completos após o ataque atual. Usa hipóteses da memória, sem ler cartas ocultas reais; execução experimental e mais lenta.')
-            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw','selective','direct'))]
+            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw','selective','direct','opening','win_proof'))]
             mc_base=st.selectbox('Referência da busca',mc_bases,key='sequence_mc_base')
             mc_key=(id(memory),describe(policies[mc_base])['id'])
             if st.button('Preparar Monte Carlo',disabled=not observations,key='sequence_mc_fit'):
@@ -160,6 +160,22 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                             defaults=[FAST_NAME,DIRECT_NAME,SELECTIVE,combo_base]
                         else:defaults=[FAST_NAME,DIRECT_NAME,combo_base]
                 except Exception as exc:st.warning(f'Modelo não preparado: {exc}')
+        from opening_model import NAME as OPENING,opening_policy
+        from winning_turn import NAME as PROOF,proof_policy
+        with st.container(border=True):
+            st.subheader('Abertura e finalização')
+            st.caption('Escolha do Ativo inicial treinada em partidas completas; busca de vitória determinística usando apenas o tabuleiro e a mão conhecidos.')
+            policies[PROOF]=proof_policy(policies[combo_base])
+            opened=st.file_uploader('Aprendizado de abertura (JSON)',type=['json'],key='sequence_opening_upload')
+            if opened is not None:
+                try:
+                    if len(opened.getvalue())>20_000_000:raise ValueError('Arquivo muito grande')
+                    loaded=json.loads(opened.getvalue())
+                    model=loaded.get('opening',loaded)
+                    policies[OPENING]=opening_policy(policies[combo_base],model)
+                    st.caption(f"{model['train']} casos de ajuste · {model['calibration']} de calibração. Avalie antes de promover.")
+                    defaults=[FAST_NAME,OPENING,PROOF,combo_base]
+                except Exception as exc:st.warning(f'Abertura não preparada: {exc}')
         selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+digest(sorted(policies))[:12])
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
@@ -190,6 +206,10 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            for name,c in report.get('opening_finish_comparison',{}).items():
+                row=next(x for x in report['rows'] if x['policy']['name']==name)
+                st.write(f"**{name} × {c['reference']}**: {c['delta']*100:+.2f} p.p. (IC {c['lower']*100:+.2f} a {c['upper']*100:+.2f})")
+                st.caption(f"Aberturas alternativas: {count(row,'opening_changes')} · vitórias comprovadas: {count(row,'win_proofs')} · preparações: {count(row,'win_proof_preparations')}")
             for name,c in report.get('selective_comparison',{}).items():
                 st.subheader(name+' × '+c['reference'])
                 a,b,d=st.columns(3)
