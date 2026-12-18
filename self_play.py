@@ -18,6 +18,8 @@ def policy_id(e):
     if e.get('rollout'):parts.append(e['rollout'])
     if e.get('combo'):parts.append(e['combo'])
     if e.get('fast_draw'):parts.append(e['fast_draw'])
+    if e.get('selective'):parts.append(e['selective'])
+    if e.get('direct'):parts.append(e['direct'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -27,6 +29,12 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('selective'):
+            from selective_search import SelectivePilot
+            return SelectivePilot(line,p,e['model'],e['selective'])
+        if e.get('direct'):
+            from selective_search import DirectPilot
+            return DirectPilot(line,p,e['model'],e['direct'])
         if e.get('fast_draw'):
             from turn_combo import FastDrawPilot
             if e['fast_draw'].get('schema')!=1:raise ValueError('Evolução rápida incompatível')
