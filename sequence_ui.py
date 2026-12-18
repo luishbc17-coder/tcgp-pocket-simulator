@@ -48,7 +48,50 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                 st.caption(f"Erro de Brier de {report['brier']:.4f} contra {report['baseline']:.4f} da referência. Menor é melhor. A comparação pode incluir decks já vistos.")
             except ValueError as exc:
                 st.warning(str(exc))
-        selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+str(len(defaults)))
+        from archetype_policy import NAME as EXPERT,fit_specialists,specialist_policy
+        with st.container(border=True):
+            st.subheader('Aprendizado por arquétipo')
+            st.caption('A Especialista usa a composição conhecida do próprio deck e calibra cada tipo de decisão com sementes separadas. Sem evidência suficiente, mantém a Planejadora.')
+            if st.button('Treinar Especialistas',disabled=not memory.get('action_labels'),key='sequence_expert_fit'):
+                try:
+                    with st.spinner('Ajustando os modelos por família…'):
+                        expert_report=fit_specialists(memory,get_gameplay(),policies[defaults[2]])
+                    st.session_state['sequence_expert']=(id(memory),describe(policies[defaults[2]])['id'],expert_report)
+                except Exception as exc:st.warning(f'Treino não concluído: {exc}')
+            fitted_expert=st.session_state.get('sequence_expert')
+            if fitted_expert and fitted_expert[:2]==(id(memory),describe(policies[defaults[2]])['id']):
+                expert_report=fitted_expert[2]
+                cols=st.columns(2)
+                cols[0].metric('Famílias calibradas',len(expert_report['families']))
+                cols[1].metric('Módulos calibrados',sum(map(len,expert_report['families'].values())))
+                st.dataframe([{'Família':' / '.join(r['names']),'Decisão':r['decision'],'Ajuste':r['train_games'],'Calibração':r['calibration_games'],'Uso':r['reason']} for r in expert_report['report']],hide_index=True)
+                st.download_button('Exportar diagnóstico por arquétipo',json.dumps(expert_report,ensure_ascii=False),'especialistas_v0100.json','application/json',on_click='ignore')
+                if expert_report['families']:
+                    policies[EXPERT]=specialist_policy(policies[defaults[2]],expert_report)
+                    defaults=[k for k in defaults if k!='Adaptativa · memória importada']+[EXPERT]
+                else:st.info('Nenhum módulo passou pelos critérios nesta rodada. A Planejadora continua sendo a referência.')
+        with st.expander('Comparar com uma memória anterior'):
+            st.caption('Importe a memória usada antes do novo treino para manter uma referência congelada. Só o modelo ajustado fica na sessão adicional.')
+            ref_upload=st.file_uploader('Memória anterior de IA (JSON ou GZ)',type=['json','gz'],key='sequence_old_memory')
+            if st.button('Preparar referência anterior',disabled=ref_upload is None,key='sequence_old_prepare'):
+                try:
+                    from action_lab import read_memory
+                    from training_memory import read_json
+                    from deck_pilot import from_memory,planner_from_adaptive
+                    with st.spinner('Ajustando a referência anterior…'):
+                        ref=planner_from_adaptive(from_memory(read_memory(read_json(ref_upload.getvalue()))))
+                    st.session_state['sequence_old_policy']=dict(ref,name='Planejadora · memória anterior')
+                except Exception as exc:st.warning(f'Referência não carregada: {exc}')
+            ref=st.session_state.get('sequence_old_policy')
+            if ref:
+                if describe(ref)['id'] not in {describe(p)['id'] for p in policies.values()}:
+                    policies[ref['name']]=ref
+                    defaults=[k for k in defaults if k!='Adaptativa · memória importada']
+                    if len(defaults)>=4:defaults=[k for k in defaults if k!='Estratégica original']
+                    defaults.append(ref['name'])
+                    st.success('Referência anterior disponível para confronto.')
+                else:st.info('A referência anterior é igual a uma pilotagem já disponível.')
+        selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+digest(sorted(policies))[:12])
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
         seed=int(st.number_input('Semente da comparação de pilotagem',min_value=0,max_value=2_000_000_000,value=310000041,step=1,key='sequence_seed'))
@@ -78,6 +121,16 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            if report.get('specialist_comparison'):
+                c=report['specialist_comparison']
+                st.subheader('Especialista × Planejadora')
+                a,b=st.columns(2)
+                a.metric('Vitórias ganhas',c['improved_pairs'])
+                b.metric('Vitórias perdidas',c['worsened_pairs'])
+                st.caption(f"Diferença de {100*c['delta']:+.2f} p.p. · intervalo de {100*c['lower']:+.2f} a {100*c['upper']:+.2f} p.p.")
+                if c['lower']<=0:st.info('Ganho de pilotagem ainda não demonstrado.')
+                expert=next(x for x in report['rows'] if x['policy']['name']==EXPERT)
+                st.write(f"Partidas com especialista: {count(expert,'specialist_games')} · fallback geral: {count(expert,'specialist_fallback_games')}")
             if report.get('position_comparison'):
                 c=report['position_comparison']
                 st.subheader('Posicional × Planejadora')
