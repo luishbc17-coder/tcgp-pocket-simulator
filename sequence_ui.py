@@ -95,7 +95,7 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
         with st.container(border=True):
             st.subheader('Planejamento Monte Carlo')
             st.caption(f'Até {MAX_SEARCHES} buscas por partida, {SAMPLES} cenários pareados por busca e {HORIZON} turnos completos após o ataque atual. Usa hipóteses da memória, sem ler cartas ocultas reais; execução experimental e mais lenta.')
-            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout'))]
+            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw'))]
             mc_base=st.selectbox('Referência da busca',mc_bases,key='sequence_mc_base')
             mc_key=(id(memory),describe(policies[mc_base])['id'])
             if st.button('Preparar Monte Carlo',disabled=not observations,key='sequence_mc_fit'):
@@ -112,6 +112,28 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                 st.metric('Listas hipotéticas compatíveis com o catálogo',len(mc[1]['rollout']['pool']))
                 defaults=[mc_base,MC]+[k for k in defaults if k not in (mc_base,MC)][:2]
                 st.caption('Compare com a referência selecionada para medir apenas a contribuição da busca.')
+        from turn_combo import NAME as COMBO,FAST_NAME,combo_policy,fast_draw_policy
+        with st.container(border=True):
+            st.subheader('Planejamento de turno combinado')
+            st.caption('Compara um Apoiador ou uma sequência de Treinador, energia e recuo com o restante completo do turno. Após compra, permite evoluções e habilidades recém-disponíveis. Seis cenários, até duas buscas por partida.')
+            combo_base=st.selectbox('Referência do turno combinado',mc_bases,key='sequence_combo_base')
+            combo_key=(id(memory),describe(policies[combo_base])['id'])
+            policies[FAST_NAME]=fast_draw_policy(policies[combo_base])
+            st.caption('Evolução rápida também fica disponível como alternativa leve: antecipa a compra apenas se houver evolução alcançável e sem Apoiador concorrente.')
+            if st.button('Preparar Turno Combinado',disabled=not observations,key='sequence_combo_fit'):
+                try:
+                    with st.spinner('Preparando hipóteses e avaliador…'):
+                        found=st.session_state.get('position_report')
+                        value=found[1] if found and found[0]==id(observations) else evaluate(observations)
+                        st.session_state['position_report']=(id(observations),value)
+                        st.session_state['sequence_combo']=(combo_key,combo_policy(policies[combo_base],memory,get_gameplay(),value))
+                except Exception as exc:st.warning(f'Turno combinado não preparado: {exc}')
+            combo=st.session_state.get('sequence_combo')
+            if combo and combo[0]==combo_key:
+                policies[COMBO]=combo[1]
+                defaults=[combo_base,COMBO,FAST_NAME]+[k for k in defaults if k not in (combo_base,COMBO,FAST_NAME)][:1]
+                st.metric('Listas hipotéticas',len(combo[1]['combo']['pool']))
+                st.caption('Experimento separado. Compare com a referência congelada para medir somente a contribuição desta busca.')
         selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+digest(sorted(policies))[:12])
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
@@ -142,6 +164,26 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            if report.get('fast_comparison'):
+                c=report['fast_comparison']
+                st.subheader('Evolução rápida × '+c['reference'])
+                a,b,d=st.columns(3)
+                a.metric('Vitórias ganhas',c['improved_pairs'])
+                b.metric('Vitórias perdidas',c['worsened_pairs'])
+                d.metric('Diferença',f"{100*c['delta']:+.2f} p.p.")
+                row=next(x for x in report['rows'] if x['policy']['name']==FAST_NAME)
+                st.caption(f"Intervalo aproximado de {100*c['lower']:+.2f} a {100*c['upper']:+.2f} p.p. · {count(row,'fast_draw')} compras antecipadas.")
+            if report.get('combo_comparison'):
+                c=report['combo_comparison']
+                st.subheader('Turno combinado × '+c['reference'])
+                u,v,w=st.columns(3)
+                u.metric('Vitórias ganhas',c['improved_pairs'])
+                v.metric('Vitórias perdidas',c['worsened_pairs'])
+                w.metric('Diferença',f"{100*c['delta']:+.2f} p.p.")
+                st.caption(f"Intervalo aproximado de {100*c['lower']:+.2f} a {100*c['upper']:+.2f} p.p. Nenhuma promoção automática.")
+                row=next(x for x in report['rows'] if x['policy']['name']==COMBO)
+                st.dataframe([{'Métrica':label,'Total':count(row,k)} for k,label in {
+                    'combo_searches':'Buscas','combo_candidates':'Candidatos','combo_pairs':'Cenários pareados','combo_committed':'Sequências executadas','combo_actions':'Ações executadas','combo_draw':'Compra antecipada','combo_tactical':'Combinações táticas','combo_no_hypothesis':'Sem lista compatível','combo_invalid':'Cenário inválido','combo_invalid_candidate':'Candidato inválido'}.items()],hide_index=True)
             if report.get('rollout_comparison'):
                 c=report['rollout_comparison']
                 st.subheader('Monte Carlo × '+c['reference'])
