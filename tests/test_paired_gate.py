@@ -75,7 +75,7 @@ class PairedGateTests(unittest.TestCase):
 
     def test_adjust_for_multiple_matchups(self):
         rows = [dict(matchup=m, seed=i, side=i % 2,
-                     baseline=i % 3 == 0, candidate=i % 3 != 0)
+                     baseline=int(i % 3 == 0), candidate=int(i % 3 != 0))
                 for m in ("A", "B", "C", "D") for i in range(120)]
         report = paired_report(rows)
         self.assertTrue(report["balanced_sides"])
