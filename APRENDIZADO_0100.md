@@ -215,3 +215,131 @@ da máquina; não representam latência do Streamlit. A busca Combinada
 teve custo cerca de 6,5 vezes superior; a Rápida teve custo aproximadamente
 igual à sua referência. A Rápida é candidata prioritária para testar
 eficiência; não há prova de ganho de 3–5 p.p. no conjunto completo.
+
+
+## Aprendizado de decisões combinadas e busca seletiva
+
+Este estágio treina um modelo novo, separado dos pesos anteriores. A referência
+é Evolução rápida derivada da Planejadora congelada de ID 59095dd79d6ece1d.
+O coletor simula uma partida da referência e seleciona a primeira, segunda
+ou terceira oportunidade elegível, conforme o índice da semente. Para cada
+uma, salva o estado apenas na execução local, repete o restante da partida
+da referência e exige log e resultado idênticos. Em seguida, aplica uma
+alternativa (a melhor combinação tática proposta ou uma compra diferente da
+Evolução rápida) e simula até o final. Cada turno passa pela validação de
+estado. Um jogo fornece no máximo um rótulo. O alvo é +1 se a alternativa
+vence e a referência não, −1 no caso contrário e 0 se o indicador de vitória
+é igual. Empate e derrota contam como não vitória neste alvo.
+
+O modelo de regressão linear com regularização aprende a diferença assinada
+de vitória em 31 características públicas da posição, da alternativa e das
+zonas de cartas. Não usa ID de carta, seed, identidade de cartas adversárias
+ocultas ou estado do RNG. A seleção de limiar usa um bloco separado de
+sementes (hash determinístico de seed, cerca de 1/3 dos casos). Exige ao
+menos 60 casos, 30 pares com resultado de vitória diferente e limite de
+Wilson maior que 0,5 para a fração de mudanças favoráveis. Essa calibração
+é exploratória; não representa probabilidade calibrada de vitória.
+O modelo é congelado durante todas as avaliações.
+
+Duas políticas novas no Montador:
+
+- Decisão aprendida: aceita o candidato quando o escore excede o limiar.
+  Até duas intervenções por partida. Sem rollouts.
+- Busca seletiva: só avalia cenários quando o escore excede o limiar.
+  Referência local é a Evolução rápida; seis hipóteses pareadas, restante
+  completo do turno e dois turnos futuros; mantém o limiar de intervenção
+  do turno combinado. Até duas buscas por partida. A hipótese usa as
+  limitações do modelo de cartas ocultas descritas antes.
+
+Para preparar, importe a memória cumulativa e a referência de IA anterior,
+selecione a Planejadora de ID indicado no arquivo privado
+Aprendizado_Seletivo_v0100.json, e carregue o arquivo no comparador de
+pilotagens. A Decisão aprendida aparece sem simulação adicional; a Busca
+seletiva exige o avaliador de posições e o catálogo. Compare com a
+Evolução rápida congelada da mesma referência. A política e os pesos não
+são instalados automaticamente nem publicados em produção.
+
+A coleta também pode ser reproduzida por selective_collect.py, por exemplo
+com a memória anterior, catálogo de gameplay e JSON de roster contendo
+decks e rivals. Cada objeto de roster contém name, cards (ID para quantidade)
+e energy_types. Use blocos novos de sementes; os resultados não são
+adicionados automaticamente à memória anterior.
+
+    python selective_collect.py --memory memoria_anterior.json.gz --gameplay cards.gameplay.min.json --roster listas.json --seed 1150000000 --cases 256 --workers 4 --output aprendizado_seletivo.json
+
+### Coleta e calibração na beta correta
+
+Seis listas de coleta: Mega Altaria/Greninja, Mega Charizard Y/Entei,
+Mega Lucario/Lucario, Hydreigon/Mega Absol, Mega Blaziken/Greninja,
+Glaceon/Suicune. Quatro rivais: Hoopa/Mega Absol, Suicune/Baxcalibur,
+Pikachu/Pawmot, Hoopa/Greninja. Semente 1150000000, com 10000 por lista
+e 1000 por rival. 256 jogos-fonte por confronto. 12.270 execuções,
+3.063 contraexemplos verificados, 141 alternativas favoráveis e 80
+desfavoráveis. 1.979 casos no ajuste e 1.084 na calibração. Limiar
+0,00870167031898587 selecionou 542 casos da calibração (46 favoráveis,
+17 desfavoráveis, saldo +29).
+
+Validação de decisão isolada com quatro outras listas pilotadas:
+Mega Manectric/Heliolisk, Mega Sceptile/Greninja, Glaceon/Vaporeon,
+Mega Tyranitar/Chingling; rivais Giratina/Dragonair, Mega Greninja/Suicune,
+Hydreigon/Mega Sableye. Semente 1160000000, 128 casos por confronto.
+2.702 execuções e 583 casos verificados. O limiar congelado selecionou
+344, dos quais 23 favoráveis e 7 desfavoráveis. Esse saldo é condicional
+às oportunidades e não é a taxa de vitória da política completa.
+Uma coleta exploratória anterior foi descartada após identificar a
+diferença entre PLANNER_SCHEMA 1 do ZIP antigo e PLANNER_SCHEMA 2 da beta.
+Os números aqui são exclusivamente da beta correta. Nenhum erro foi
+reportado na coleta final, e o arquivo de rótulos permanece privado.
+
+### Confirmação da política completa
+
+Teste final independente com semente 1170000000, 256 partidas por política
+e rival nas quatro listas da validação de decisão isolada (sementes novas).
+Teste adicional com semente 1180000000, 128 partidas por política e rival
+em Butterfree/Mega Sceptile, Mega Mewtwo X/Mega Diancie, Mega Gardevoir/Mega
+Diancie e Pawmot/Miraidon. Rivais Glaceon ex original, Dragonair/Mega
+Rayquaza e Umbreon/Mega Absol. Em cada bloco, acresce 10000 por lista
+pilotada e 1000 por rival. Essas listas não fizeram parte da coleta
+deste modelo; podem ter aparecido na memória histórica. Políticas
+congeladas, adversários com IA estratégica original.
+
+| Deck | Evolução rápida | Busca seletiva | Decisão aprendida |
+|---|---:|---:|---:|
+| Mega Manectric / Heliolisk | 473/768 | 482/768 | 488/768 |
+| Mega Sceptile / Greninja | 468/768 | 480/768 | 491/768 |
+| Glaceon / Vaporeon | 193/768 | 193/768 | 193/768 |
+| Mega Tyranitar / Chingling | 342/768 | 348/768 | 353/768 |
+| Butterfree / Mega Sceptile | 300/384 | 303/384 | 305/384 |
+| Mega Mewtwo X / Mega Diancie | 181/384 | 181/384 | 179/384 |
+| Mega Gardevoir / Mega Diancie | 125/384 | 129/384 | 131/384 |
+| Pawmot / Miraidon | 238/384 | 238/384 | 236/384 |
+| Total | 2320/4608 | 2354/4608 | 2376/4608 |
+
+13.824 partidas completas de avaliação, além de 14.972 execuções da
+coleta e validação isolada (incluindo replays da referência). Busca
+seletiva +0,74 p.p., 39 pares melhorados e 5 piorados; Decisão aprendida
++1,22 p.p., 145 melhorados e 89 piorados. Intervalos aproximados ajustados
+para 18 comparações (duas políticas contra referência × oito listas
+e total): Seletiva [+0,10; +1,37] p.p.; Aprendida [−0,27; +2,67] p.p.
+A melhoria da Seletiva é pequena, porém positiva no agregado deste
+experimento. A Aprendida tem ganho pontual maior, mas ainda inconclusivo
+e apresenta regressões em duas listas. O agregado combina 768 partidas por
+política nas primeiras quatro listas e 384 nas adicionais, ponderadas pela
+quantidade de partidas.
+
+Telemetria: a Seletiva evitou 2.227 buscas pelo limiar, realizou 3.373
+buscas e 20.238 pares de cenários, com 135 intervenções confirmadas.
+A Aprendida executou 3.250 intervenções. Não houve erro de partida ou
+falha de busca reportados nessas séries. Tempos somados localmente:
+62,2 s referência, 259,2 s seletiva, 100,8 s aprendida (aproximadamente
+4,17× e 1,62×, respectivamente; medição paralela sujeita a contenção).
+A Seletiva não está comprovadamente mais eficiente que a Combinada em
+teste diretamente pareado. Ambas continuam experimentais, sem promoção.
+Ainda não atingimos a meta de 3–5 p.p. de ganho consolidado sobre a
+referência congelada. Os próximos alvos são aprender alternativas mais
+variadas, detectar situações de alto risco e obter um preditor barato
+antes de construir o feixe de candidatos.
+
+14 testes automatizados (incluindo quatro novos) aprovados; fluxo de
+importação e preparação de ambas as políticas exercitado com controles
+simulados. A interface Streamlit real continua pendente.
