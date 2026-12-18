@@ -79,7 +79,10 @@ def fit_adaptive(labels,*,directed=True):
     from action_tactics import TACTIC_FEATURES
     heads={}
     for k in KINDS if directed else KINDS[:3]:
-        gs=_rows(labels,k);candidates=[]
+        from learning_cycle import partition
+        all_games=_rows(labels,k)
+        gs,reserve=partition(all_games)
+        candidates=[]
         for variant in VARIANTS:
             preds=[];folds=[];non=variant.startswith('nonlinear')
             for d in sorted({key[0] for key in gs},key=str):
@@ -96,5 +99,13 @@ def fit_adaptive(labels,*,directed=True):
         best=max(eligible,key=lambda x:(x['selected']['games']*(2*x['selected']['lower']-1),x['selected']['lower'])) if eligible else candidates[0]
         w=_fit(gs,best['variant']);rows=[v for g in gs.values() for v,_,_ in g]
         scores=np.einsum('ij,j->i',basis(rows,best['variant'].startswith('nonlinear')),w) if rows else []
-        chosen=best['selected'];heads[k]=dict(n=len(gs),pairs=len(rows),weights=w[:N].tolist(),threshold=.65 if chosen else .85,training_preference_accuracy=float(np.mean(np.asarray(scores)>0)) if rows else None,deck_cv=best['deck_cv'],calibration_supported=bool(chosen),calibration=[],adaptive=dict(variant=best['variant'],weights=w.tolist(),cutoff=chosen['cutoff'] if chosen else None,selected=chosen,candidates=candidates))
+        # Freeze the selected weights before estimating an intervention cutoff.
+        independent=[]
+        for g in reserve.values():
+            values=basis([v for v,_,_ in g],best['variant'].startswith('nonlinear')) @ w
+            independent.append(float(max(values,key=abs)))
+        calibration,chosen=_calibrate(independent)
+        if not eligible:
+            chosen=None
+        heads[k]=dict(n=len(gs),pairs=len(rows),reserved_games=len(reserve),weights=w[:N].tolist(),threshold=.65 if chosen else .85,training_preference_accuracy=float(np.mean(np.asarray(scores)>0)) if rows else None,deck_cv=best['deck_cv'],calibration_supported=bool(chosen),calibration=calibration,adaptive=dict(variant=best['variant'],weights=w.tolist(),cutoff=chosen['cutoff'] if chosen else None,selected=chosen,candidates=candidates))
     return validate_model(dict(schema=1,features=list(FEATURES),trainer_features=list(TRAINER_FEATURES),heads=heads,threshold=.65,minimum_labels=MIN_LABELS,active_exploration=True,adaptive_schema=1,**({'tactic_features':list(TACTIC_FEATURES)} if directed else {})))
