@@ -2,7 +2,8 @@ import unittest
 from unittest.mock import patch
 from dataclasses import replace
 from collections import Counter
-from action_adaptive import fit_adaptive,score,VARIANTS
+from learning_cycle import partition
+from action_adaptive import _rows,fit_adaptive,score,VARIANTS
 from action_learning import validate_model
 from action_explore import ExplorationPilot
 from action_uncertainty import sample_future,blockers
@@ -27,7 +28,9 @@ class AdaptiveTests(unittest.TestCase):
         self.assertIsNone(m['heads']['tactic']['adaptive']['cutoff'])
         v=[.5,-.2]+[.1]*22
         self.assertAlmostEqual(score(h,v),-score(h,[-x for x in v]))
-        self.assertTrue(all(f['train_games']==sum(x['deck']!=f['deck'] and x['rival']!=f['deck'] for x in self.labels()) for f in h['deck_cv']))
+        train,reserve=partition(_rows(self.labels(),'energy'))
+        self.assertEqual(h['reserved_games'],len(reserve))
+        self.assertTrue(all(f['train_games']==sum(f['deck'] not in key[:2] for key in train) for f in h['deck_cv']))
         with self.assertRaises(ValueError):validate_model(dict(m,adaptive_schema=3))
     def test_audited_draw_order(self):
         a=varied();b=deck('B');a=list(a);a[-1]=replace(a[-1],effect='serenas_choice',name='Serena')
