@@ -23,7 +23,7 @@ from action_tactics import BUCKETS,effect_group,TACTIC_EFFECTS
 from self_play import league,assign,policy_id,entry as policy_entry
 
 MAX_GAMES=100_000
-MAX_LABELS=20_000
+MAX_LABELS=50_000
 
 def read_memory(m):
     if not isinstance(m,dict) or m.get('kind')!='pilot_training_memory' or m.get('version') not in ('0.9.21.2','0.9.21.3','0.9.22','0.9.22.1','0.9.22.2','0.9.22.3','0.9.23','0.9.23.1','0.9.23.2',VERSION):raise ValueError('Importe uma memória de treinamento compatível')
@@ -210,8 +210,12 @@ def learn(memory,train_decks,holdout_decks,gameplay,*,seed=180000041,historical_
         fresh_pairs.append(dict(deck=a['name'],rival=b['name'],cases=split or fresh_per_deck))
         if split:fresh_pairs.append(dict(deck=a['name'],rival=second['name'],cases=fresh_per_deck-split))
         if directed:
-            counts={k:sum(key[0]==signature(a) for key in groups) for k,groups in evidence.items()}
-            plan=schedule(compatible_buckets(compiled[signature(a)]),counts,fresh_per_deck)
+            deck_id=signature(a)
+            counts={k:sum(key[0]==deck_id for key in groups) for k,groups in evidence.items()}
+            slots=list(schedule(compatible_buckets(compiled[deck_id]),counts,fresh_per_deck))
+            # Avoid locking a decision family to the same seat or generation.
+            Random(seed+i*2000).shuffle(slots)
+            plan=iter(slots)
         for j in range(fresh_per_deck):
             rival=second if split and j>=split else b
             cases.append((signature(a),signature(rival),seed+i*2000,j,p,next(plan) if directed else KINDS[j%3] if explore else ('energy' if j%2==0 else 'retreat'),None))
