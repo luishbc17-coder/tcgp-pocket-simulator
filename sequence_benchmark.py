@@ -21,7 +21,7 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
         if c:rivals.append((str(r['name']),c,_energy_tuple(r['energy_types'])))
     if not rivals:raise ValueError('Sem adversários compatíveis')
     # Account for every additional comparison to the fixed planning reference.
-    comparison_count=len(policies)-1+sum(any(p and p.get(flag) for p in policies) for flag in ('position','specialist','rollout','combo','fast_draw','selective','direct','opening','win_proof'))
+    comparison_count=len(policies)-1+sum(any(p and p.get(flag) for p in policies) for flag in ('position','specialist','rollout','combo','fast_draw','selective','direct','opening','win_proof','development','integrated'))
     state={} if state is None else state;rows=[];records=[];new=0;reused=0;start=monotonic()
     for i,policy in enumerate(policies):
         actual=versus(policy,rival_policy)
@@ -85,4 +85,10 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
         if ref:
             c=compare(row['screen'],ref['screen'],comparisons=comparison_count)
             if c['paired']:paired_opening_finish[row['policy']['name']]=dict(c,reference=ref['policy']['name'])
-    return dict(opening_finish_comparison=paired_opening_finish,selective_comparison=paired_selective,fast_comparison=paired_fast,combo_comparison=paired_combo,rollout_comparison=paired_rollout,specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
+    paired_development={}
+    for row in rows:
+        ref=by_id.get(row['policy'].get('development_reference') or row['policy'].get('integrated_reference'))
+        if ref:
+            c=compare(row['screen'],ref['screen'],comparisons=comparison_count)
+            if c['paired']:paired_development[row['policy']['name']]=dict(c,reference=ref['policy']['name'])
+    return dict(development_comparison=paired_development,opening_finish_comparison=paired_opening_finish,selective_comparison=paired_selective,fast_comparison=paired_fast,combo_comparison=paired_combo,rollout_comparison=paired_rollout,specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
