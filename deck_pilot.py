@@ -33,6 +33,8 @@ def describe(pilot_entry):
         return dict(name=a['name']+' × '+b['name'],id=digest([a['id'],b['id']])[:24],left=a,right=b)
     if pilot_entry is None:return dict(name='Estratégica original',id='strategic')
     gate_ref={}
+    if pilot_entry.get('win_proof'):gate_ref={'win_proof_reference':pilot_entry['win_proof']['reference_id']}
+    if pilot_entry.get('opening'):gate_ref={'opening_reference':pilot_entry['opening']['reference_id']}
     if pilot_entry.get('selective') or pilot_entry.get('direct'):
         from turn_combo import fast_draw_policy
         general={k:v for k,v in pilot_entry.items() if k not in ('selective','direct')}
