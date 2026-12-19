@@ -250,11 +250,30 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 title=f'Histórica {i+1} · {sum(x.get("pairs",x["n"]) for x in h["model"]["heads"].values())} exemplos'
                 policies[title]=entry(title,h['profile'],h['model'])
             st.caption(f'{len(labels):,} rótulos disponíveis. A adaptativa é experimental: no ensaio sintético perdeu para a calibrada. Compare políticas antes de confiar no ranking.')
-        else:st.caption('Sem memória carregada: somente a Estratégica original está disponível.')
-        choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+(fingerprint[:12] if memory else 'none'))
+        else:st.caption('Sem memória de treino carregada. A Estratégica original e artefatos congelados continuam disponíveis.')
+        from pilot_artifacts import load_pilot_artifact
+        artifact=st.file_uploader('Importar aprendizado congelado v0.10.0 (abertura, desenvolvimento, coordenação, sequências ou arquétipos)',type=['json'],key='montador_frozen_artifact')
+        experimental=st.checkbox('Mostrar variantes experimentais do artefato',value=False,key='montador_experimental_artifact')
+        if artifact is not None:
+            payload=artifact.getvalue();artifact_key=sha256(payload).hexdigest()
+            stored=st.session_state.get('montador_artifact_policy')
+            if not stored or stored[0]!=artifact_key:
+                try:
+                    stored=(artifact_key,load_pilot_artifact(payload),None)
+                except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
+                    stored=(artifact_key,None,str(exc))
+                st.session_state['montador_artifact_policy']=stored
+            if stored[1] is None:st.warning('Artefato não preparado: '+stored[2])
+            else:
+                policies.update(stored[1]['standard'])
+                if experimental:policies.update(stored[1]['experimental'])
+                st.success('Pilotagens congeladas disponíveis para busca, evolução e confirmação. Sem reajuste da memória.')
+                if not stored[1]['development_enabled']:st.caption('Módulo de desenvolvimento não calibrado; permanece desligado.')
+        policy_key=sha256(json.dumps([(k,describe(v)['id']) for k,v in policies.items()]).encode()).hexdigest()[:12]
+        choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+policy_key)
         from deck_pilot import versus
         separate=st.checkbox('Fixar outra pilotagem para os adversários',key='montador_asymmetric')
-        rival_choice=st.selectbox('Pilotagem dos adversários',list(policies),index=list(policies).index('Estratégica original'),key='montador_rival_policy') if separate else choice
+        rival_choice=st.selectbox('Pilotagem dos adversários',list(policies),index=list(policies).index('Estratégica original'),key='montador_rival_policy_'+policy_key) if separate else choice
         pilot_entry=versus(policies[choice],policies[rival_choice]) if separate else policies[choice]
         pilot_meta=describe(pilot_entry)
         if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)

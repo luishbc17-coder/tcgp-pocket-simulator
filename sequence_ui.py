@@ -13,7 +13,16 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
     with st.expander('Planejamento · comparar pilotagens no mesmo deck',expanded=False):
         st.caption('Teste a Planejadora sem confundir mudanças no deck ou na IA adversária. Nenhuma política é promovida automaticamente.')
         if 'Planejadora · memória importada' not in policies:
-            st.info('Importe e prepare a memória de pilotagem.');return
+            frozen=next((p for p in policies.values() if p and p.get('planner') and not any(p.get(k) for k in ('opening','development','integrated','coordinated','strategic_sequence','archetype_strategy','fast_draw','combo','position','specialist','rollout','selective','direct','win_proof'))),None)
+            if frozen is None:
+                st.info('Importe e prepare a memória de pilotagem ou um artefato congelado.');return
+            # The legacy comparison helpers expect these two keys. Both
+            # aliases retain their exact policy IDs; no weights are refitted.
+            policies={k:p for k,p in policies.items() if p is not frozen}
+            st.caption('Comparação com a referência congelada do artefato, sem novo ajuste.')
+            policies['Planejadora · memória importada']=frozen
+            from self_play import entry
+            policies['Adaptativa · memória importada']=entry('Adaptativa · referência congelada',frozen['profile'],frozen['model'])
         pool=finalists(archive,draft,energy,focus)
         if sum(draft.values())==20:
             pool=[r for r in pool if r['cards']!=draft]+[dict(cards=dict(draft),selected=True,games=0,wins=0)]
