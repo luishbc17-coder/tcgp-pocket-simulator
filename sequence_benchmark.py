@@ -23,9 +23,10 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
     if not rivals:raise ValueError('Sem adversários compatíveis')
     # Account for every additional comparison to the fixed planning reference.
     comparison_count=len(policies)-1+sum(any(p and p.get(flag) for p in policies) for flag in ('position','specialist','rollout','combo','fast_draw','selective','direct','opening','win_proof','development','integrated'))
-    state={} if state is None else state;rows=[];records=[];new=0;reused=0;start=monotonic()
+    state={} if state is None else state;rows=[];records=[];performance=[];new=0;reused=0;start=monotonic()
     for i,policy in enumerate(policies):
         actual=versus(policy,rival_policy)
+        started_policy=monotonic()
         with SearchRunner(energy,rivals,line,get,tuple(focus),actual,workers=workers,state=state,paired=True,allow_mirror=True) as run:
             # Use exactly the same cache key on resume. A series is atomic;
             # stage deadline is checked between series, not mid-game.
@@ -37,6 +38,12 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
             new+=run.games;reused+=run.reused
             rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=comparison_count) if rows else None))
             records.append(clean(dict(cards=cards,energy_types=list(energy),focus_ids=list(focus),role=[],plan='comparison',stage='pilot_comparison',seed=seed,policy=describe(actual)['id'],context=run.namespace,wins=s['wins'],games=s['games'],rivals=s['rivals'])))
+        elapsed=monotonic()-started_policy
+        # Cache retrieval is not simulation throughput; keep timing out of
+        # deterministic result rows, training memory and checkpoints.
+        performance.append(dict(policy_id=describe(policy)['id'],new_games=run.games,
+                                cached_screens=run.reused,wall_seconds=elapsed if run.games else None,
+                                games_per_second=run.games/elapsed if run.games and elapsed>0 else None))
     for row in rows[1:]:
         row['validation_gate']=screen_review(row['screen'],rows[0]['screen'],comparison_families=len(rows)-1)
     if progress:progress(len(policies),len(policies),new,reused)
@@ -94,4 +101,4 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
         if ref:
             c=compare(row['screen'],ref['screen'],comparisons=comparison_count)
             if c['paired']:paired_development[row['policy']['name']]=dict(c,reference=ref['policy']['name'])
-    return dict(development_comparison=paired_development,opening_finish_comparison=paired_opening_finish,selective_comparison=paired_selective,fast_comparison=paired_fast,combo_comparison=paired_combo,rollout_comparison=paired_rollout,specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')
+    return dict(performance=performance,development_comparison=paired_development,opening_finish_comparison=paired_opening_finish,selective_comparison=paired_selective,fast_comparison=paired_fast,combo_comparison=paired_combo,rollout_comparison=paired_rollout,specialist_comparison=paired_expert,position_comparison=paired_value,kind='deck_pilot_comparison',schema=1,seed=seed,cards=cards,energy_types=list(energy),objective=objective,rival_policy=describe(rival_policy),rows=rows,records=records,new_games=new,cached_screens=reused,note='Mesmo deck, adversários fixos e sementes pareadas. A primeira política é referência. Não promove automaticamente; intervalos aproximados simultâneos.')

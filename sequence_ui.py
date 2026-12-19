@@ -252,6 +252,15 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            if report.get('performance'):
+                st.caption('Desempenho desta execução · tempo de parede por política, incluindo preparação; cache não representa novas partidas. Máquinas e cargas diferentes não são diretamente comparáveis.')
+                names={r['policy']['id']:r['policy']['name'] for r in report['rows']}
+                st.dataframe([{'IA':names.get(p['policy_id'],p['policy_id']),
+                               'Partidas novas':p['new_games'],
+                               'Séries reutilizadas':p['cached_screens'],
+                               'Tempo (s)':round(p['wall_seconds'],2) if p['wall_seconds'] is not None else None,
+                               'Partidas/s':round(p['games_per_second'],2) if p['games_per_second'] is not None else None}
+                              for p in report['performance']],hide_index=True,width='stretch')
             st.caption('Triagem: pelo menos 100 partidas por rival; limite inferior global ≥ +3 p.p. e por rival ≥ −3 p.p., com intervalos ajustados. Empates contam como não vitórias.')
             for row in report['rows']:
                 gate=row.get('validation_gate')

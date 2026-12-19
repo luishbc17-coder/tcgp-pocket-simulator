@@ -7,6 +7,7 @@ sampled away. This is an approximate belief model, not an exact posterior.
 """
 from collections import Counter
 from copy import deepcopy
+from state_clone import clone_player
 from dataclasses import asdict,replace
 from functools import lru_cache
 from hashlib import sha256
@@ -113,8 +114,8 @@ def sampled_battle(real,side,own_context,candidates,seed):
     n=len(foe.hand)
     # replace overrides every private zone and opponent future energy preview
     # BEFORE copying. No actual opponent Card/ordering is used.
-    a=deepcopy(replace(own,deck=own_draw,hand=list(own.hand),starting_roster=roster))
-    b=deepcopy(replace(foe,deck=enemy_hidden[n:],hand=enemy_hidden[:n],starting_roster=enemy_roster,
+    a=clone_player(replace(own,deck=own_draw,hand=list(own.hand),starting_roster=roster))
+    b=clone_player(replace(foe,deck=enemy_hidden[n:],hand=enemy_hidden[:n],starting_roster=enemy_roster,
                        zone_next=rng.choice(foe.energy_types)))
     sim=Battle.__new__(Battle)
     sim.players=[a,b] if side==0 else [b,a]

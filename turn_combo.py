@@ -6,6 +6,7 @@ Draw branches can revisit evolution and newly available abilities before
 resuming the ordinary policy. All live actions use the audited engine.
 """
 from copy import deepcopy
+from state_clone import clone_player
 from dataclasses import replace
 from battle_engine import RuleError, NAMED_DAMAGE_SUPPORTERS
 from battle_audit import assert_state, StateInvariantError
@@ -37,8 +38,8 @@ def _public_preview(real):
     # card ID, order, opponent next energy or actual RNG is carried forward.
     side = real.current
     p, f = real.players[side], real.players[1-side]
-    a = deepcopy(replace(p, deck=[], starting_roster=()))
-    z = deepcopy(replace(f, deck=[], hand=[], starting_roster=(), zone_next=None))
+    a = clone_player(replace(p, deck=[], starting_roster=()))
+    z = clone_player(replace(f, deck=[], hand=[], starting_roster=(), zone_next=None))
     v = _AttackPreview.__new__(_AttackPreview)
     v.players = [a,z] if side == 0 else [z,a]
     v.current = side

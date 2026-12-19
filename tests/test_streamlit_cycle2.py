@@ -72,6 +72,9 @@ render_sequence(archive=empty(),draft=cards,energy=['water'],focus=['focus'],cor
             self.assertFalse(app.error,[x.value for x in app.error])
             result=app.session_state['sequence_result'][1]
             self.assertEqual(result['new_games'],96)
+            self.assertEqual(sum(p['new_games'] for p in result['performance']),96)
+            self.assertTrue(any('Desempenho desta execução' in c.value for c in app.caption))
+            self.assertTrue(all(p['games_per_second']>0 for p in result['performance']))
             self.assertTrue(all(not r['validation_gate']['accepted'] for r in result['rows'][1:]))
             self.assertTrue(all(r['validation_gate']['sufficient_samples']==False for r in result['rows'][1:]))
             self.assertTrue(any('evidência insuficiente' in c.value for c in app.caption))
