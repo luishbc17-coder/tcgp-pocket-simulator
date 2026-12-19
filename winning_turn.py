@@ -4,18 +4,21 @@ A bounded public-board search, never an expected-damage forecast. Unknown effect
 and random branches are skipped. The historical pilot remains the fallback.
 """
 from collections import deque
+from copy import deepcopy
+from battle_audit import StateInvariantError, assert_state
 from battle_engine import RuleError, ALL_BENCH_HIT
 from tactical_finish import _SAFE, _TARGETED, _NonDeterministic
 from turn_combo import (_public_preview,_advance,_moves,_supports,_apply,FastDrawPilot,fast_draw_policy)
 
 NAME='Vitória comprovada · experimental'
+PROOF_SCHEMA=2  # atomic execution; invalidate pre-fix policy caches
 MAX_NODES=36
 MAX_DEPTH=3
 MULTI=set(ALL_BENCH_HIT)|{'bench_plus_30','both_benches_times_20','mega_burst'}
 
 def proof_policy(planner):
     from self_play import policy_id
-    return dict(planner,name=NAME,win_proof={'schema':1,'reference_id':policy_id(fast_draw_policy(planner))})
+    return dict(planner,name=NAME,win_proof={'schema':PROOF_SCHEMA,'reference_id':policy_id(fast_draw_policy(planner))})
 
 def _possible(b):
     p,f=b.players[b.current],b.players[1-b.current]
@@ -63,11 +66,32 @@ class WinProofPilot(FastDrawPilot):
         proof=find_win(b)
         if proof is None:return super()._after_setup(b)
         actions,attack,slot=proof
+        side=b.current
+        # Snapshot the complete execution state for rollback only. Hidden
+        # zones/RNG are never consulted to choose the proof. Include audit
+        # traces and match diagnostics so an abandoned prefix counts as no
+        # action. Do not retry or search an alternate proof after divergence.
+        snapshot=deepcopy(vars(b))
+        committed=False
+        try:
+            _apply(b,actions)
+            if not b.finished:
+                b.attack(attack,target=b.players[1-b.current].all_in_play()[slot] if slot is not None else None)
+            if not b.finished or b.winner!=side:
+                raise RuleError('A prova de vitória divergiu da execução')
+            if b._in_turn:b.end_turn()
+            assert_state(b,'execução de prova de vitória')
+            committed=True
+        except StateInvariantError:
+            # A genuine engine invariant failure must remain visible.
+            raise
+        except (RuleError,IndexError,_NonDeterministic):
+            self.pilot_counts['win_proof_divergences']+=1
+        finally:
+            if not committed:
+                vars(b).clear()
+                vars(b).update(snapshot)
+        if not committed:
+            return super()._after_setup(b)
         self.pilot_counts['win_proofs']+=1
         self.pilot_counts['win_proof_preparations']+=len(actions)
-        _apply(b,actions)
-        if not b.finished:
-            b.attack(attack,target=b.players[1-b.current].all_in_play()[slot] if slot is not None else None)
-        if not b.finished or b.winner!=b.current:
-            raise RuleError('A prova de vitória divergiu da execução')
-        if b._in_turn:b.end_turn()
