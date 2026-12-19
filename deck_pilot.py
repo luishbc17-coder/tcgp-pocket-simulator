@@ -39,6 +39,7 @@ def describe(pilot_entry):
     if pilot_entry.get('integrated'):gate_ref={'integrated_reference':pilot_entry['integrated']['reference_id']}
     if pilot_entry.get('coordinated'):gate_ref={'coordinated_reference':pilot_entry['coordinated']['reference_id']}
     if pilot_entry.get('strategic_sequence'):gate_ref={'strategic_sequence_reference':pilot_entry['strategic_sequence']['gate']['reference_id']}
+    if pilot_entry.get('regression_guard'):gate_ref={'regression_guard_reference':pilot_entry['regression_guard']['reference_id']}
     if pilot_entry.get('archetype_strategy'):gate_ref={'archetype_strategy_reference':policy_id({k:v for k,v in pilot_entry.items() if k!='archetype_strategy'})}
     if pilot_entry.get('selective') or pilot_entry.get('direct'):
         from turn_combo import fast_draw_policy

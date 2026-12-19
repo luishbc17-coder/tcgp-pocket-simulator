@@ -33,6 +33,11 @@ def load_pilot_artifact(payload):
         selection=data['archetype_selection']
         standard.append(strategy_policy(integrated,'strict',selection))
         experimental.append(strategy_policy(integrated,'screen',selection))
+    if 'regression_guard' in data:
+        from regression_guard import guard_policy
+        candidate=guard_policy(integrated,data['regression_guard'])
+        if any(h['cutoff'] is not None for h in candidate['regression_guard']['heads'].values()):
+            experimental.append(candidate)
     if 'coordinated' in data:
         from coordinated_pilot import coordinated_policy
         experimental.append(coordinated_policy(integrated,data['coordinated']))
