@@ -53,7 +53,7 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
     defaults=list(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
     rivals=st.multiselect('Adversários da otimização',eligible,default=[x for x in defaults if x in eligible],max_selections=3,
         format_func=lambda slug:presets[slug]['name'],key='evo_rivals')
-    run_spec=('0.10.0-c7',spec,budget,package_search,use_memory,tuple(sorted(fixed.items())),tuple(rivals),tuple(tuple(sorted(x['cards'].items())) for x in seeds))
+    run_spec=('0.10.0-c8',spec,budget,package_search,use_memory,tuple(sorted(fixed.items())),tuple(rivals),tuple(tuple(sorted(x['cards'].items())) for x in seeds))
     if not seeds: st.info('Gere as sugestões de deck ou complete um rascunho de 20 cartas.')
     if st.button('Otimizar automaticamente',disabled=not seeds or not rivals,key='evo_run',width='stretch'):
         try:
@@ -76,6 +76,13 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
     r=state[1]
     st.caption(f'{r["candidates"]} listas simuladas · {len(r["history"])} gerações · {r["completed_games"]:,} partidas válidas · {r["charged_games"]:,}/{r["budget"]:,} reservadas · {r["failed_screens"]} testes inválidos.')
     st.caption(f"{r['historical_seeds']} listas históricas reavaliadas · {len(r['packages'])} combinações medidas.")
+    if r.get('historical_proposals'):
+        with st.expander('Histórico usado na busca'):
+            st.dataframe([{'Lista':i+1,'Partidas anteriores':row['source_games'],
+                'Rivais coincidentes (nome)':', '.join(row['matched_rivals']) or 'Nenhum',
+                'Piloto de origem':row['source_policy'],'Reavaliada':row['screened']}
+                for i,row in enumerate(r['historical_proposals'])],hide_index=True,width='stretch')
+            st.caption('A memória prioriza candidatos; apenas partidas novas contam na classificação.')
     if r['packages']:
         with st.expander('Combinações de duas trocas — hipóteses de sinergia'):
             def swap_names(changes):

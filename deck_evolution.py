@@ -234,19 +234,21 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             if r and r not in archive: archive.append(r)
     # Historical results only supply compatible starting lists; new screens are
     # charged to the same budget and no historical rates enter the ranking.
-    historical_seeds=0
+    historical_seeds=0; historical_proposals=[]
     if memory:
-        from deck_memory import finalists
-        limit=max(0,min(4,search_cap//(search_n*k)//5))
-        for item in finalists(memory,fixed,zone,focus):
-            if historical_seeds>=limit:break
-            # Do not choose seeds using a previous validation at overlapping
-            # random blocks; unknown provenance is also excluded.
-            old_seed=item.get('seed')
-            if old_seed is None or any(abs(old_seed-s)<110_000 for s in (search_seed,intermediate_seed,validation_seed)):continue
+        from deck_memory import contextual_seeds
+        from deck_pilot import describe
+        limit=max(0,min(4,(search_cap-charged)//(search_n*k)//5))
+        items=contextual_seeds(memory,fixed,zone,focus,rivals=[r[0] for r in rivals],
+            priority=priority,policy=describe(pilot_entry)['id'],
+            seeds=(search_seed,intermediate_seed,validation_seed),
+            exclude=[sig for phase,sig in cache if phase=='search'],valid=valid,limit=limit)
+        for item in items:
             c=_shape(item['cards'])
-            if not valid(c) or ('search',signature(c)) in cache:continue
             r=evaluate(c,'search',0,method='historical_seed')
+            historical_proposals.append(dict(cards=c,source_seed=item['seed'],source_games=item['games'],
+                source_policy=item['policy'],matched_rivals=sorted({x['name'] for x in item['rivals']} & {x[0] for x in rivals}),
+                screened=r is not None))
             if r:archive.append(r);historical_seeds+=1
     gen=0; stagnant=0
     while charged+search_n*k<=search_cap and stagnant<3:
@@ -352,7 +354,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     records=[clean(dict(cards=r['cards'],energy_types=list(zone),focus_ids=list(focus),role=[],plan='comparison',
         stage='evolution_validation',seed=validation_seed,policy=policy['id'],context=context,
         wins=r['screen']['wins'],games=r['screen']['games'],rivals=r['screen']['rivals'],selected=r['approved'])) for r in final]
-    return dict(version='0.10.0-beta',package_search=package_search,packages=packages,historical_seeds=historical_seeds,records=records,pilot_policy=describe(pilot_entry),objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
+    return dict(version='0.10.0-beta',package_search=package_search,packages=packages,historical_seeds=historical_seeds,historical_proposals=historical_proposals,records=records,pilot_policy=describe(pilot_entry),objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
                 charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
                 validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
                 intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],
