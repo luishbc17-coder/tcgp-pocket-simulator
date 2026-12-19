@@ -214,12 +214,12 @@ class DevelopmentPilot(OpeningPilot):
 
 # Proof search is an independent ablation. The integrated policy can also be
 # evaluated with just the opening model, without requiring uncalibrated energy.
-from winning_turn import WinProofPilot
+from winning_turn import WinProofPilot,PROOF_SCHEMA
 INTEGRATED_NAME='Pilotagem integrada · experimental'
 def integrated_policy(planner,opening,development=None):
     from self_play import policy_id
     base=development_policy(planner,opening,development) if development is not None else opening_policy(planner,opening)
-    return dict(base,name=INTEGRATED_NAME,integrated={'schema':1,'reference_id':policy_id(base)})
+    return dict(base,name=INTEGRATED_NAME,integrated={'schema':PROOF_SCHEMA,'reference_id':policy_id(base)})
 
 def _proof_feasible(b):
     """Cheap necessary-condition screen for the integrated policy.
