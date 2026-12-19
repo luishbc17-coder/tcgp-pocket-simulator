@@ -55,6 +55,12 @@ class SequenceTests(unittest.TestCase):
             resumed=restore_checkpoint(export_checkpoint('sequence','fixture',state),'sequence','fixture')
             x=benchmark(*args,**kw,state=resumed);y=benchmark(*args,**kw)
         self.assertEqual(x['rows'],y['rows']);self.assertEqual(x['records'],y['records']);self.assertEqual(x['new_games'],64);self.assertEqual(x['cached_screens'],1);self.assertEqual(y['new_games'],96)
+        self.assertTrue(all(p['games_per_second']>0 for p in y['performance']))
+        self.assertEqual(sum(p['new_games'] for p in x['performance']),64)
+        cached=[p for p in x['performance'] if p['cached_screens']]
+        self.assertEqual(len(cached),1)
+        self.assertIsNone(cached[0]['games_per_second'])
+        self.assertIsNone(cached[0]['wall_seconds'])
         self.assertTrue(all(r['comparison']['paired'] for r in x['rows'][1:]));self.assertTrue(all(r['screen']['rivals'][0]['pilot_counts']['right']=={} for r in x['rows']))
         self.assertEqual(len(read(__import__('json').dumps(x).encode())['records']),3)
         print('Benchmark synthetic:',[(r['policy']['name'],r['screen']['wins']) for r in y['rows']])

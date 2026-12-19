@@ -164,7 +164,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         round_offset: int = 0, collect_details: bool = True,
                         agent_modes: tuple[str,str] | None = None,
                         diagnose: bool = False, focus_ids=(), collect_outcomes: bool = False,
-                        agent_factories=None, experience_sink=None) -> dict:
+                        agent_factories=None, experience_sink=None, policy_ids=None) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
@@ -182,6 +182,10 @@ def run_technical_batch(left: list[Card], right: list[Card],
     modes = (agent_mode,agent_mode) if agent_modes is None else agent_modes
     if len(modes)!=2 or any(mode not in MODE_AGENTS for mode in modes):
         raise ValueError('Política de simulação inválida (agent_mode ou agent_modes)')
+    if policy_ids is not None and (len(policy_ids)!=2 or any(not isinstance(v,str) or not v for v in policy_ids)):
+        raise ValueError('Identidades de políticas inválidas')
+    if policy_ids is None and not agent_factories:
+        policy_ids=tuple(modes)
     verify_engine_compatibility()
     left_e, right_e = tuple(energy_left), tuple(energy_right)
     validate_deck(left, left_e)
@@ -231,9 +235,11 @@ def run_technical_batch(left: list[Card], right: list[Card],
             for seat, roster in enumerate((a, b)):
                 if hasattr(agents[seat], 'configure_own_deck'):
                     agents[seat].configure_own_deck(roster)
+            openings=tuple(getattr(agent,'select_opening',None) for agent in agents)
+            extra={'opening_selectors':openings} if any(openings) else {}
             battle = AuditedBattle(a, b, ea, eb, seed=round_seed,
                                    force_first=first_side,
-                                   collect_trace=keep_replay and idx == 0)
+                                   collect_trace=keep_replay and idx == 0,**extra)
             if diagnostics is not None:
                 battle.match_observer = MatchObserver(battle, left_side, focus_ids)
             while not battle.finished:
@@ -307,6 +313,7 @@ def run_technical_batch(left: list[Card], right: list[Card],
         'matchup': matchup,
         'rounds': rounds,
         'round_outcomes': round_outcomes if collect_outcomes else None,
+        'round_offset': round_offset, 'policy_ids': list(policy_ids) if policy_ids is not None else None,
         'validated_competitive': False,
         'disclaimer': ('Contagens de um agente heurístico em motor parcial. '
                        'NÃO são probabilidades reais de vitória do metagame.'),

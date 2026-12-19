@@ -16,7 +16,8 @@ from training_agent import Profile,CONTROL,TrainingPilot,active_profile,effectiv
 from training_memory import BalancedMemory, valid_record, MAX_SITUATIONS
 from bisect import bisect_right
 
-VERSION='0.9.21.3'; MAX_GAMES=100_000
+from memory_versions import PROFILE_MEMORY_VERSION as VERSION, SUPPORTED_TRAINING_MEMORY_VERSIONS
+MAX_GAMES=100_000
 
 def signature(d): return describe_selection(d)['signature']
 def identity(d):
@@ -36,7 +37,7 @@ def parse_imports(reports):
     for r in reports:
         if not isinstance(r,dict): continue
         kind=r.get('kind')
-        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22','0.9.22.1','0.9.22.2','0.9.22.3','0.9.23','0.9.23.1','0.9.23.2','0.9.24'):
+        if kind=='pilot_training_memory' and r.get('version') in SUPPORTED_TRAINING_MEMORY_VERSIONS:
             for d in r.get('decks',[]):add(d)
             own_blocks=[]
             for b in r.get('used_seed_blocks',[]):
@@ -68,7 +69,7 @@ def parse_imports(reports):
                 if isinstance(e,dict) and e not in evidence and len(evidence)<1000:evidence.append(e)
             for c in r.get('counterfactual_labels',[])[:1000]:
                 if isinstance(c,dict) and c.get('id') and c.get('status')=='verified':labels.setdefault(c['id'],c)
-            for c in r.get('action_labels',[])[:20000]:
+            for c in r.get('action_labels',[])[-50000:]:
                 if isinstance(c,dict) and c.get('id') and c.get('status')=='verified' and c.get('verified'):action_labels.setdefault(c['id'],c)
             if not action_package and r.get('action_model'):
                 try:
@@ -121,7 +122,7 @@ def parse_imports(reports):
     if any(s.get('outcome')=='right' and s.get('decision') in ('mobility','retreat') and
            type(s.get('chosen_index')) is int and s['chosen_index']>0 for s in situations.records.values()):
         starts.append(Profile(margin=56,damage_guard=1.,damage_weight=1.5,cost_weight=1.5))
-    return dict(decks=list(decks.values()),profiles=list(dict.fromkeys(resumed+starts)),seed_blocks=sorted({tuple(b) for b in blocks}),situations=situations.values(),evidence=evidence[:1000],champions=list(archive.values())[:32],counterfactual_labels=list(labels.values())[:1000],action_labels=list(action_labels.values())[-20000:],action_package=action_package)
+    return dict(decks=list(decks.values()),profiles=list(dict.fromkeys(resumed+starts)),seed_blocks=sorted({tuple(b) for b in blocks}),situations=situations.values(),evidence=evidence[:1000],champions=list(archive.values())[:32],counterfactual_labels=list(labels.values())[:1000],action_labels=list(action_labels.values())[-50000:],action_package=action_package)
 
 def _pairs(pool,rotation=0):
     # Rotate directed opponents across generations, but never inside comparisons.

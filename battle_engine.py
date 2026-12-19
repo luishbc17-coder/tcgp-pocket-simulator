@@ -275,6 +275,10 @@ def validate_deck(cards: list[Card], energy_types: tuple[str, ...]) -> None:
         raise RuleError('Energy Zone contains invalid type')
 
 
+def default_opening(basics):
+    return max(basics,key=lambda c:(c.ability=='strange_singing',max((a.damage for a in c.attacks),default=0),c.hp))
+
+
 class Battle:
     """Strict, no-effect guessing. All actions validated and replayable via event log.
 
@@ -283,7 +287,7 @@ class Battle:
     """
     def __init__(self, left: list[Card], right: list[Card],
                  energy_left=('water',), energy_right=('water',), seed=0,
-                 force_first: int | None = None):
+                 force_first: int | None = None, *, opening_selectors=None):
         validate_deck(left, tuple(energy_left))
         validate_deck(right, tuple(energy_right))
         self.rng = random.Random(seed)
@@ -299,11 +303,21 @@ class Battle:
         self.log: list[str] = []
         self._in_turn = False
         self.stadium: Card | None = None
+        if opening_selectors is None:opening_selectors=(None,None)
+        if len(opening_selectors)!=2 or any(x is not None and not callable(x) for x in opening_selectors):
+            raise RuleError('Invalid opening selectors')
         for i, player in enumerate(self.players):
             self._initial_hand(player)
             basics = [c for c in player.hand if c.kind == 'pokemon' and c.stage == 0]
-            choice = max(basics, key=lambda c: (c.ability == 'strange_singing',
-                         max((a.damage for a in c.attacks), default=0), c.hp))
+            choice = default_opening(basics)
+            selector=opening_selectors[i]
+            if selector is not None:
+                # Only own immutable opening cards, known roster and first-player
+                # flag are exposed. In particular no opponent board/hand or RNG.
+                selected=selector(tuple(player.hand),tuple(player.starting_roster),tuple(player.energy_types),i==self.first)
+                if not any(selected is c for c in basics):
+                    raise RuleError('Opening selector must choose a Basic from its own hand')
+                choice=selected
             player.hand.remove(choice)
             player.active = InPlay(choice, entered_at=-1)
             self.log.append(f'Setup P{i} active {choice.name}')

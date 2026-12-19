@@ -13,6 +13,13 @@ def wilson(wins, games, z=1.96):
     return max(0.,center-half),min(1.,center+half)
 
 
+def paired_interval(up, down, n, comparisons=1):
+    """Simultaneous Wilson bounds for the two discordant proportions."""
+    z=NormalDist().inv_cdf(1-.05/(4*max(1,comparisons)))
+    l1,h1=wilson(up,n,z); l2,h2=wilson(down,n,z)
+    return max(-1.,l1-h2),min(1.,h1-l2)
+
+
 def compare(candidate, reference, *, rival=None, comparisons=1):
     """Conservative approximate simultaneous interval on a win-rate difference.
     Paired by exact seed and rival; use Wilson intervals of discordant proportions
@@ -36,8 +43,7 @@ def compare(candidate, reference, *, rival=None, comparisons=1):
         for x,y in zip(a,b):
             for i,j in zip(x['round_outcomes'],y['round_outcomes']):
                 up+=i=='left' and j!='left'; down+=j=='left' and i!='left'
-        l1,h1=wilson(up,n,z); l2,h2=wilson(down,n,z)
-        lo,hi=l1-h2,h1-l2
+        lo,hi=paired_interval(up,down,n,comparisons)
     else:
         up=down=None
         l1,h1=wilson(aw,n,z); l2,h2=wilson(bw,n,z)

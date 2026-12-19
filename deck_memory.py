@@ -123,3 +123,54 @@ def available_zones(memory,fixed,focus):
     zones={tuple(r['energy_types']) for r in memory.get('records',[])}
     return [(list(zone),len(pool)) for zone in sorted(zones)
             if (pool:=finalists(memory,fixed,zone,focus))]
+
+def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,exclude=(),valid=None,limit=4):
+    """Historical proposals only. No rates are pooled or treated as fresh wins.
+
+    Rival names are weak context hints, not proof of identical deck compositions.
+    Filter seeds BEFORE selecting representatives so a repeated validation does
+    not hide an older usable record. Keep one legacy champion; use the remaining
+    slots for context relevance and diversity.
+    """
+    if limit<=0:return []
+    targets=set(rivals)
+    excluded=set(exclude)
+    def key(cards):return tuple(sorted(cards.items()))
+    def eligible(r):
+        seed=r.get('seed')
+        return seed is not None and all(abs(seed-s)>=110_000 for s in seeds)
+    def shrink(w,n):return (w+16)/(n+32)
+    def context_score(r):
+        matched=[x for x in r['rivals'] if x['name'] in targets]
+        target=next((x for x in matched if x['name']==priority),None)
+        # Equal weight per matched rival; an easy rival with a large sample
+        # cannot dominate. Unmatched records remain exploratory candidates.
+        general=shrink(r['wins'],r['games'])
+        match=sum(shrink(x['wins'],x['played']) for x in matched)/len(matched) if matched else general
+        priority_rate=shrink(target['wins'],target['played']) if target else match
+        overlap=len({x['name'] for x in matched})/max(1,len(targets))
+        return (.55*match+.25*priority_rate+.20*general
+                +.08*overlap+.04*(r['policy']==policy)+.02*r['selected'])
+    # Cache per-record score and build a single representative per legal list.
+    choices=[r for r in compatible(memory,fixed,energy,focus) if eligible(r)]
+    legacy=sorted(choices,key=lambda r:(r['selected'],r['stage']=='finalistas',r['games'],r['wins']/r['games'],key(r['cards'])),reverse=True)
+    representatives={}
+    for r in sorted(choices,key=lambda r:(context_score(r),r['games'],key(r['cards'])),reverse=True):
+        representatives.setdefault(key(r['cards']),r)
+    legal={k:r for k,r in representatives.items() if k not in excluded and (valid is None or valid(r['cards']))}
+    if not legal:return []
+    champion=next(r for r in legacy if key(r['cards']) in legal)
+    chosen=[champion];legal.pop(key(champion['cards']))
+    anchors=[dict(k) for k in excluded]+[champion['cards']]
+    def dist(a,b):
+        return sum(abs(a.get(k,0)-b.get(k,0)) for k in a.keys()|b.keys())/2
+    while legal and len(chosen)<limit:
+        # Up to 0.06 score for a genuinely different four-copy alternative.
+        # Soft diversity: never disqualify a strong near neighbor.
+        def rank(item):
+            k,r=item
+            diversity=min(dist(r['cards'],a) for a in anchors)
+            return (context_score(r)+.015*min(4,diversity),r['games'],k)
+        k,r=max(legal.items(),key=rank)
+        chosen.append(r);anchors.append(r['cards']);legal.pop(k)
+    return chosen

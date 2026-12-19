@@ -10,10 +10,12 @@ def rate(v): return '—' if v is None else f'{v:.1%}'.replace('.',',')
 
 
 def render_evolution(*, spec, options, draft, energy, focus, objective, allow_indirect,
-                     core, by_id, get_gameplay, presets, get_preset, eligible, priority, screen_rivals, seed, draft_key,pilot_entry=None):
+                     core, by_id, get_gameplay, presets, get_preset, eligible, priority, screen_rivals, seed, draft_key,pilot_entry=None,archive=None,on_records=None):
     st.divider()
-    st.subheader('Otimização evolutiva automática · v0.9.20')
+    st.subheader('Otimização evolutiva automática · v0.10.0 beta')
     st.caption('Várias gerações, limite global de partidas e validação independente. A Zona permanece fixa. Orçamentos altos podem exceder os recursos do Streamlit Cloud.')
+    package_search=st.checkbox('Combinar trocas avaliadas separadamente (experimental)',value=False,key='evo_packages')
+    use_memory=st.checkbox('Reavaliar listas compatíveis da memória do Montador',value=True,key='evo_history')
     budget=st.select_slider('Orçamento máximo de partidas completas',options=list(BUDGETS),value=5000,key='evo_budget')
     seeds=list(options)
     if sum(draft.values())==20 and energy:
@@ -51,7 +53,7 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
     defaults=list(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
     rivals=st.multiselect('Adversários da otimização',eligible,default=[x for x in defaults if x in eligible],max_selections=3,
         format_func=lambda slug:presets[slug]['name'],key='evo_rivals')
-    run_spec=('0.9.20',spec,budget,tuple(sorted(fixed.items())),tuple(rivals),tuple(tuple(sorted(x['cards'].items())) for x in seeds))
+    run_spec=('0.10.0-c8',spec,budget,package_search,use_memory,tuple(sorted(fixed.items())),tuple(rivals),tuple(tuple(sorted(x['cards'].items())) for x in seeds))
     if not seeds: st.info('Gere as sugestões de deck ou complete um rascunho de 20 cartas.')
     if st.button('Otimizar automaticamente',disabled=not seeds or not rivals,key='evo_run',width='stretch'):
         try:
@@ -61,8 +63,11 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
                 bar.progress(min(1.,done/total),text=f'{done:,}/{total:,} partidas reservadas · geração {gen} · {label}')
             r=optimize_deck(seeds,fixed,core,get_gameplay(),opponents=[get_preset(x) for x in rivals],
                 priority=presets[priority]['name'] if priority in rivals else None,objective=objective,budget=budget,seed=seed,
-                progress=notify,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
+                progress=notify,allow_indirect=allow_indirect,pilot_entry=pilot_entry,package_search=package_search,memory=archive if use_memory else None)
             st.session_state['evo_result']=(run_spec,r)
+            if on_records:
+                try:on_records(r['records'])
+                except ValueError as exc:st.warning(f'Resultado concluído; memória não atualizada: {exc}')
             bar.progress(1.,text=f'Concluído: {r["completed_games"]:,} partidas válidas.')
         except (requests.RequestException,ValueError,TypeError,KeyError,RuleError,UnsupportedEffect) as exc:
             st.error(f'Otimização interrompida: {exc}')
@@ -70,6 +75,20 @@ def render_evolution(*, spec, options, draft, energy, focus, objective, allow_in
     if not state or state[0]!=run_spec: return
     r=state[1]
     st.caption(f'{r["candidates"]} listas simuladas · {len(r["history"])} gerações · {r["completed_games"]:,} partidas válidas · {r["charged_games"]:,}/{r["budget"]:,} reservadas · {r["failed_screens"]} testes inválidos.')
+    st.caption(f"{r['historical_seeds']} listas históricas reavaliadas · {len(r['packages'])} combinações medidas.")
+    if r.get('historical_proposals'):
+        with st.expander('Histórico usado na busca'):
+            st.dataframe([{'Lista':i+1,'Partidas anteriores':row['source_games'],
+                'Rivais coincidentes (nome)':', '.join(row['matched_rivals']) or 'Nenhum',
+                'Piloto de origem':row['source_policy'],'Reavaliada':row['screened']}
+                for i,row in enumerate(r['historical_proposals'])],hide_index=True,width='stretch')
+            st.caption('A memória prioriza candidatos; apenas partidas novas contam na classificação.')
+    if r['packages']:
+        with st.expander('Combinações de duas trocas — hipóteses de sinergia'):
+            def swap_names(changes):
+                return ' / '.join(f"{by_id.get(a,{}).get('name',a)} → {by_id.get(b,{}).get('name',b)}" for a,b in changes)
+            st.dataframe([{'Trocas':swap_names(x['changes']),'Original':rate(x['base_rate']),'A':rate(x['a_rate']),'B':rate(x['b_rate']),'A+B':rate(x['combined_rate']),'Interação (p.p.)':round(100*x['interaction'],2),'Partidas por lista':x['games']} for x in r['packages']],hide_index=True,width='stretch')
+            st.caption('Contraste A+B − A − B + original nas sementes da busca. É hipótese exploratória; só a validação independente pode aprovar o deck completo.')
     if r['recommended']: st.success('Melhoria aprovada pelos critérios da validação independente.')
     else: st.warning('Nenhuma melhoria atingiu os critérios; referência preservada. Alternativas disponíveis para análise.')
     if not r['preferred_meets_objective']: st.warning('A referência preservada não demonstrou atender ao objetivo selecionado.')
