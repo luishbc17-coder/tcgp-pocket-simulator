@@ -25,6 +25,7 @@ def policy_id(e):
     if e.get('development'):parts.append(e['development'])
     if e.get('integrated'):parts.append(e['integrated'])
     if e.get('coordinated'):parts.append(e['coordinated'])
+    if e.get('strategic_sequence'):parts.append(e['strategic_sequence'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -34,6 +35,15 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('strategic_sequence'):
+            from strategic_sequence import StrategicSequencePilot,strategic_policy
+            from development_model import integrated_policy
+            base={k:v for k,v in e.items() if k!='strategic_sequence'}
+            planner={k:v for k,v in base.items() if k not in ('opening','development','integrated')}
+            if integrated_policy(planner,base['opening'],base.get('development'))['integrated']!=base['integrated']:raise ValueError('Referência integrada incompatível')
+            cfg=e['strategic_sequence']
+            if strategic_policy(base,cfg['gate'],cfg['belief'],cfg['mode'])['strategic_sequence']!=cfg:raise ValueError('Configuração estratégica incompatível')
+            return StrategicSequencePilot(line,base,cfg)
         if e.get('coordinated'):
             from coordinated_pilot import CoordinatedPilot,coordinated_policy
             base={k:v for k,v in e.items() if k!='coordinated'}

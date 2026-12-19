@@ -113,7 +113,7 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
         with st.container(border=True):
             st.subheader('Planejamento Monte Carlo')
             st.caption(f'Até {MAX_SEARCHES} buscas por partida, {SAMPLES} cenários pareados por busca e {HORIZON} turnos completos após o ataque atual. Usa hipóteses da memória, sem ler cartas ocultas reais; execução experimental e mais lenta.')
-            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw','selective','direct','opening','win_proof','development','integrated','coordinated'))]
+            mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw','selective','direct','opening','win_proof','development','integrated','coordinated','strategic_sequence'))]
             mc_base=st.selectbox('Referência da busca',mc_bases,key='sequence_mc_base')
             mc_ref=describe(policies[mc_base])['id']
             if st.button('Preparar Monte Carlo',disabled=not observations,key='sequence_mc_fit'):
@@ -233,6 +233,28 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                     st.caption('Módulos ativos: '+(', '.join(enabled) if enabled else 'nenhum — referência preservada'))
                     if enabled:defaults=[INTEGRATED_NAME,COORD,FAST_NAME]
                 except Exception as exc:st.warning(f'Coordenação não preparada: {exc}')
+        with st.container(border=True):
+            st.subheader('Planejamento estratégico')
+            st.caption('Compara intenções de pressão e proteção com três futuros hipotéticos pareados; no máximo uma busca por partida. Experimental.')
+            strat_file=st.file_uploader('Aprendizado de sequências (JSON)',type=['json'],key='sequence_strategic_upload')
+            if strat_file is not None:
+                try:
+                    from strategic_sequence import NAME as STRATEGY,LEARNED_NAME,GUIDED_NAME,strategic_policy
+                    if len(strat_file.getvalue())>20_000_000:raise ValueError('Arquivo muito grande')
+                    data=json.loads(strat_file.getvalue());om=data['opening'];dm=data.get('development')
+                    base=integrated_policy(policies[combo_base],om,dm if dm and dm.get('cutoff') is not None else None)
+                    policies[INTEGRATED_NAME]=base
+                    policies[STRATEGY]=strategic_policy(base,data['sequence_gate'],data['belief'],'search')
+                    if data['sequence_gate']['cutoff'] is not None:
+                        policies[LEARNED_NAME]=strategic_policy(base,data['sequence_gate'],data['belief'],'learned')
+                        st.caption('Modelo direto calibrado; ainda exige comparação independente.')
+                    else:st.info('Modelo direto não calibrado: apenas a busca experimental está disponível.')
+                    defaults=[INTEGRATED_NAME,STRATEGY]
+                    if 'search_floor' in data['sequence_gate']:
+                        policies[GUIDED_NAME]=strategic_policy(base,data['sequence_gate'],data['belief'],'guided')
+                        st.caption('Busca guiada: usa o aprendizado para priorizar somente a sequência mais promissora; mantém a checagem de futuros.')
+                        defaults.append(GUIDED_NAME)
+                except Exception as exc:st.warning(f'Planejamento não preparado: {exc}')
         selected=st.multiselect('Pilotagens do nosso deck (primeira = referência)',list(policies),default=defaults,max_selections=4,key='sequence_policies_'+digest(sorted(policies))[:12])
         rival=st.selectbox('IA fixa dos rivais na comparação',list(policies),index=list(policies).index('Estratégica original'),key='sequence_rival')
         games=st.select_slider('Partidas por política e rival',options=[32,64,128,256,512],value=64,key='sequence_games')
@@ -292,7 +314,9 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             for name,c in report.get('development_comparison',{}).items():
                 row=next(x for x in report['rows'] if x['policy']['name']==name)
                 st.write(f"**{name} × {c['reference']}**: {c['delta']*100:+.2f} p.p. (IC {c['lower']*100:+.2f} a {c['upper']*100:+.2f})")
-                if row['policy'].get('coordinated_reference'):
+                if row['policy'].get('strategic_sequence_reference'):
+                    st.caption(f"Busca: {count(row,'strategic_plan_searches')} · futuros pareados: {count(row,'strategic_plan_pairs')} · sequências executadas: {count(row,'strategic_plan_committed')} · proteção: {count(row,'strategic_plan_protection')}")
+                elif row['policy'].get('coordinated_reference'):
                     st.caption(f"Coordenação: {count(row,'coord_energy_changed')} energias e {count(row,'coord_retreat_changed')} recuos alterados.")
                 else:
                     st.caption(f"Energias redirecionadas: {count(row,'development_changes')} · para o Banco: {count(row,'development_to_bench')} · vitórias comprovadas: {count(row,'win_proofs')}")
