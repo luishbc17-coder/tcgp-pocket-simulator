@@ -17,9 +17,10 @@ def init(memory, catalog, artifact):
     if common.policy_id(common.base) != 'a89c42491355416c':
         raise ValueError('Unexpected integrated reference')
 
-def collect(task):
+def collect(task, selector=None):
     i, j, seed, offset = task
     events = []
+    changes = []
     def play(target=None):
         cursor = 0
         reached = False
@@ -39,6 +40,11 @@ def collect(task):
                              own=[snapshot(m) for m in p.all_in_play()],
                              opponent=[snapshot(m) for m in foe.all_in_play()],
                              points=[p.points, foe.points])
+                if selector is not None:
+                    if selector(event):
+                        changes.append(event)
+                        reached = True
+                    return reached
                 k = cursor
                 cursor += 1
                 if target is None:
@@ -111,6 +117,12 @@ def collect(task):
     start=time.process_time()
     ref=common.run(i,j,seed,offset,1,Reference)[0][0]
     baseline_cpu=time.process_time()-start
+    if selector is not None:
+        candidate_start = time.process_time()
+        candidate = play()
+        return dict(deck=i, rival=j, seed=seed, offset=offset, reference=ref,
+                    candidate=candidate, changes=changes, baseline_cpu=baseline_cpu,
+                    candidate_cpu=time.process_time()-candidate_start)
     if play()!=ref:
         raise ValueError('Instrumentation altered the original outcome')
     # One replay per family, alternating earliest/latest by paired round.
