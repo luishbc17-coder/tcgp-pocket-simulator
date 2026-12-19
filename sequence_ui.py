@@ -228,6 +228,10 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            for row in report['rows']:
+                divergences=count(row,'win_proof_divergences')
+                if divergences:
+                    st.warning(f"{row['policy']['name']}: {divergences} provas divergentes descartadas; estado restaurado e pilotagem normal retomada. Investigue antes de promover.")
             for name,c in report.get('development_comparison',{}).items():
                 row=next(x for x in report['rows'] if x['policy']['name']==name)
                 st.write(f"**{name} × {c['reference']}**: {c['delta']*100:+.2f} p.p. (IC {c['lower']*100:+.2f} a {c['upper']*100:+.2f})")
