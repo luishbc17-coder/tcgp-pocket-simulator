@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      PYTHONPATH: .:tests
+      PYTHONPATH: .
       OPENBLAS_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@v4

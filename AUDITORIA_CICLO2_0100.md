@@ -16,3 +16,5 @@ A triagem usa identidade das listas compiladas, política adversária, semente e
 Testes locais: 171 execuções nas 31 suítes anteriores (incluem importações de classes de testes), mais 5 testes de validação e 3 testes Streamlit. Compilação e Ruff fatal passaram. Seis suítes históricas que estavam apenas no arquivo de referência foram restauradas para que a CI cubra o mesmo conjunto.
 
 Pendências: verificar execução remota da CI, repetir em ambiente beta hospedado com catálogo real e memória autorizada; rever fallback de outras políticas e custo de processamento no próximo ciclo; refatoração e melhoria de aprendizado exigem benchmarks independentes e revisão arquitetural.
+
+CI: primeira execução remota compilou e passou Ruff, mas a descoberta de testes encontrou nomes duplicados na raiz. Ajustado PYTHONPATH para deixar unittest inserir tests/ antes da raiz; nova execução remota necessária.
