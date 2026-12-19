@@ -8,6 +8,7 @@ from deck_pilot import describe,versus
 from deck_memory import clean
 from deck_objectives import focus_summary,objective_eligible,OBJECTIVES
 from evolution_statistics import compare
+from paired_gate import screen_review
 
 
 def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_policy=None,seed=310000041,games=64,workers=2,state=None,seconds=None,progress=None,objective='protagonist'):
@@ -36,6 +37,8 @@ def benchmark(cards,fixed,energy,focus,core,gameplay,opponents,*,policies,rival_
             new+=run.games;reused+=run.reused
             rows.append(dict(policy=describe(policy),screen=s,focus=focus_summary(s),eligible=objective_eligible(objective,s,focus),comparison=compare(s,rows[0]['screen'],comparisons=comparison_count) if rows else None))
             records.append(clean(dict(cards=cards,energy_types=list(energy),focus_ids=list(focus),role=[],plan='comparison',stage='pilot_comparison',seed=seed,policy=describe(actual)['id'],context=run.namespace,wins=s['wins'],games=s['games'],rivals=s['rivals'])))
+    for row in rows[1:]:
+        row['validation_gate']=screen_review(row['screen'],rows[0]['screen'],comparison_families=len(rows)-1)
     if progress:progress(len(policies),len(policies),new,reused)
     from value_policy import NAME
     from archetype_policy import NAME as EXPERT

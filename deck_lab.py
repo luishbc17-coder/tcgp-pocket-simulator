@@ -573,9 +573,11 @@ def _screen_compiled(deck,energy,opponents,line,seed,*,games_per_rival,focus_ids
     from batch_runner import run_technical_batch
     from deck_pilot import factories,describe
     rows = []
+    policy=describe(pilot_entry)
+    policy_ids=[policy['left']['id'],policy['right']['id']] if 'left' in policy else [policy['id']]*2
     for index,(label,right,zone) in enumerate(opponents):
         report = run_technical_batch(deck,right,energy,zone,line_map=line,games=games_per_rival,
-            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids,collect_outcomes=paired,agent_factories=factories(pilot_entry))
+            seed=seed+100_000+index*1000,keep_replay=False,agent_mode='strategic',collect_details=False,diagnose=True,focus_ids=focus_ids,collect_outcomes=paired,agent_factories=factories(pilot_entry),policy_ids=policy_ids)
         if report['completed']!=games_per_rival or report['failed']:
             if failure_details is not None:
                 failure_details.append(dict(rival=label,seed=report['seed'],completed=report['completed'],failed=report['failed'],not_attempted=report['not_attempted'],errors=report['errors'],completed_previous=sum(r['played'] for r in rows)))
@@ -586,7 +588,9 @@ def _screen_compiled(deck,energy,opponents,line,seed,*,games_per_rival,focus_ids
                          second_wins=report['first_player_splits']['right_first']['left'],
                          match_diagnostics=report.get('match_diagnostics'),pilot_counts=report.get('pilot_counts',{})))
         if paired:
-            rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'])
+            rows[-1].update(round_outcomes=report['round_outcomes'],round_seed=report['seed'],
+                            round_offset=report['round_offset'],policy_ids=report['policy_ids'],
+                            deck_signatures={s:d['signature'] for s,d in report['decks'].items()})
             if any(v.get('sequence_searches') for v in report.get('pilot_counts',{}).values()):
                 rows[-1]['sequence_examples']={k:[n for n in notes if n.get('decision')=='sequence'][:8] for k,notes in report.get('pilot_examples',{}).items()}
     if not rows:return None

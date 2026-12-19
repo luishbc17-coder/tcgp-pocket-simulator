@@ -69,7 +69,9 @@ class ValuePilot(SequencePilot):
         if z[8] or z[4]<a[4] or z[11]<a[11] or z[9]<a[9] or z[10]>a[10]:return prior
         def preview(i):
             return _make_view(b,dict(attach=i,dest=0,heal=None))
-        old=preview(next(i for i,m in enumerate(p.all_in_play()) if m is prior))
+        slot=next((i for i,m in enumerate(p.all_in_play()) if m is prior),None)
+        if slot is None:return prior
+        old=preview(slot)
         new=preview(0)
         if old is None or new is None:return prior
         self.pilot_counts['position_energy_checks']+=1

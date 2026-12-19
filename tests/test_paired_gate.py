@@ -4,16 +4,16 @@ from paired_gate import paired_report
 
 class PairedGateTests(unittest.TestCase):
     def test_clear_improvement(self):
-        rows = [dict(matchup="A", seed=i, side=i % 2,
+        rows = [dict(matchup="A", seed=i, side=(i//2)%2, first=int(i%2==0),
                      baseline=0, candidate=1) for i in range(120)]
         report = paired_report(rows)
         self.assertTrue(report["accepted"])
         self.assertEqual(report["overall"]["delta"], 1)
 
     def test_reject_regression(self):
-        rows = ([dict(matchup="A", seed=i, side=i % 2,
+        rows = ([dict(matchup="A", seed=i, side=(i//2)%2, first=int(i%2==0),
                       baseline=0, candidate=1) for i in range(120)] +
-                [dict(matchup="B", seed=i, side=i % 2,
+                [dict(matchup="B", seed=i, side=(i//2)%2, first=int(i%2==0),
                       baseline=1, candidate=0) for i in range(120)])
         report = paired_report(rows)
         self.assertFalse(report["accepted"])
@@ -25,7 +25,7 @@ class PairedGateTests(unittest.TestCase):
             paired_report([row, row])
 
     def test_reject_underpowered(self):
-        rows = [dict(matchup="A", seed=i, side=i % 2,
+        rows = [dict(matchup="A", seed=i, side=(i//2)%2, first=int(i%2==0),
                      baseline=0, candidate=1) for i in range(10)]
         self.assertFalse(paired_report(rows)["accepted"])
 
@@ -53,7 +53,7 @@ class PairedGateTests(unittest.TestCase):
                 paired_report([base], min_gain=value)
 
     def test_ties_and_losses(self):
-        ties = [dict(matchup="A", seed=i, side=i % 2, baseline=1, candidate=1)
+        ties = [dict(matchup="A", seed=i, side=(i//2)%2, first=int(i%2==0), baseline=1, candidate=1)
                 for i in range(120)]
         self.assertFalse(paired_report(ties)["accepted"])
         losses = [{**r, "candidate": 0} for r in ties]
@@ -74,7 +74,7 @@ class PairedGateTests(unittest.TestCase):
         self.assertFalse(paired_report(rows)["balanced_sides"])
 
     def test_adjust_for_multiple_matchups(self):
-        rows = [dict(matchup=m, seed=i, side=i % 2,
+        rows = [dict(matchup=m, seed=i, side=(i//2)%2, first=int(i%2==0),
                      baseline=int(i % 3 == 0), candidate=int(i % 3 != 0))
                 for m in ("A", "B", "C", "D") for i in range(120)]
         report = paired_report(rows)

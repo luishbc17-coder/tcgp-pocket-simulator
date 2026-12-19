@@ -1,6 +1,7 @@
 """Opt-in training and fixed-roster integration, no automatic model deployment."""
 import json
 import streamlit as st
+from validation_cache import position_key
 from learning_cycle import coverage, NAMES, builder_lists, verdict
 from action_lab import learn,benchmark,read_memory,historical_models
 from action_execution import Store,Execution,Paused,resources
@@ -64,17 +65,18 @@ def render_action_training(active,presets,get_preset,get_gameplay):
     st.caption('A amostragem direcionada reserva espaço para decisões pouco estudadas. Nos replays históricos, derrotas têm prioridade dentro de cada confronto.')
     with st.expander('Perfil calibrado utilizado'):st.json(m['profile'])
     pool=_pool(m,active,presets,get_preset)
+    obs_key=position_key(m['situations'])
     with st.expander('Avaliar posições · diagnóstico experimental'):
         st.caption('O modelo aprende com o tabuleiro, a mão própria e os recursos disponíveis. Cada partida recebe o mesmo peso. Em cada teste, o deck avaliado fica fora dos dois lados do treino.')
         if st.button('Treinar e validar o avaliador',key='position_fit'):
             from position_value import evaluate
             try:
                 with st.spinner('Validando por deck…'):
-                    st.session_state['position_report']=(id(m['situations']),evaluate(m['situations']))
+                    st.session_state['position_report']=(obs_key,evaluate(m['situations']))
             except ValueError as e:
                 st.warning(str(e))
         report=st.session_state.get('position_report')
-        value=report[1] if report and report[0]==id(m['situations']) else None
+        value=report[1] if report and report[0]==obs_key else None
         if isinstance(value,dict) and value.get('schema')==1 and isinstance(value.get('folds'),list):
             try:
                 a,b=st.columns(2)

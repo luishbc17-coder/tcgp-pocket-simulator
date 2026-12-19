@@ -1,6 +1,7 @@
 """Independent fixed-deck comparison in Montador."""
 import json
 import streamlit as st
+from validation_cache import position_key,model_key
 from deck_memory import finalists,digest,merge
 from deck_pilot import describe
 from deck_search import SearchPaused
@@ -30,17 +31,34 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
         from position_value import evaluate
         memory=st.session_state.get('action_memory') or {}
         observations=memory.get('situations',[])
+        obs_key=position_key(observations)
+        # Fetch the gameplay catalogue only if training or verifying a cached result.
+        loaded_gameplay=[]
+        def gameplay_data():
+            if not loaded_gameplay:loaded_gameplay.append(get_gameplay())
+            return loaded_gameplay[0]
+        model_keys={}
+        def key_for(reference):
+            if reference not in model_keys:
+                model_keys[reference]=model_key(memory,gameplay_data(),reference,obs_key)
+            return model_keys[reference]
+        def matches(saved,reference):
+            if not saved:return False
+            try:return saved==key_for(reference)
+            except Exception as exc:
+                st.warning(f'Não foi possível verificar o catálogo do modelo: {exc}')
+                return False
         policies=dict(policies)
         st.subheader('Avaliador de posições')
         st.caption('A quarta pilotagem usa o tabuleiro para revisar energia, recuo e cura. Fica disponível somente nesta comparação.')
         if st.button('Preparar IA Posicional',disabled=not observations,key='sequence_position_fit'):
             try:
                 with st.spinner('Treinando e validando por deck…'):
-                    st.session_state['position_report']=(id(observations),evaluate(observations))
+                    st.session_state['position_report']=(obs_key,evaluate(observations))
             except ValueError as exc:
                 st.warning(str(exc))
         fitted=st.session_state.get('position_report')
-        if fitted and fitted[0]==id(observations):
+        if fitted and fitted[0]==obs_key:
             try:
                 report=fitted[1]
                 policies[NAME]=position_policy(policies[defaults[2]],report)
@@ -55,12 +73,12 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             if st.button('Treinar Especialistas',disabled=not memory.get('action_labels'),key='sequence_expert_fit'):
                 try:
                     with st.spinner('Ajustando os modelos por família…'):
-                        expert_report=fit_specialists(memory,get_gameplay(),policies[defaults[2]])
-                    st.session_state['sequence_expert']=(id(memory),describe(policies[defaults[2]])['id'],expert_report)
+                        expert_report=fit_specialists(memory,gameplay_data(),policies[defaults[2]])
+                    st.session_state['sequence_expert']=(key_for(describe(policies[defaults[2]])['id']),expert_report)
                 except Exception as exc:st.warning(f'Treino não concluído: {exc}')
             fitted_expert=st.session_state.get('sequence_expert')
-            if fitted_expert and fitted_expert[:2]==(id(memory),describe(policies[defaults[2]])['id']):
-                expert_report=fitted_expert[2]
+            if fitted_expert and matches(fitted_expert[0],describe(policies[defaults[2]])['id']):
+                expert_report=fitted_expert[1]
                 cols=st.columns(2)
                 cols[0].metric('Famílias calibradas',len(expert_report['families']))
                 cols[1].metric('Módulos calibrados',sum(map(len,expert_report['families'].values())))
@@ -97,17 +115,17 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             st.caption(f'Até {MAX_SEARCHES} buscas por partida, {SAMPLES} cenários pareados por busca e {HORIZON} turnos completos após o ataque atual. Usa hipóteses da memória, sem ler cartas ocultas reais; execução experimental e mais lenta.')
             mc_bases=[k for k,p in policies.items() if p and p.get('planner') and not any(p.get(f) for f in ('specialist','position','rollout','combo','fast_draw','selective','direct','opening','win_proof','development','integrated'))]
             mc_base=st.selectbox('Referência da busca',mc_bases,key='sequence_mc_base')
-            mc_key=(id(memory),describe(policies[mc_base])['id'])
+            mc_ref=describe(policies[mc_base])['id']
             if st.button('Preparar Monte Carlo',disabled=not observations,key='sequence_mc_fit'):
                 try:
                     with st.spinner('Preparando hipóteses e avaliador…'):
                         found=st.session_state.get('position_report')
-                        value=found[1] if found and found[0]==id(observations) else evaluate(observations)
-                        st.session_state['position_report']=(id(observations),value)
-                        st.session_state['sequence_mc']=(mc_key,rollout_policy(policies[mc_base],memory,get_gameplay(),value))
+                        value=found[1] if found and found[0]==obs_key else evaluate(observations)
+                        st.session_state['position_report']=(obs_key,value)
+                        st.session_state['sequence_mc']=(key_for(mc_ref),rollout_policy(policies[mc_base],memory,gameplay_data(),value))
                 except Exception as exc:st.warning(f'Monte Carlo não preparado: {exc}')
             mc=st.session_state.get('sequence_mc')
-            if mc and mc[0]==mc_key:
+            if mc and matches(mc[0],mc_ref):
                 policies[MC]=mc[1]
                 st.metric('Listas hipotéticas compatíveis com o catálogo',len(mc[1]['rollout']['pool']))
                 defaults=[mc_base,MC]+[k for k in defaults if k not in (mc_base,MC)][:2]
@@ -117,19 +135,19 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
             st.subheader('Planejamento de turno combinado')
             st.caption('Compara um Apoiador ou uma sequência de Treinador, energia e recuo com o restante completo do turno. Após compra, permite evoluções e habilidades recém-disponíveis. Seis cenários, até duas buscas por partida.')
             combo_base=st.selectbox('Referência do turno combinado',mc_bases,key='sequence_combo_base')
-            combo_key=(id(memory),describe(policies[combo_base])['id'])
+            combo_ref=describe(policies[combo_base])['id']
             policies[FAST_NAME]=fast_draw_policy(policies[combo_base])
             st.caption('Evolução rápida também fica disponível como alternativa leve: antecipa a compra apenas se houver evolução alcançável e sem Apoiador concorrente.')
             if st.button('Preparar Turno Combinado',disabled=not observations,key='sequence_combo_fit'):
                 try:
                     with st.spinner('Preparando hipóteses e avaliador…'):
                         found=st.session_state.get('position_report')
-                        value=found[1] if found and found[0]==id(observations) else evaluate(observations)
-                        st.session_state['position_report']=(id(observations),value)
-                        st.session_state['sequence_combo']=(combo_key,combo_policy(policies[combo_base],memory,get_gameplay(),value))
+                        value=found[1] if found and found[0]==obs_key else evaluate(observations)
+                        st.session_state['position_report']=(obs_key,value)
+                        st.session_state['sequence_combo']=(key_for(combo_ref),combo_policy(policies[combo_base],memory,gameplay_data(),value))
                 except Exception as exc:st.warning(f'Turno combinado não preparado: {exc}')
             combo=st.session_state.get('sequence_combo')
-            if combo and combo[0]==combo_key:
+            if combo and matches(combo[0],combo_ref):
                 policies[COMBO]=combo[1]
                 defaults=[combo_base,COMBO,FAST_NAME]+[k for k in defaults if k not in (combo_base,COMBO,FAST_NAME)][:1]
                 st.metric('Listas hipotéticas',len(combo[1]['combo']['pool']))
@@ -152,10 +170,10 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
                         if st.button('Preparar busca seletiva',disabled=not observations,key='sequence_selective_fit'):
                             with st.spinner('Preparando cenários…'):
                                 found=st.session_state.get('position_report')
-                                value=found[1] if found and found[0]==id(observations) else evaluate(observations)
-                                st.session_state['sequence_selective']=(combo_key,digest(gate),selective_policy(policies[combo_base],memory,get_gameplay(),value,gate))
+                                value=found[1] if found and found[0]==obs_key else evaluate(observations)
+                                st.session_state['sequence_selective']=(key_for(combo_ref),digest(gate),selective_policy(policies[combo_base],memory,gameplay_data(),value,gate))
                         fitted_gate=st.session_state.get('sequence_selective')
-                        if fitted_gate and fitted_gate[:2]==(combo_key,digest(gate)):
+                        if fitted_gate and matches(fitted_gate[0],combo_ref) and fitted_gate[1]==digest(gate):
                             policies[SELECTIVE]=fitted_gate[2]
                             defaults=[FAST_NAME,DIRECT_NAME,SELECTIVE,combo_base]
                         else:defaults=[FAST_NAME,DIRECT_NAME,combo_base]
@@ -208,27 +226,40 @@ def render_sequence(*,archive,draft,energy,focus,core,get_gameplay,policies,by_i
         upload=st.file_uploader('Restaurar checkpoint de pilotagem (opcional)',type=['json'],key='sequence_upload')
         restore=st.button('Importar checkpoint de pilotagem',disabled=len(selected)<2 or upload is None,key='sequence_restore')
         run=st.button('Executar / continuar comparação de pilotagem',disabled=len(selected)<2,key='sequence_run')
-        if run or restore:
+        full=None
+        if run or restore or st.session_state.get('sequence_result') or st.session_state.get('sequence_paused'):
             try:
-                gameplay=get_gameplay();opponents=[get_preset(k) for k in picked];full=digest([spec,core,gameplay,opponents]);cache=st.session_state.get('sequence_cache')
+                gameplay=gameplay_data();opponents=[get_preset(k) for k in picked]
+                full=digest(["cycle2",spec,core,gameplay,opponents])
+            except Exception as exc:st.warning(f'Contexto da comparação não verificável: {exc}')
+        if (run or restore) and full is not None:
+            try:
+                cache=st.session_state.get('sequence_cache')
                 if restore:cache=(full,restore_checkpoint(upload.getvalue(),'sequence',full))
                 if not cache or cache[0]!=full:cache=(full,{})
                 st.session_state['sequence_cache']=cache;bar=st.progress(0,text='Preparando comparação…')
                 def progress(done,total,new,reused):bar.progress(done/max(1,total),text=f'{done}/{total} políticas · {new} partidas novas · {reused} séries recuperadas')
                 report=benchmark(cards,draft,energy,focus,core,gameplay,opponents,policies=[policies[k] for k in selected],rival_policy=policies[rival],seed=seed,games=games,workers=workers,state=cache[1],seconds=stage_seconds or None,progress=progress,objective=objective)
-                st.session_state['sequence_result']=(spec,report);st.session_state.pop('sequence_paused',None)
+                st.session_state['sequence_result']=(full,report);st.session_state.pop('sequence_paused',None)
                 st.session_state['builder_memory']=merge(st.session_state['builder_memory'],report['records'])
                 bar.progress(1.,text='Comparação concluída e incorporada à memória')
-            except SearchPaused:st.session_state['sequence_paused']=spec;st.info('Etapa pausada. Continue sem alterar parâmetros.')
+            except SearchPaused:st.session_state['sequence_paused']=full;st.info('Etapa pausada. Continue sem alterar parâmetros.')
             except Exception as exc:st.error(f'Comparação não concluída: {exc}')
-        if st.session_state.get('sequence_paused')==spec:
+        if full is not None and st.session_state.get('sequence_paused')==full:
             c=st.session_state['sequence_cache'];st.download_button('Baixar checkpoint da comparação',export_checkpoint('sequence',c[0],c[1]),'checkpoint_pilotagem_v0100.json','application/json',key='sequence_ckpt',on_click='ignore')
         result=st.session_state.get('sequence_result')
-        if result and result[0]==spec:
+        if result and full is not None and result[0]==full:
             report=result[1]
             def count(row,key):return sum(r['pilot_counts']['left'].get(key,0) for r in row['screen']['rivals'])
             st.dataframe([{'IA':x['policy']['name'],'Vitórias':f'{x["screen"]["wins"]}/{x["screen"]["games"]}','Δ p.p.':round(x['comparison']['delta']*100,2) if x['comparison'] else 0,'IC p.p.':f'{x["comparison"]["lower"]*100:.1f} a {x["comparison"]["upper"]*100:.1f}' if x['comparison'] else '—','Foco % ataques':round((x['focus']['attack_share'] or 0)*100,1),'Objetivo':x['eligible'],'Sequências executadas':count(x,'sequence_committed'),'Candidatos avaliados':count(x,'sequence_candidates'),**{r['name']:f'{r["wins"]}/{r["played"]}' for r in x['screen']['rivals']}} for x in report['rows']],hide_index=True,width='stretch')
+            st.caption('Triagem: pelo menos 100 partidas por rival; limite inferior global ≥ +3 p.p. e por rival ≥ −3 p.p., com intervalos ajustados. Empates contam como não vitórias.')
             for row in report['rows']:
+                gate=row.get('validation_gate')
+                if gate is not None:
+                    if gate['accepted']:st.success(f"{row['policy']['name']}: triagem estatística aprovada; exige validação independente.")
+                    else:
+                        risks=', '.join(gate.get('regression_risks',[]))
+                        st.caption(f"{row['policy']['name']}: evidência insuficiente para promoção. "+(f"Risco de regressão: {risks}." if risks else gate.get('reason','Confira amostra e intervalo de confiança.')))
                 divergences=count(row,'win_proof_divergences')
                 if divergences:
                     st.warning(f"{row['policy']['name']}: {divergences} provas divergentes descartadas; estado restaurado e pilotagem normal retomada. Investigue antes de promover.")

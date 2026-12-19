@@ -8,7 +8,7 @@ resuming the ordinary policy. All live actions use the audited engine.
 from copy import deepcopy
 from dataclasses import replace
 from battle_engine import RuleError, NAMED_DAMAGE_SUPPORTERS
-from battle_audit import assert_state
+from battle_audit import assert_state, StateInvariantError
 from tactical_finish import _AttackPreview, _NoRandom, _NonDeterministic
 from sequence_pilot import SequencePilot
 from monte_carlo import rollout_policy, _decode, _hypotheses, sampled_battle, _seed, _value
@@ -17,7 +17,7 @@ import json
 
 NAME = 'Turno combinado · experimental'
 FAST_NAME = 'Evolução rápida · experimental'
-SCHEMA = 1
+SCHEMA = 2
 SAMPLES = 6
 HORIZON = 2
 MAX_SEARCHES = 2
@@ -82,7 +82,9 @@ def _advance(v, action):
     try:
         _apply(w,(action,))
         return w
-    except (RuleError,_NonDeterministic,IndexError,TypeError,AttributeError):
+    except StateInvariantError:
+        raise
+    except (RuleError,_NonDeterministic):
         return None
 
 
@@ -208,9 +210,19 @@ def draw_candidate(b):
     return None
 
 
-def _resume(agent,sim,actions):
+class CandidateRejected(RuleError):
+    """Only a speculative preparation was illegal; not a reference failure."""
+
+
+def _resume(agent,sim,actions,*,speculative=False):
     if actions:
-        _apply(sim,actions)
+        try:
+            _apply(sim,actions)
+        except StateInvariantError:
+            raise
+        except RuleError as exc:
+            if not speculative:raise
+            raise CandidateRejected(str(exc)) from exc
         if sim.finished:
             if sim._in_turn:sim.end_turn()
             return
@@ -238,7 +250,7 @@ class CombinedPilot(SequencePilot):
         agent=SequencePilot(self.line_map,self.profile,self.model)
         agent._context_battle=sim
         agent._turn_sequence_events=[]
-        _resume(agent,sim,actions)
+        _resume(agent,sim,actions,speculative=True)
         assert_state(sim,'Turno combinado prefixo e restante')
         others=[StrategicAgentV097(self.line_map),StrategicAgentV097(self.line_map)]
         for _ in range(HORIZON):
@@ -257,7 +269,9 @@ class CombinedPilot(SequencePilot):
             relevant=any(c.effect in ('cyrus','leaf','irida','center_lady','eevee_bag',*BOOSTS)
                          for c in p.playable_hand())
             tactical=tactical_candidate(self,b) if relevant else None
-        except (RuleError,ValueError,TypeError,AttributeError,IndexError,KeyError):
+        except StateInvariantError:
+            raise
+        except (RuleError,_NonDeterministic):
             self.pilot_counts['combo_invalid_candidate']+=1
             return super()._after_setup(b)
         candidates=[x for x in (tactical,draw) if x]
@@ -272,18 +286,21 @@ class CombinedPilot(SequencePilot):
         self.pilot_counts['combo_candidates']+=len(candidates)
         delta=[[] for _ in candidates]
         seed=_seed(b,side)^0xC0B10
-        try:
-            for i in range(SAMPLES):
-                sim=sampled_battle(b,side,own,belief,seed+104729*i)
-                ref=self._branch(deepcopy(sim),(),side)
-                for j,actions in enumerate(candidates):
+        for i in range(SAMPLES):
+            sim=sampled_battle(b,side,own,belief,seed+104729*i)
+            # A broken reference or inconsistent sample is a failed experiment.
+            ref=self._branch(deepcopy(sim),(),side)
+            for j,actions in enumerate(candidates):
+                try:
                     v=self._branch(deepcopy(sim),actions,side)
-                    delta[j].append(v-ref)
-                    self.pilot_counts['combo_pairs']+=1
-        except (RuleError,ValueError,TypeError,AttributeError,IndexError,KeyError) as e:
-            self.pilot_counts['combo_invalid']+=1
-            self.pilot_counts['combo_invalid_'+type(e).__name__]+=1
-            return super()._after_setup(b)
+                except StateInvariantError:
+                    raise
+                except CandidateRejected as e:
+                    self.pilot_counts['combo_invalid']+=1
+                    self.pilot_counts['combo_invalid_'+type(e).__name__]+=1
+                    return super()._after_setup(b)
+                delta[j].append(v-ref)
+                self.pilot_counts['combo_pairs']+=1
         eligible=[(sum(ds)/len(ds),j) for j,ds in enumerate(delta)
                   if sum(ds)/len(ds)>=MARGIN and sum(d>.02 for d in ds)>=4 and sum(d<-.02 for d in ds)<=1]
         if not eligible:return super()._after_setup(b)
