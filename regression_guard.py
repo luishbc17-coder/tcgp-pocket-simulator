@@ -34,7 +34,7 @@ def validate(model,reference_id):
 
 def guard_policy(base,model):
     from self_play import policy_id
-    if not base.get('integrated') or any(base.get(k) for k in ('regression_guard','archetype_strategy','coordinated','strategic_sequence')):
+    if not base.get('integrated') or any(base.get(k) for k in ('regression_guard','archetype_strategy','coordinated','strategic_sequence','strategic_recovery')):
         raise ValueError('Proteção exige uma referência integrada sem módulos adicionais')
     return dict(base,name=NAME,regression_guard=validate(model,policy_id(base)))
 

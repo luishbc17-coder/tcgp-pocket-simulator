@@ -33,6 +33,11 @@ def load_pilot_artifact(payload):
         selection=data['archetype_selection']
         standard.append(strategy_policy(integrated,'strict',selection))
         experimental.append(strategy_policy(integrated,'screen',selection))
+    if 'strategic_recovery' in data:
+        from strategic_recovery import recovery_policy
+        candidate=recovery_policy(integrated,data['strategic_recovery'])
+        if candidate['strategic_recovery']['cutoff'] is not None:
+            experimental.append(candidate)
     if 'regression_guard' in data:
         from regression_guard import guard_policy
         candidate=guard_policy(integrated,data['regression_guard'])
