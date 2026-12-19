@@ -1,5 +1,6 @@
 """Cycle 6. Paired public-information lookahead at ordinary retreat decisions."""
 import argparse
+from benchmark_integrity import verify_manifest, paired_summary
 import gzip
 import hashlib
 import json
@@ -48,7 +49,34 @@ class Reference(IntegratedPilot):
         b=common.base
         super().__init__(line,Profile(**b['profile']),b['model'],b['opening'],b.get('development'))
 
+def resolve_target(player, board, chosen):
+    current = player.all_in_play()
+    if (type(chosen) is not int or not 0 <= chosen < len(board)
+            or len(current) != len(board)
+            or any(a is not b for a, b in zip(board, current))):
+        raise ValueError('Invalid or stale retreat slot')
+    if chosen == 0:
+        return None
+    if board[chosen] is not player.bench[chosen-1]:
+        raise ValueError('Retreat target mismatch')
+    return board[chosen]
+
+
+def preflight(root, inputs):
+    spec = json.loads((root/'manifest_ciclo62.json').read_text())
+    verify_manifest(root, spec['sources'])
+    for role, path in zip(('memory','catalog','artifact','value'), inputs, strict=True):
+        if hashlib.sha256(Path(path).read_bytes()).hexdigest() != spec['inputs'][role]:
+            raise ValueError('Frozen benchmark input mismatch: ' + role)
+    return spec
+
+
 class Search(Reference):
+    def __init__(self, line, log=None):
+        super().__init__(line)
+        self.log_search = [] if log is None else log
+
+
     def _coordinate_action(self,b,kind,proposed):
         prior=super()._coordinate_action(b,kind,proposed)
         if kind!='retreat' or self.log_search or b.finished:
@@ -61,6 +89,9 @@ class Search(Reference):
             return prior
         old=0 if prior is None else index_of(p,prior)
         routes=self._routes(b,p,foe,cards=False)
+        board=tuple(p.all_in_play())
+        if [r['index'] for r in routes] != list(range(len(board))) or old is None:
+            raise ValueError('Inconsistent retreat routes')
         current=next(r for r in routes if r['index']==old)
         if current['finish'] or (not old and not current['danger'] and not any(r['ko'] for r in routes[1:])):
             return prior
@@ -79,13 +110,14 @@ class Search(Reference):
         self.log_search.append(dict(turn=b.turn,prior=old,chosen=new,values=values,
                                     hypotheses=len(belief),points=[p.points,foe.points],
                                     danger=current['danger'],ko=current['ko']))
-        return p.bench[new-1] if new else None
+        return resolve_target(p,board,new)
 
 def evaluate(task):
     i,j,seed,r=task
     log=[]
     class Pilot(Search):
-        log_search=log
+        def __init__(self,line):
+            super().__init__(line,log)
     row=dict(deck=i,rival=j,seed=seed,offset=r,search=log)
     arms=[('reference',Reference),('candidate',Pilot)]
     if r in (1,2,4,7):
@@ -124,10 +156,15 @@ def main():
     parser.add_argument('--workers',type=int,default=4)
     a=parser.parse_args()
     sources=(a.memory,a.catalog,a.artifact,a.value)
+    root=Path(__file__).resolve().parent
+    spec=preflight(root,sources)
     hashes={Path(p).name:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in (*sources,__file__)}
     with ProcessPoolExecutor(a.workers,initializer=init,initargs=sources) as pool_exec:
         rows=list(pool_exec.map(evaluate,tasks(),chunksize=4))
-    report=dict(schema=1,reference='a89c42491355416c',seed=BASE,rounds=ROUNDS,
+    if preflight(root,sources)!=spec:
+        raise ValueError("Benchmark changed during execution")
+    paired_summary(rows)
+    report=dict(schema=2,manifest=spec,reference='a89c42491355416c',seed=BASE,rounds=ROUNDS,
                 samples=SAMPLES,margin=MARGIN,sha256=hashes,summary=summary(rows),rows=rows)
     Path(a.output).write_bytes(gzip.compress(json.dumps(report,allow_nan=False).encode(),mtime=0))
     print(report['summary'])

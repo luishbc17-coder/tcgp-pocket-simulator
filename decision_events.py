@@ -81,31 +81,10 @@ def collect(task, selector=None):
                         selected = other
                 return super()._execute_selected(b,selected)
 
-            def _execute_planned_evolutions(self, battle):
-                # Match the default TacticalAgent iteration. Defer one application,
-                # then let subsequent choices run on the resulting state.
-                p = battle.players[battle.current]
-                for candy in [c for c in list(p.playable_hand()) if c.effect == 'rare_candy' and not p.item_locked]:
-                    made = False
-                    for mon in p.all_in_play():
-                        for evo in list(p.playable_hand()):
-                            if (evo.stage == 2 and p.turns_taken > 1
-                                and self.line_map.get(evo.evolves_from.casefold(), '').casefold() == mon.card.name.casefold()
-                                and mon.entered_at != battle.turn and mon.evolved_at != battle.turn):
-                                if not self.switch(battle,'candy',index_of(p,mon),None):
-                                    battle.rare_candy(candy, mon, evo, self.line_map)
-                                made = True
-                                break
-                        if made:
-                            break
-                for evo in sorted(list(p.playable_hand()), key=lambda c: c.stage, reverse=True):
-                    for mon in p.all_in_play():
-                        if (evo.stage in (1, 2) and evo.stage == mon.card.stage + 1
-                            and evo.evolves_from.casefold() == mon.card.name.casefold()
-                            and p.turns_taken > 1 and mon.entered_at != battle.turn and mon.evolved_at != battle.turn):
-                            if not self.switch(battle,'evolution',index_of(p,mon),None):
-                                battle.evolve(mon, evo)
-                            break
+            def _allow_default_evolution(self, battle, kind, mon):
+                player = battle.players[battle.current]
+                return not self.switch(battle, kind, index_of(player, mon), None)
+
         result = common.run(i,j,seed,offset,1,Probe)[0][0]
         if target is not None and not reached:
             raise ValueError('Unreached decision')
