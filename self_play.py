@@ -27,6 +27,8 @@ def policy_id(e):
     if e.get('coordinated'):parts.append(e['coordinated'])
     if e.get('strategic_sequence'):parts.append(e['strategic_sequence'])
     if e.get('archetype_strategy'):parts.append(e['archetype_strategy'])
+    if e.get('regression_guard'):parts.append(e['regression_guard'])
+    if e.get('strategic_recovery'):parts.append(e['strategic_recovery'])
     return sha256(json.dumps(parts,sort_keys=True,separators=(',',':')).encode()).hexdigest()[:16]
 
 
@@ -36,6 +38,24 @@ def make_agent(line,e):
     if e.get('planner'):
         from sequence_pilot import SequencePilot,PLANNER_SCHEMA
         if e['planner']!=PLANNER_SCHEMA or not e['model'] or not e['model'].get('active_exploration'):raise ValueError('Planejadora incompatível')
+        if e.get('strategic_recovery'):
+            from strategic_recovery import StrategicRecoveryPilot,recovery_policy
+            from development_model import integrated_policy
+            base={k:v for k,v in e.items() if k!='strategic_recovery'}
+            planner={k:v for k,v in base.items() if k not in ('opening','development','integrated')}
+            if integrated_policy(planner,base['opening'],base.get('development'))['integrated']!=base['integrated']:
+                raise ValueError('Referência integrada incompatível')
+            recovery_policy(base,e['strategic_recovery'])
+            return StrategicRecoveryPilot(line,base,e['strategic_recovery'])
+        if e.get('regression_guard'):
+            from regression_guard import RegressionGuardPilot,guard_policy
+            from development_model import integrated_policy
+            base={k:v for k,v in e.items() if k!='regression_guard'}
+            planner={k:v for k,v in base.items() if k not in ('opening','development','integrated')}
+            if integrated_policy(planner,base['opening'],base.get('development'))['integrated']!=base['integrated']:
+                raise ValueError('Referência integrada incompatível')
+            guard_policy(base,e['regression_guard'])
+            return RegressionGuardPilot(line,base,e['regression_guard'])
         if e.get('archetype_strategy'):
             from archetype_strategy import ArchetypeStrategyPilot,strategy_policy
             from development_model import integrated_policy

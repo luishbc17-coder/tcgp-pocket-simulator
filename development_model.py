@@ -200,13 +200,15 @@ def development_policy(planner,opening,development):
 class DevelopmentPilot(OpeningPilot):
     def __init__(self,line,profile,model,opening,development):
         super().__init__(line,profile,model,opening);self.development=development
+    def _allow_development_change(self,b,p,prior,alt,score,features):
+        return True
     def select_energy_target(self,p):
         prior=super().select_energy_target(p)
         b=self._context_battle;opts=choices(self,b,p,prior)
         if not opts:return prior
         self.pilot_counts['development_choices']+=1
-        score,alt=max(((sum(w*x for w,x in zip(self.development['weights'],v)),m) for m,v in opts),key=lambda x:x[0])
-        if score>=self.development['cutoff']:
+        score,alt,features=max(((sum(w*x for w,x in zip(self.development['weights'],v)),m,v) for m,v in opts),key=lambda x:x[0])
+        if score>=self.development['cutoff'] and self._allow_development_change(b,p,prior,alt,score,features):
             self.pilot_counts['development_changes']+=1
             self.pilot_counts['development_to_bench' if alt is not p.active else 'development_to_active']+=1
             return alt
