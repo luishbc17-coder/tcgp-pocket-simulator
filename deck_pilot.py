@@ -37,6 +37,7 @@ def describe(pilot_entry):
     if pilot_entry.get('opening'):gate_ref={'opening_reference':pilot_entry['opening']['reference_id']}
     if pilot_entry.get('development'):gate_ref={'development_reference':pilot_entry['development']['reference_id']}
     if pilot_entry.get('integrated'):gate_ref={'integrated_reference':pilot_entry['integrated']['reference_id']}
+    if pilot_entry.get('coordinated'):gate_ref={'coordinated_reference':pilot_entry['coordinated']['reference_id']}
     if pilot_entry.get('selective') or pilot_entry.get('direct'):
         from turn_combo import fast_draw_policy
         general={k:v for k,v in pilot_entry.items() if k not in ('selective','direct')}

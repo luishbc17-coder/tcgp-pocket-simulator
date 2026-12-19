@@ -369,6 +369,10 @@ class TacticalAgent(RuleAgent):
 
         return self._after_setup(battle)
 
+    def _coordinate_action(self, battle, kind, proposed):
+        """Final standard-action boundary; historical pilots pass through."""
+        return proposed
+
     def _after_setup(self, battle: Battle):
         """Remaining turn after setup/evolution/initial abilities.
 
@@ -431,7 +435,9 @@ class TacticalAgent(RuleAgent):
             return
         self._rainbow_when_useful(battle)
         if not p.energy_used and not (battle.turn == 0 and battle.first == i):
-            target = self._psychic_blaster_energy_target(battle) or self.select_energy_target(p)
+            target = self._psychic_blaster_energy_target(battle)
+            if target is None:
+                target = self._coordinate_action(battle, "energy", self.select_energy_target(p))
             if target is not None:
                 battle.attach(target)
                 if battle.finished:
@@ -525,10 +531,11 @@ class TacticalAgent(RuleAgent):
         self._budding_expeditioner_when_useful(battle)
         self._skyla_when_useful(battle)
         self._leaf_retreat_when_useful(battle)
-        destination = self._retreat_option(battle)
+        proposed = self._retreat_option(battle)
+        destination = self._coordinate_action(battle, "retreat", proposed)
         if destination:
             battle.retreat(destination)
-        elif any(c.effect == 'x_speed' for c in p.playable_hand()) and not p.item_locked and p.active and p.bench:
+        elif proposed is None and any(c.effect == 'x_speed' for c in p.playable_hand()) and not p.item_locked and p.active and p.bench:
             # Use X Speed only when it enables a desirable retreat.
             old_discount = p.retreat_discount
             p.retreat_discount += 1
