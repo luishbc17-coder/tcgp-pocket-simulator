@@ -16,7 +16,8 @@ from training_agent import Profile,CONTROL,TrainingPilot,active_profile,effectiv
 from training_memory import BalancedMemory, valid_record, MAX_SITUATIONS
 from bisect import bisect_right
 
-VERSION='0.9.21.3'; MAX_GAMES=100_000
+from memory_versions import PROFILE_MEMORY_VERSION as VERSION, SUPPORTED_TRAINING_MEMORY_VERSIONS
+MAX_GAMES=100_000
 
 def signature(d): return describe_selection(d)['signature']
 def identity(d):
@@ -36,7 +37,7 @@ def parse_imports(reports):
     for r in reports:
         if not isinstance(r,dict): continue
         kind=r.get('kind')
-        if kind=='pilot_training_memory' and r.get('version') in ('0.9.21.2',VERSION,'0.9.22','0.9.22.1','0.9.22.2','0.9.22.3','0.9.23','0.9.23.1','0.9.23.2','0.9.24'):
+        if kind=='pilot_training_memory' and r.get('version') in SUPPORTED_TRAINING_MEMORY_VERSIONS:
             for d in r.get('decks',[]):add(d)
             own_blocks=[]
             for b in r.get('used_seed_blocks',[]):
