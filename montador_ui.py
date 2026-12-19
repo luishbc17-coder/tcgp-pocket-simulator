@@ -696,14 +696,17 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     render_sequence(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
     from synergy_ui import render_synergy
     render_synergy(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,presets=presets,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
-    updated_memory=st.session_state['builder_memory']
-    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_latest_download',on_click='ignore')
-    st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
-
+    def save_evolution_records(records):
+        st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],records)
     render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
         draft=draft,energy=energy,focus=analysis_focus,objective=objective,allow_indirect=allow_indirect,
         core=core,by_id=by_id,get_gameplay=get_gameplay,presets=presets,get_preset=get_preset,
-        eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT,pilot_entry=pilot_entry)
+        eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT,pilot_entry=pilot_entry,
+        archive=st.session_state['builder_memory'],on_records=save_evolution_records)
+
+    updated_memory=st.session_state['builder_memory']
+    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_latest_download',on_click='ignore')
+    st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
 
     if n_cards==20 and energy:
         st.divider()

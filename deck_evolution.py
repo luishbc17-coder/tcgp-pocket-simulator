@@ -11,6 +11,7 @@ from deck_lab import (_indexes, _compiler, _shape, _energy_tuple, _energy_valid,
 from gameplay_catalog import evolution_line_map
 from strategic_cards import profile, diagnostic_priorities, usage_by_card
 from deck_objectives import OBJECTIVES, focus_summary, energy_review, objective_eligible
+from deck_package_search import propose_packages, single_change
 
 BUDGETS=(5000,20000,50000,100000)
 
@@ -47,7 +48,7 @@ def pareto(rows, objective):
     return [r for r,v in zip(rows,vectors) if v in front]
 
 def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
-                  objective='protagonist', budget=5000, seed=42, progress=None, allow_indirect=False, pilot_entry=None):
+                  objective='protagonist', budget=5000, seed=42, progress=None, allow_indirect=False, pilot_entry=None, package_search=False, memory=None):
     if objective not in OBJECTIVES or type(budget) is not int or not 100 <= budget <= 100000:
         raise ValueError('Objetivo ou orçamento inválido.')
     if type(seed) is not int or not 0<=seed<2**63: raise ValueError('Semente inválida.')
@@ -82,7 +83,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     inter_cap=search_cap
     search_cap-=inter_count*inter_n*k
     charged=0; completed=0; failures=0; cache={}; archive=[]; history=[]; final=[]
-    failure_log=[]; interventions=[]; learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0}); method_learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0})
+    failure_log=[]; interventions=[]; packages=[]; neighbors=defaultdict(list); learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0}); method_learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0})
     def valid(c):
         return (sum(c.values())==20 and all(0<n<=2 and get(cid)[0] for cid,n in c.items())
                 and not any(c==r[1] and set(zone)==set(r[2]) for r in rivals)
@@ -218,6 +219,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         added=dict(Counter(row['cards'])-Counter(parent['cards'])); removed=dict(Counter(parent['cards'])-Counter(row['cards']))
         d=method_learning[method]; d['tests']+=1; d['sum_delta']+=effect['delta']; d['positive']+=effect['delta']>0
         if sum(added.values())==sum(removed.values())==1:
+            neighbors[signature(parent['cards'])].append(row)
             cid=next(iter(added)); d=learning[cid]; d['tests']+=1; d['sum_delta']+=effect['delta']; d['positive']+=effect['delta']>0
             interventions.append(dict(generation=row['generation'],method=method,added=added,removed=removed,parent_cards=parent['cards'],cards=row['cards'],effect=effect,priority_delta=row['metrics']['priority']-parent['metrics']['priority'],focus_delta=row['metrics']['focus']['attack_share']-parent['metrics']['focus']['attack_share'] if row['metrics']['focus']['attack_share'] is not None and parent['metrics']['focus']['attack_share'] is not None else None))
     def ranked(rows): return sorted(rows,key=lambda r:(r['eligible'],r['conservative_score']+.15*r.get('comparison_to_original',{}).get('lower',0.),r['metrics']['win'],signature(r['cards'])),reverse=True)
@@ -230,6 +232,22 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         if set(opt['energy_types'])==set(zone) and signature(c)!=signature(base) and valid(c):
             r=evaluate(c,'search',0)
             if r and r not in archive: archive.append(r)
+    # Historical results only supply compatible starting lists; new screens are
+    # charged to the same budget and no historical rates enter the ranking.
+    historical_seeds=0
+    if memory:
+        from deck_memory import finalists
+        limit=max(0,min(4,search_cap//(search_n*k)//5))
+        for item in finalists(memory,fixed,zone,focus):
+            if historical_seeds>=limit:break
+            # Do not choose seeds using a previous validation at overlapping
+            # random blocks; unknown provenance is also excluded.
+            old_seed=item.get('seed')
+            if old_seed is None or any(abs(old_seed-s)<110_000 for s in (search_seed,intermediate_seed,validation_seed)):continue
+            c=_shape(item['cards'])
+            if not valid(c) or ('search',signature(c)) in cache:continue
+            r=evaluate(c,'search',0,method='historical_seed')
+            if r:archive.append(r);historical_seeds+=1
     gen=0; stagnant=0
     while charged+search_n*k<=search_cap and stagnant<3:
         gen+=1; old=len(archive)
@@ -244,7 +262,19 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             attempts+=1; p=rng.choice(parents); q=rng.choice(parents)
             # Reserve about half the successful slots for local tests. First
             # generation uses the reference, subsequent ones exploit elite lists.
-            if new<6:
+            bundle=None
+            # Reinvest at most three successful slots per generation in explicit
+            # packages of measured siblings. Preserve local and random exploration.
+            if package_search and 6<=new<9:
+                for parent in [base_row]+parents:
+                    proposals=propose_packages(parent,neighbors[signature(parent['cards'])],valid,
+                        lambda sig:('search',sig) in cache,limit=1)
+                    if proposals:
+                        p=parent;bundle=proposals[0]
+                        break
+            if bundle:
+                proposal=(bundle[0],'measured_package')
+            elif new<6:
                 p=base_row if gen==1 else parents[new%min(3,len(parents))]
                 proposal=local_swap(p)
                 if not proposal: proposal=mutation(p,q)
@@ -253,7 +283,16 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             cards,method=proposal
             if ('search',signature(cards)) in cache: continue
             r=evaluate(cards,'search',gen,[signature(p['cards']),signature(q['cards'])] if method=='crossover' else [signature(p['cards'])],method)
-            if r: archive.append(r); new+=1; learn(r,p)
+            if r:
+                archive.append(r); new+=1; learn(r,p)
+                if bundle:
+                    _,a,b=bundle
+                    packages.append(dict(generation=gen,base=p['cards'],a=a['cards'],b=b['cards'],combined=r['cards'],
+                        changes=[single_change(p['cards'],a['cards']),single_change(p['cards'],b['cards'])],
+                        games=r['screen']['games'],base_rate=p['metrics']['win'],a_rate=a['metrics']['win'],
+                        b_rate=b['metrics']['win'],combined_rate=r['metrics']['win'],
+                        interaction=r['metrics']['win']-a['metrics']['win']-b['metrics']['win']+p['metrics']['win'],
+                        comparison=compare(r['screen'],p['screen'])))
         best=ranked(archive)[0]
         history.append(dict(generation=gen,new_candidates=len(archive)-old,charged_games=charged,
                             best_win=best['metrics']['win'],best_focus=best['metrics']['focus'],best_cards=best['cards'],eligible=best['eligible']))
@@ -304,7 +343,16 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         if r['approved']: approved.append(r)
     chosen=ranked(approved)[0] if approved else original
     from deck_pilot import describe
-    return dict(version='0.9.24',pilot_policy=describe(pilot_entry),objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
+    # Persist only complete held-out observations; subsequent runs must
+    # simulate historical starting lists again. Namespace includes exact rivals,
+    # energy, focus, pilot and catalog; legacy blocks cannot be mixed with this.
+    from deck_memory import clean,digest
+    policy=describe(pilot_entry)
+    context=digest(['evolution_0100_c7',rivals,zone,focus,policy['id'],digest(gameplay)])
+    records=[clean(dict(cards=r['cards'],energy_types=list(zone),focus_ids=list(focus),role=[],plan='comparison',
+        stage='evolution_validation',seed=validation_seed,policy=policy['id'],context=context,
+        wins=r['screen']['wins'],games=r['screen']['games'],rivals=r['screen']['rivals'],selected=r['approved'])) for r in final]
+    return dict(version='0.10.0-beta',package_search=package_search,packages=packages,historical_seeds=historical_seeds,records=records,pilot_policy=describe(pilot_entry),objective=objective,focus=list(focus),energy_types=list(zone),budget=budget,
                 charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
                 validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
                 intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],
