@@ -22,12 +22,15 @@ from action_execution import worker_context,make_manifest,CASE_CHUNK,BENCH_CHUNK
 from action_tactics import BUCKETS,effect_group,TACTIC_EFFECTS
 from self_play import league,assign,policy_id,entry as policy_entry
 
+from memory_versions import SUPPORTED_TRAINING_MEMORY_VERSIONS
+
 MAX_GAMES=100_000
 MAX_LABELS=50_000
 
 def read_memory(m):
-    if not isinstance(m,dict) or m.get('kind')!='pilot_training_memory' or m.get('version') not in ('0.9.21.2','0.9.21.3','0.9.22','0.9.22.1','0.9.22.2','0.9.22.3','0.9.23','0.9.23.1','0.9.23.2',VERSION):raise ValueError('Importe uma memória de treinamento compatível')
-    Profile(**m['profile'])
+    if not isinstance(m,dict) or m.get('kind')!='pilot_training_memory' or m.get('version') not in SUPPORTED_TRAINING_MEMORY_VERSIONS:raise ValueError('Importe uma memória de treinamento compatível')
+    try:Profile(**m['profile'])
+    except (KeyError,TypeError,ValueError) as exc:raise ValueError('Perfil de memória inválido') from exc
     for k in ('decks','situations','used_seed_blocks'):
         if not isinstance(m.get(k),list):raise ValueError('Memória inválida: '+k)
     if len(m['situations'])>100_000:raise ValueError('Memória acima de 100 mil registros')
