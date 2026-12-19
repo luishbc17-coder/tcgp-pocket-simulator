@@ -3,6 +3,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 import energy_search8 as es
+from bench_energy81 import BenchSearch
 
 
 def route(**changes):
@@ -76,3 +77,31 @@ class EnergyTests(TestCase):
         self.active.damage = 0
         self.assertIs(self.decide(self.bench), self.bench)
         es.mc.sampled_battle.assert_not_called()
+
+    def use_bench_search(self):
+        self.agent = object.__new__(BenchSearch)
+        self.agent.audit = dict(search=[], fallback=0)
+        self.agent.line_map = {}
+        p = self.b.players[0]
+        p.all_in_play = lambda: [p.active, *p.bench]
+        return p
+
+    def test_bench_search_skips_single_target_before_projection(self):
+        self.use_bench_search()
+        self.assertIs(self.decide(self.bench), self.bench)
+        es.vector.assert_not_called()
+
+    def test_bench_search_preserves_active_before_projection(self):
+        p = self.use_bench_search()
+        p.bench.append(Obj(ability=''))
+        self.assertIs(self.decide(self.active), self.active)
+        es.vector.assert_not_called()
+
+    def test_bench_search_preserves_indices_for_identical_cards(self):
+        p = self.use_bench_search()
+        p.bench.append(Obj(ability=''))
+        self.assertIs(self.decide(self.bench), p.bench[1])
+        self.assertEqual([c.args[3] for c in es.mc.continuation.call_args_list], [1, 2]*3)
+        self.assertEqual(es.vector.call_count, 2)
+        self.assertIs(self.decide(self.bench), self.bench)
+        self.assertEqual(es.vector.call_count, 2)

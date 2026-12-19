@@ -33,6 +33,8 @@ def challenger(routes, prior):
 
 
 class EnergySearch(rs.Search):
+    bench_only = False
+
     def __init__(self, line, audit):
         super().__init__(line)
         self.audit = audit
@@ -43,6 +45,8 @@ class EnergySearch(rs.Search):
             return prior
         side = b.current
         p = b.players[side]
+        if self.bench_only and (prior is p.active or len(p.bench) < 2):
+            return prior
         if (not p.bench or not rs.legal(b, p, kind, prior) or
                 not p.active.energy or not p.active.damage or
                 any(m.ability in TRIGGERS for m in p.all_in_play())):
@@ -50,7 +54,8 @@ class EnergySearch(rs.Search):
         board = p.all_in_play()
         old = rs.index_of(p, prior)
         routes = {k: dict(zip(FEATURES, vector(self, b, p, kind, target), strict=True))
-                  for k, target in enumerate(board) if rs.legal(b, p, kind, target)}
+                  for k, target in enumerate(board)
+                  if (k or not self.bench_only) and rs.legal(b, p, kind, target)}
         other = challenger(routes, old)
         if other is None:
             return prior
