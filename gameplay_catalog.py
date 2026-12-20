@@ -467,7 +467,93 @@ def _recognize_trainer(r: dict):
 
 
 # Exact C2 printing, name, attack, cost, printed damage, rules text and handler.
+_C2_ABILITIES = {
+    'c2-005': ('Venomoth', 'Stinging Scales',
+               "Once during your turn, you may use this Ability. Do 10 damage to each of your opponent's Pokémon that has damage on it.", 'stinging_scales'),
+    'c2-037': ('Stunfisk', 'Body Trap',
+               "If this Pokémon is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 20 damage to the Attacking Pokémon.", 'body_trap'),
+    'c2-041': ('Togekiss', 'Cheering Tailwind',
+               "As long as this Pokémon is in play, attacks used by your Basic Pokémon do +30 damage to your opponent's Active Pokémon.", 'cheering_tailwind'),
+    'c2-056': ('Claydol', 'Seal in Clay',
+               "As long as this Pokémon is in play, each player can't attach any Pokémon Tools from their hand.", 'seal_in_clay'),
+    'c2-078': ('Pidgeot', 'Mach Draw',
+               'Once during your turn, you may use this Ability. Draw a card.', 'mach_draw'),
+}
+
+_C2_TRAINERS = {
+    'c2-083': ('Silver Feather', 'Item',
+               'Attach 2 [ W ] Energy from your discard pile to your Active Lugia ex.', 'silver_feather'),
+    'c2-084': ('Giant Bomb', 'Tool',
+               "If this card is attached to a Pokémon, discard it at the end of your opponent's turn. If the Pokémon this card is attached to is in the Active Spot and takes 120 or more damage from an attack from your opponent's Pokémon, do 80 damage to the Attacking Pokémon.", 'giant_bomb'),
+    'c2-085': ('Canari', 'Supporter',
+               'Put 2 random Basic [ L ] Pokémon from your deck into your hand.', 'canari'),
+    'c2-086': ('Grimsley', 'Supporter',
+               "Flip a coin. If heads, during this turn, attacks used by your Liepard or Bisharp do +100 damage to your opponent's Active Pokémon.", 'grimsley'),
+    'c2-087': ('Young Expeditioner', 'Supporter',
+               "During your opponent's next turn, all of your Basic Pokémon take −20 damage from attacks from your opponent's Pokémon.", 'young_expeditioner'),
+    'c2-088': ('Sunken Temple', 'Stadium',
+               "Prevent all damage done to Benched Pokémon (both yours and your opponent's) by the opponent's attacks and Abilities.", 'sunken_temple'),
+}
+
 _C2_ATTACKS = {
+    'c2-003': ('Bellossom', 'Petal Blizzard', 'GG', None,
+               "This attack does 40 damage to each of your opponent's Pokémon.", 'spread_40'),
+    'c2-008': ('Golisopod', 'Armor Press', 'GGC', 60,
+               "During your opponent's next turn, this Pokémon takes −30 damage from attacks.", 'armor_press'),
+    'c2-009': ('Dhelmise', 'Push Down', 'GG', 50,
+               "Switch out your opponent's Active Pokémon to the Bench. (Your opponent chooses the new Active Pokémon.)", 'push_down'),
+    'c2-013': ('Braixen', 'Alluring Fireball', 'RR', None,
+               "Switch in 1 of your opponent's Benched Pokémon to the Active Spot. If you do, this attack does 40 damage to the new Active Pokémon.", 'alluring_fireball'),
+    'c2-014': ('Mega Delphox ex', 'Mystic Flare', 'RRC', 110,
+               "Your opponent's Active Pokémon is now Burned and Confused.", 'mystic_flare'),
+    'c2-019': ('Kingdra', 'Aqua Burst', 'W', 30,
+               'This attack does 30 damage for each [W] Energy attached to this Pokémon.', 'aqua_burst'),
+    'c2-022': ('Lapras', 'Tornado Shot', 'WW', 40,
+               "Discard a [W] Energy from this Pokémon, and this attack also does 30 damage to 1 of your opponent's Benched Pokémon.", 'tornado_shot'),
+    'c2-026': ('Wishiwashi', 'Dive', 'W', 40,
+               "Flip a coin. If heads, during your opponent's next turn, prevent all damage from—and effects of—attacks done to this Pokémon.", 'dive'),
+    'c2-028': ('Toxapex', 'Pin Missile', 'WW', 40,
+               'Flip 4 coins. This attack does 40 damage for each heads.', 'pin_missile'),
+    'c2-029': ('Pikachu', 'Volt Switch', 'L', 20,
+               'Switch this Pokémon with 1 of your Benched [L] Pokémon.', 'volt_switch'),
+    'c2-030': ('Alolan Raichu', 'Zip-Zap Surfing', 'LLL', 80,
+               "During this turn, if this Pokémon moved from your Bench to the Active Spot, your opponent's Active Pokémon is now Paralyzed.", 'zip_zap'),
+    'c2-032': ('Lanturn', 'Aqua Spark', 'LCC', 60,
+               'If this Pokémon has any [W] Energy attached, this attack does 60 more damage.', 'aqua_spark'),
+    'c2-033': ('Rotom', 'Junk Spark', 'LL', 10,
+               'This attack does 10 more damage for each Item card in your discard pile.', 'junk_spark'),
+    'c2-042': ('Natu', 'Triple Strike', 'P', 10,
+               'Flip 3 coins. This attack does 10 damage for each heads.', 'triple_strike'),
+    'c2-043': ('Xatu', 'Psychic', 'PP', 10,
+               "This attack does 40 more damage for each Energy attached to your opponent's Active Pokémon.", 'psychic_40'),
+    'c2-047': ('Hoopa', 'Devilish Hands', 'PPP', None,
+               "1 of your opponent's Pokémon is chosen at random 6 times. For each time a Pokémon was chosen, do 20 damage to it.", 'devilish_hands'),
+    'c2-048': ('Sinistea', 'Dual Draw', 'C', None,
+               'Each player draws a card.', 'dual_draw'),
+    'c2-049': ('Polteageist', 'Poltergeist', 'P', 40,
+               "Look at your opponent's hand, and this attack does 40 damage for each Trainer card you find there.", 'poltergeist'),
+    'c2-050': ('Machop', 'Training', 'F', None,
+               'Take a [F] Energy from your Energy Zone and attach it to this Pokémon.', 'training'),
+    'c2-052': ('Machamp', 'Goal-Saving Chop', 'FFFC', 100,
+               "During your opponent's next turn, they can't get any points.", 'goal_saving'),
+    'c2-057': ('Relicanth', 'Dive', 'CCC', 50,
+               "Flip a coin. If heads, during your opponent's next turn, prevent all damage from—and effects of—attacks done to this Pokémon.", 'dive'),
+    'c2-061': ('Sharpedo', 'Crunch', 'DDD', 70,
+               "Discard a random Energy from your opponent's Active Pokémon.", 'crunch'),
+    'c2-065': ('Bisharp', 'Slashing Strike', 'DC', 90,
+               "During your next turn, this Pokémon can't use Slashing Strike.", 'slashing_strike'),
+    'c2-066': ('Kingambit', 'Slashing Strike', 'DCC', 130,
+               "During your next turn, this Pokémon can't use Slashing Strike.", 'slashing_strike'),
+    'c2-070': ('Galarian Perrserker ex', 'Scritch-Scratch Nails', 'MC', 70,
+               "Flip 2 coins. For each heads, discard a random Energy from your opponent's Active Pokémon.", 'scratch_nails'),
+    'c2-071': ('Mawile', 'Surprise Attack', 'M', 60,
+               'Flip a coin. If tails, this attack does nothing.', 'surprise_attack'),
+    'c2-072': ('Jirachi', 'Doom Desire', 'MC', None,
+               "Discard all Energy from this Pokémon. At the end of your opponent's next turn, Knock Out the Defending Pokémon.", 'doom_desire'),
+    'c2-075': ('Dragapult', 'Dragon Darts', 'RPC', None,
+               "This attack does 60 damage to 2 of your opponent's Pokémon.", 'dragon_darts'),
+    'c2-077': ('Pidgeotto', 'Peck Bugs', 'CC', 30,
+               "If your opponent's Active Pokémon is a [G] Pokémon, this attack does 40 more damage.", 'peck_bugs'),
     'c2-006': ('Shuckle', 'Double Whip', 'G', 30,
                'Flip 2 coins. This attack does 30 damage for each heads.', 'two_coins_30_each'),
     'c2-011': ('Volcarona', 'Heat Wave', 'CC', 30,
@@ -1038,6 +1124,11 @@ def _recognize_ability(r: dict) -> str:
         return ''
     name = data.get('name')
     effect = data.get('effect')
+    spec = _C2_ABILITIES.get(r.get('id'))
+    if spec:
+        if (r['name'], name) != spec[:2] or not _same_text(effect, spec[2]):
+            raise UnsupportedEffect('Habilidade C2 divergente')
+        return spec[3]
     if (r['name'] == 'Flygon ex' and name == 'Sand Slammer' and _same_text(effect,
             "During Pokémon Checkup, if this Pokémon is in the Active Spot, do 10 damage to each of your opponent's Pokémon.")):
         return 'sand_slammer'
@@ -1203,6 +1294,18 @@ def compile_card(raw: dict) -> Card:
     """Fail closed: no silent approximation of abilities, tools or card text."""
     if not isinstance(raw, dict) or not raw.get('id') or not raw.get('name'):
         raise UnsupportedEffect('Incomplete card identity')
+    if raw['id'] in _C2_ABILITIES and not (raw.get('ability') or {}).get('exists'):
+        raise UnsupportedEffect('Habilidade C2 ausente')
+    if raw['id'] in _C2_ATTACKS and not any(
+            a and a.get('name') == _C2_ATTACKS[raw['id']][1]
+            for a in (raw.get('attacks') or {}).values()):
+        raise UnsupportedEffect('Ataque C2 ausente')
+    spec = _C2_TRAINERS.get(raw['id'])
+    if spec:
+        if (raw.get('type') != 'Trainer' or (raw['name'], raw.get('subtype')) != spec[:2]
+                or not _same_text(raw.get('card_text'), spec[2])):
+            raise UnsupportedEffect('Treinador C2 divergente')
+        return Card(raw['id'], raw['name'], spec[1].lower(), effect=spec[3])
     if raw.get('type') == 'Trainer' and (raw.get('stage') or raw['name'] in FOSSIL_NAMES):
         if (raw['name'] in FOSSIL_NAMES and raw.get('stage') == 'Basic'
                 and str(raw.get('subtype', '')).casefold() == 'item'
@@ -1420,7 +1523,8 @@ def compile_card(raw: dict) -> Card:
     tags = tuple(tag.casefold() for tag in raw_tags)
     second_type = str(raw.get('subtype_2') or '').casefold()
     # Fail closed on unfamiliar dual-type cards until their interactions are audited.
-    dual_types = {'Mega Greninja ex': ('water', 'darkness'),
+    dual_types = {'Mega Delphox ex': ('fire', 'psychic'),
+                  'Mega Greninja ex': ('water', 'darkness'),
                   'Mega Mewtwo X ex': ('psychic', 'fighting')}
     if second_type or 'dual_type' in tags or raw['name'] in dual_types:
         if (element, second_type) != dual_types.get(raw['name']):

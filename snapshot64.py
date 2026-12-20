@@ -43,7 +43,10 @@ def verify(path, spec):
             raise ValueError('Unsupported file size')
         valid = [metadata(spec)]
         # Preserve both previously published snapshot source pairs exactly.
-        original = {**spec['sources'], **spec.get('before_c2', {})}
+        first_c2 = {**spec['sources'], **spec.get('first_c2', {})}
+        if 'first_c2' in spec:
+            valid.append(metadata(dict(spec, sources=first_c2)))
+        original = {**first_c2, **spec.get('before_c2', {})}
         if 'before_c2' in spec:
             valid.append(metadata(dict(spec, sources=original)))
         if 'previous_engine' in spec:

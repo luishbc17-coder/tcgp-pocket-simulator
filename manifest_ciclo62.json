@@ -5,18 +5,18 @@
     "action_adaptive.py": "606cd2d6321a041b3ccaf1db2a3fca927e1a8d338db20114d942274cc716f2eb",
     "action_explore.py": "643d8132e82a62e11f7440a915c85a01da8ef80b0ad62113ac5dc62d07a5cb7e",
     "action_learning.py": "a9791662f8f081eca1f23cc92b69cb80253a3101cef4a35561166d27482cd67b",
-    "action_tactics.py": "f59fc1ffdd536d57c03564a2f71ffe2df53dbca3b5a76fc1be0ced356b379111",
+    "action_tactics.py": "237386cb34211f69d84a86df7e0fec3bf218e7c85bd0b2062c0eb46d80243480",
     "action_uncertainty.py": "5a05a3799147256212036d1a79606369a68522014179e08fea44c1ceeb5e5a8c",
     "batch_runner.py": "505c0f639a9b3c147ab0c514ff413396e121f0ae3ed150b3010772ff09b636af",
     "battle_audit.py": "a0e1ae9f03ec0a029f1ce783c6103c740853ad82239f5d6eb55cd6f4719fe294",
-    "battle_engine.py": "9bd94c30aa51cb1482a4eb6df406ae52b63ab9790484e8e650a5f83b43c30705",
+    "battle_engine.py": "42ec99d94741e54b6847dff10b67a94a1d74181b0c97cd23a01a3522808b8cff",
     "battle_metrics.py": "8a45a4d4dfa99e74a62482d5e393004f5626189081ae6283024e6a0a00a3b37b",
     "decision_events.py": "9e5cfcc2073cd30e35bda627e41b744d2bf0eb572496a3f2cb9cdb1da70c525a",
     "decision_pilot.py": "c382416afdcbf07254597ba2abee90c74d17dbe0d365173e341cd4c5d89bbb7a",
     "deck_identity.py": "9225c09dccc088256cb3f8428676ab78efa9c25086c16840ef459ac33db37d43",
     "development_model.py": "b9372836da0b84b1a8b68774b079625ca67d495f25c106a4384cb5966190e618",
     "evolution_statistics.py": "c35f5ede15f3e2f8c40f0a885eff8573886dc597048541503c02c3f7f423bb60",
-    "gameplay_catalog.py": "2e0396cb8051207cba939760ed41fa88f6ae642831ac8d46678a7cc2fdd8dfce",
+    "gameplay_catalog.py": "ffae4af4adccc05b4b6cb294464951f902e15e7621a865c6768cebd1e7328a5a",
     "match_diagnostics.py": "14e8aab07666e72e0194590ce49ea2e30922121507d09c266e9eba8c74e37716",
     "matchup_compatibility.py": "199ce56aa82af2476db3e5599e9d12a87a08f43f3ed1fa3d205e51754e5b74c3",
     "memory_versions.py": "8c57b56bd6058967536bdb6489bd3fb22dc2f408c2e299bf557ac6aed6ccbbe7",
@@ -36,9 +36,9 @@
     "sequence_pilot.py": "0b898ef8de8b2eb31e8db4ddf1dc38f0964de92211d2eec22a212d590e8acf42",
     "state_clone.py": "847ee346de6fbd0cb069b2ac3a65e9ea743fb3f9814648a15ee05852e09f158b",
     "strategic_agent.py": "fd68850482e0d5a43de5f0289f018f1662b0bd04ffa2dacb16209613a34a4a69",
-    "tactical_agent.py": "7a2e282d419c34c3f55e88c8c7017a4fed531f8fb2988005ba0886a079fb6a82",
+    "tactical_agent.py": "3288d220a63f32305d74ff24379c0f3dd3a4bcb38c855530a21dc6bedba035f8",
     "tactical_finish.py": "ce531b5564ce97b5a343e7ed2b9a4d999621ab08736e3a28349e928212566147",
-    "training_agent.py": "a7ad9d04aba9083bf8d6d4581f43e1bbd852bf54ffeb4433aefb5b3fa02f2d88",
+    "training_agent.py": "ab2f4296e316dd3e1a3ac9c7144f0108508ecb7bd20bc57ce71ee1099cdb46a5",
     "turn_combo.py": "208df327e7100505d1702c499b8ac216b073f7d492caa9d2b2d3123e028c22f6",
     "winning_turn.py": "fa94795b7754b7cd441eff0b2e867bc9683ff155d7f9e216ee6da00de0dfb224",
     "benchmark_integrity.py": "01449115b0881ae97ed2f5f5f6ebb46a258c39a802da06f9c8b616b68a132c40"
@@ -52,5 +52,12 @@
   "before_c2": {
     "battle_engine.py": "decfc173145fe0d78fa07a8ffef2cf0aeab489f2ac68a857f06a9bd2c82c8ab0",
     "gameplay_catalog.py": "226a9c36368f78fa23162b20f086c8d898852945eb77fa89123f5fa5386ecebb"
+  },
+  "first_c2": {
+    "action_tactics.py": "f59fc1ffdd536d57c03564a2f71ffe2df53dbca3b5a76fc1be0ced356b379111",
+    "battle_engine.py": "9bd94c30aa51cb1482a4eb6df406ae52b63ab9790484e8e650a5f83b43c30705",
+    "gameplay_catalog.py": "2e0396cb8051207cba939760ed41fa88f6ae642831ac8d46678a7cc2fdd8dfce",
+    "tactical_agent.py": "7a2e282d419c34c3f55e88c8c7017a4fed531f8fb2988005ba0886a079fb6a82",
+    "training_agent.py": "a7ad9d04aba9083bf8d6d4581f43e1bbd852bf54ffeb4433aefb5b3fa02f2d88"
   }
 }

@@ -27,7 +27,7 @@ def tactic_options(b,p):
         elif e=='irida' and c.kind=='supporter' and any(m.damage and 'water' in m.energy for m in p.all_in_play()):out.append((i,0))
         elif e in ('center_lady','potion') and c.kind==('supporter' if e=='center_lady' else 'item'):
             out.extend((i,j) for j,m in enumerate(p.all_in_play()) if m.damage>0 or (e=='center_lady' and m.has_special_condition))
-        elif e in ('giant_cape','elegant_cape') and c.kind=='tool':
+        elif e in ('giant_cape','elegant_cape') and c.kind=='tool' and not b.tools_locked():
             out.extend((i,j) for j,m in enumerate(p.all_in_play()) if not m.tool and (e!='elegant_cape' or m.card.stage==1))
     return out
 

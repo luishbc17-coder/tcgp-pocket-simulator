@@ -188,6 +188,10 @@ class TacticalAgent(RuleAgent):
         i = battle.current
         p, foe = battle.players[i], battle.players[1-i]
         battle.begin_turn()
+        battle.play_c2_actions()
+        if battle.finished:
+            battle.end_turn()
+            return
         self._guzma_when_useful(battle, urgent_only=True)
         if battle.finished:
             battle.end_turn()
@@ -293,7 +297,7 @@ class TacticalAgent(RuleAgent):
                 else:
                     target = next((x for x in p.bench if x.card.has_type('water') and not x.tool), None)
             if target:
-                battle.equip_tool(card, target)
+                battle.try_equip(card, target)
 
         # v0.9.12 optional public-state sequencing hook. Earlier agents keep
         # their original evolution order; no engine legality rules change.
@@ -570,7 +574,7 @@ class TacticalAgent(RuleAgent):
         for tool in [c for c in list(p.playable_hand()) if c.effect == 'memory_light']:
             target = next((m for m in p.all_in_play() if m.pre_evolutions and not m.tool), None)
             if target:
-                battle.equip_tool(tool, target)
+                battle.try_equip(tool, target)
         self._korrina_when_useful(battle)
         self._elemental_switch_when_useful(battle)
         self._genome_converter_when_useful(battle)

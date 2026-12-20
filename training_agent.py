@@ -187,5 +187,5 @@ class TrainingPilot(AblationPilot):
                     if self.record and len(self.training_records)<64:
                         candidates=[dict(index=i,name=x.card.name,score=int(x is m),hp=x.max_hp-x.damage) for i,x in enumerate(p.all_in_play()) if x.card.stage==1 and not x.tool]
                         self.training_records.append(dict(state=public_state(battle),chosen_index=0,decision='tool_protection',chosen=m.card.name,alternatives=candidates,alternatives_total=len(candidates)))
-                    battle.equip_tool(cape,m);return
+                    battle.try_equip(cape,m);return
         super()._elegant_cape_when_useful(battle)
