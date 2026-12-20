@@ -476,7 +476,7 @@ def comparison_scope(mode):
         used=len(config['slugs'])
         source=config.get('source_url')
         observed=config.get('source_date') or 'data não informada'
-        caption=f'Top {ranked} do ranking publicado; {used} listas disponíveis na biblioteca. Recorte: {observed}.'
+        caption=f'Limitless · C1 Standard · Top {ranked} em {observed} · {used} listas na biblioteca.'
         st.caption(caption+ (f' [Fonte do ranking]({source})' if source else ''))
         unmatched=len(config.get('unmatched',()))
         repeated=len(config.get('duplicate_ranks',()))
@@ -973,34 +973,34 @@ if current_view == 'Testar ideias':
             'listas existentes. Só recomenda desempenho após partidas realmente executadas.')
 
     # External data is a dated snapshot, not inferred from current local games.
-    if 'limitless_snapshot_v0913' not in st.session_state:
-        st.session_state['limitless_snapshot_v0913'] = default_snapshot()
+    if 'limitless_snapshot_20261220' not in st.session_state:
+        st.session_state['limitless_snapshot_20261220'] = default_snapshot()
     with st.expander('📊 Referência externa — Play Limitless', expanded=False):
-        st.caption('Fonte: Play Limitless, Pokémon TCG Pocket. Retrato consultado em 19/11/2026; '
-                   'não é atualização automática. A participação e o win rate da tabela pertencem '
-                   'aos torneios, NÃO são resultados do nosso simulador.')
+        st.caption('Play Limitless · Pocket · Tabela padrão do site. Os resultados são de torneios. A atualização é manual.')
         st.link_button('Abrir dados do Limitless', REFERENCE_URL)
         snapshot_file = st.file_uploader('Importar snapshot JSON validado (opcional)',type=['json'],
                                          key='limitless_import_v0913')
         if snapshot_file is not None and st.button('Validar e aplicar snapshot',key='limitless_apply_v0913'):
             try:
                 incoming=json.loads(snapshot_file.getvalue().decode('utf-8'))
-                st.session_state['limitless_snapshot_v0913']=validate_snapshot(incoming)
+                st.session_state['limitless_snapshot_20261220']=validate_snapshot(incoming)
                 st.success('Snapshot validado; participações externas atualizadas nesta sessão.')
             except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
                 st.error(f'Não foi possível importar o snapshot: {exc}')
-        snapshot=st.session_state['limitless_snapshot_v0913']
-        st.caption(f"Último retrato: {snapshot.get('observed_on','sem data')} · "
-                   f"{len(snapshot['archetypes'])} arquétipos nesta amostra. "
-                   'O restante do meta permanece fora da amostra.')
+        snapshot=st.session_state['limitless_snapshot_20261220']
+        st.caption(f"{snapshot['observed_on']} · {len(snapshot['archetypes'])} arquétipos")
+        if snapshot == default_snapshot():
+            pop = snapshot['population']
+            st.caption(f"{pop['tournaments']} torneios · {pop['players']} jogadores · "
+                       f"{pop['matches_or_games']} partidas. {snapshot['scope_note']}")
         st.dataframe([{'Arquétipo':a['name'], 'Participação (%)':a['share_pct'],
                        'Win rate externo (%)':a.get('observed_win_pct'),
-                       'Decks registrados':a.get('count')}
+                       'Decks registrados':a.get('count'), 'Lista local':'Sim' if a['slug'] in DECKS else 'Não'}
                       for a in snapshot['archetypes']],
                      use_container_width=True,hide_index=True)
         st.download_button('Baixar snapshot versionado (JSON)',
                            data=json.dumps(snapshot,ensure_ascii=False,indent=2),
-                           file_name='limitless_pocket_snapshot_v0913.json',mime='application/json',
+                           file_name=f'limitless_pocket_snapshot_{snapshot["observed_on"]}.json',mime='application/json',
                            key='limitless_download_v0913')
 
     st.markdown('### Começar por uma carta favorita')

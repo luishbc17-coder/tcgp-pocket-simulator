@@ -13,27 +13,38 @@ from typing import Any
 REFERENCE_URL = 'https://play.limitlesstcg.com/decks?game=POCKET'
 SNAPSHOT = {
     'kind': 'external_metagame_snapshot', 'provider': 'Play Limitless',
-    'game': 'POCKET', 'observed_on': '2026-11-19',
+    'game': 'POCKET', 'observed_on': '2026-12-20',
     'source_url': REFERENCE_URL, 'scope_note':
-    'Tabela de decks do Limitless consultada em 19/11/2026; os filtros/período do site podem mudar. ' 
-    'Esta amostra retém os 15 arquétipos mais frequentes no resultado consultado.',
-    'population': {'tournaments': 75, 'players': 8828, 'matches_or_games': 27122},
+    '25 primeiras linhas por frequência, na ordem do Play Limitless. '
+    'Variantes separadas conforme a fonte. Os pesos podem se sobrepor '
+    'e não indicam jogadores únicos.',
+    'population': {'tournaments': 10, 'players': 739, 'matches_or_games': 2074},
     'archetypes': [
-        {'slug': 'charizard_entei', 'name': 'Mega Charizard Y ex / Entei ex', 'count': 1087, 'share_pct': 12.31, 'observed_win_pct': 50.49},
-        {'slug': 'suicune_baxcalibur', 'name': 'Suicune ex / Baxcalibur', 'count': 669, 'share_pct': 7.58, 'observed_win_pct': 51.64},
-        {'slug': 'umbreon_hydreigon', 'name': 'Umbreon / Hydreigon', 'count': 534, 'share_pct': 6.05, 'observed_win_pct': 46.89},
-        {'slug': 'hoopa_mega_absol', 'name': 'Hoopa ex / Mega Absol ex', 'count': 530, 'share_pct': 6.00, 'observed_win_pct': 53.97},
-        {'slug': 'mega_lucario_lucario', 'name': 'Mega Lucario ex / Lucario', 'count': 444, 'share_pct': 5.03, 'observed_win_pct': 50.91},
-        {'slug': 'vespiquen_shuckle', 'name': 'Vespiquen ex / Shuckle ex', 'count': 440, 'share_pct': 4.98, 'observed_win_pct': 53.69},
-        {'slug': 'mega_altaria_greninja', 'name': 'Mega Altaria ex / Greninja', 'count': 402, 'share_pct': 4.55, 'observed_win_pct': 53.79},
-        {'slug': 'greninja_ex_mega_greninja', 'name': 'Mega Greninja ex / Greninja ex', 'count': 397, 'share_pct': 4.50, 'observed_win_pct': 43.54},
-        {'slug': 'altaria_espeon', 'name': 'Mega Altaria ex / Espeon', 'count': 370, 'share_pct': 4.19, 'observed_win_pct': 54.25},
-        {'slug': 'magnezone_miraidon', 'name': 'Magnezone / Miraidon ex', 'count': 358, 'share_pct': 4.06, 'observed_win_pct': 54.54},
-        {'slug': 'giratina_dragonair', 'name': 'Giratina ex / Dragonair', 'count': 334, 'share_pct': 3.78, 'observed_win_pct': 49.76},
-        {'slug': 'mega_manectric_heliolisk', 'name': 'Mega Manectric ex / Heliolisk', 'count': 312, 'share_pct': 3.53, 'observed_win_pct': 50.81},
-        {'slug': 'mega_mewtwo_x_mew', 'name': 'Mega Mewtwo X ex / Mew ex', 'count': 249, 'share_pct': 2.82, 'observed_win_pct': 48.46},
-        {'slug': 'mega_sceptile_greninja', 'name': 'Mega Sceptile ex / Greninja', 'count': 206, 'share_pct': 2.33, 'observed_win_pct': 51.88},
-        {'slug': 'hydreigon_mega_absol', 'name': 'Hydreigon / Mega Absol ex', 'count': 188, 'share_pct': 2.13, 'observed_win_pct': 54.37},
+        {'slug': 'trainers_final_007_miraidon_ex_magnezone', 'name': 'Miraidon ex / Magnezone', 'count': 96, 'share_pct': 12.99, 'observed_win_pct': 52.03},
+        {'slug': 'hydreigon_mega_absol', 'name': 'Hydreigon / Mega Absol ex', 'count': 64, 'share_pct': 8.66, 'observed_win_pct': 55.4},
+        {'slug': 'trainers_final_008_suicune_ex_blastoise', 'name': 'Suicune ex / Blastoise', 'count': 56, 'share_pct': 7.58, 'observed_win_pct': 48.29},
+        {'slug': 'entei_charizard', 'name': 'Entei ex / Charizard', 'count': 41, 'share_pct': 5.55, 'observed_win_pct': 57.89},
+        {'slug': 'mega_lucario_lucario', 'name': 'Mega Lucario ex / Lucario', 'count': 36, 'share_pct': 4.87, 'observed_win_pct': 58.02},
+        {'slug': 'magnezone_miraidon', 'name': 'Magnezone / Miraidon ex', 'count': 34, 'share_pct': 4.6, 'observed_win_pct': 47.55},
+        {'slug': 'lugia_piplup', 'name': 'Lugia ex / Piplup ex', 'count': 33, 'share_pct': 4.47, 'observed_win_pct': 45.61},
+        {'slug': 'altaria_espeon', 'name': 'Mega Altaria ex / Espeon', 'count': 31, 'share_pct': 4.19, 'observed_win_pct': 53.62},
+        {'slug': 'mega_diancie_carbink', 'name': 'Mega Diancie ex / Carbink', 'count': 30, 'share_pct': 4.06, 'observed_win_pct': 50.82},
+        {'slug': 'dedenne_indeedee', 'name': 'Dedenne ex / Indeedee ex', 'count': 29, 'share_pct': 3.92, 'observed_win_pct': 52.48},
+        {'slug': 'charizard_entei', 'name': 'Mega Charizard Y ex / Entei ex', 'count': 28, 'share_pct': 3.79, 'observed_win_pct': 50},
+        {'slug': 'vespiquen_shuckle', 'name': 'Vespiquen ex / Shuckle ex', 'count': 23, 'share_pct': 3.11, 'observed_win_pct': 50},
+        {'slug': 'altaria_polteageist', 'name': 'Mega Altaria ex / Polteageist', 'count': 23, 'share_pct': 3.11, 'observed_win_pct': 46.02},
+        {'slug': 'mega_delphox_greninja', 'name': 'Mega Delphox ex / Greninja', 'count': 21, 'share_pct': 2.84, 'observed_win_pct': 48.61},
+        {'slug': 'mega_altaria_greninja', 'name': 'Mega Altaria ex / Greninja', 'count': 18, 'share_pct': 2.44, 'observed_win_pct': 57.58},
+        {'slug': 'pikachu_pawmot', 'name': 'Pikachu ex / Pawmot', 'count': 18, 'share_pct': 2.44, 'observed_win_pct': 51.14},
+        {'slug': 'dupla_a07_magnezone_ex_magnezone', 'name': 'Magnezone ex / Magnezone', 'count': 15, 'share_pct': 2.03, 'observed_win_pct': 59.15},
+        {'slug': 'hoopa_mega_absol', 'name': 'Hoopa ex / Mega Absol ex', 'count': 15, 'share_pct': 2.03, 'observed_win_pct': 52.08},
+        {'slug': 'mega_mewtwo_x_mantyke', 'name': 'Mega Mewtwo X ex / Mantyke', 'count': 13, 'share_pct': 1.76, 'observed_win_pct': 57.75},
+        {'slug': 'mega_eelektross_eelektross', 'name': 'Mega Eelektross ex / Eelektross', 'count': 12, 'share_pct': 1.62, 'observed_win_pct': 42.86},
+        {'slug': 'hoopa_togekiss', 'name': 'Hoopa ex / Togekiss', 'count': 12, 'share_pct': 1.62, 'observed_win_pct': 41.3},
+        {'slug': 'mega_manectric_heliolisk', 'name': 'Mega Manectric ex / Heliolisk', 'count': 11, 'share_pct': 1.49, 'observed_win_pct': 57.45},
+        {'slug': 'zoroark_mega_absol', 'name': 'Zoroark ex / Mega Absol ex', 'count': 11, 'share_pct': 1.49, 'observed_win_pct': 54.84},
+        {'slug': 'umbreon_hydreigon', 'name': 'Umbreon / Hydreigon', 'count': 11, 'share_pct': 1.49, 'observed_win_pct': 41.46},
+        {'slug': 'suicune_baxcalibur', 'name': 'Suicune ex / Baxcalibur', 'count': 10, 'share_pct': 1.35, 'observed_win_pct': 46.67},
     ],
 }
 
@@ -137,6 +148,6 @@ def evaluate_reference_coverage(results: list[dict], snapshot: dict | None = Non
             'conditional_score_pct': round(100*mean,2) if mean is not None else None,
             'approximate_95pct_interval': approximate_ci,
             'matchups': rows,
-            'warning': ('Resultado condicionado APENAS aos confrontos concluídos e seus pesos de participação. '
+            'warning': ('Os pesos do Limitless podem se sobrepor. Resultado condicionado APENAS aos confrontos concluídos e seus pesos de participação. '
                         'Não representa win rate contra 100% do meta; intervalo aproximado e duelos heurísticos. '
                         'Win rate externo de cada arquétipo NÃO é o win rate do deck testado.')}
