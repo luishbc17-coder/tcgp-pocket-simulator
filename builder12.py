@@ -28,6 +28,38 @@ def summarize(rows, size):
                 leader=best if clear and size > 1 else None)
 
 
+def matchup_plan(rows, rivals, size):
+    """Fit on early offsets, evaluate once on disjoint later offsets."""
+    from benchmark_integrity import paired_summary
+    from evolution_statistics import paired_interval
+    if size < 2 or len(rivals) < 2:
+        return None
+    groups = [[r for r in rows if r['rival'] == j] for j in rivals]
+    half = len(groups[0]) // 2
+    if not half or any(sorted(r['offset'] for r in g) != list(range(2*half)) for g in groups):
+        raise ValueError('Incomplete split')
+    if len({r['seed']+r['offset'] for r in rows}) != len(rows):
+        raise ValueError('Overlapping seeds')
+
+    def wins(sample):
+        return [sum(r['outcomes'][i] == 'left' for r in sample) for i in range(size)]
+
+    train = wins([r for r in rows if r['offset'] < half])
+    base = train.index(max(train))
+    detail, pairs = [], []
+    for j, group in zip(rivals, groups):
+        local = wins([r for r in group if r['offset'] < half])
+        pick = base if local[base] == max(local) else local.index(max(local))
+        held = [r for r in group if r['offset'] >= half]
+        scores = wins(held)
+        detail.append(dict(rival=j, pick=pick, training=local, fixed=scores[base], selected=scores[pick]))
+        pairs.extend(dict(seed=r['seed'], offset=r['offset'], reference=r['outcomes'][base],
+                          candidate=r['outcomes'][pick]) for r in held)
+    stats = paired_summary(pairs)
+    bounds = paired_interval(stats['up'], stats['down'], len(pairs))
+    return dict(base=base, half=half, details=detail, stats=stats, ci_pp=[100*x for x in bounds])
+
+
 def run(raw, options, rivals, count, seed):
     import reply_search as rs
     from control101 import ControlPilot
@@ -37,7 +69,9 @@ def run(raw, options, rivals, count, seed):
             len(set(rivals)) == len(rivals) and all(0 <= j < 42 for j in rivals)
             and count in lab11.SIZES and 0 <= seed <= 10**10):
         raise ValueError('Invalid panel')
-    data, decks = lab11.initialize_worker(raw)
+    backup, model = lab11.unpack(raw)
+    data, decks = lab11.initialize_worker(backup)
+    pilot = lab11.pilot102(model) if model is not None else ControlPilot
     catalog = json.loads(data['cards.json'])
     indices = []
     for option in options:
@@ -56,13 +90,13 @@ def run(raw, options, rivals, count, seed):
         games = []
         for r in range(count):
             base = seed + 1000*j
-            outcomes = [rs.common.run(i, j, base, r, 1, ControlPilot)[0][0] for i in indices]
+            outcomes = [rs.common.run(i, j, base, r, 1, pilot)[0][0] for i in indices]
             if any(x not in ('left', 'right', 'draw') for x in outcomes):
                 raise ValueError('Invalid outcome')
             games.append(dict(rival=j, seed=base, offset=r, outcomes=outcomes))
         rows.extend(games)
         matchups.append(dict(name=decks[j]['name'], **summarize(games, len(options))))
-    return dict(policy='10.1', opponent='strategic', options=options, count=count,
+    return dict(plan=matchup_plan(rows, rivals, len(options)), policy='v0.10.2' if model is not None else '10.1', opponent='strategic', options=options, count=count,
                 seed=seed, rivals=rivals, overall=summarize(rows, len(options)),
                 matchups=matchups, rows=rows)
 

@@ -17,7 +17,7 @@ def render_trials(st, raw, result, draft, by_id):
     st.caption('A lista com mais vitórias serve de base. As diferenças entre listas sugerem hipóteses. Cada teste mede a troca inteira, mantendo os Pokémon, a energia e suas cartas fixadas.')
     for trial in trials:
         st.write(trial['option']['name'])
-    key = json.dumps([result['options'], result['rivals'], result['seed'],
+    key = json.dumps([result.get('policy'), result['options'], result['rivals'], result['seed'],
                       result['count'], stats['wins'], draft], sort_keys=True)
     total = stats['games']*(1+len(trials))
     if st.button(f'Testar com novas sementes · {total} partidas', key='builder13_run'):
