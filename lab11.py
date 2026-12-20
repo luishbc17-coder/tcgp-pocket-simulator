@@ -29,12 +29,8 @@ def read_snapshot(raw):
     return data, decks
 
 
-def run(raw, deck, rival, count, seed):
+def initialize_worker(raw):
     import reply_search as rs
-    from control101 import ControlPilot
-    if (count not in SIZES or not 0 <= seed <= 10**10 or
-            not 0 <= deck < 42 or not 0 <= rival < 42 or deck == rival):
-        raise ValueError('Invalid settings')
     data, decks = read_snapshot(raw)
     with TemporaryDirectory() as folder:
         paths = []
@@ -46,6 +42,16 @@ def run(raw, deck, rival, count, seed):
         compact = Path(folder)/'decks.json'
         compact.write_text(json.dumps(dict(decks=decks)))
         rs.init(str(compact), *paths[1:])
+    return data, decks
+
+
+def run(raw, deck, rival, count, seed):
+    import reply_search as rs
+    from control101 import ControlPilot
+    if (count not in SIZES or not 0 <= seed <= 10**10 or
+            not 0 <= deck < 42 or not 0 <= rival < 42 or deck == rival):
+        raise ValueError('Invalid settings')
+    _, decks = initialize_worker(raw)
     rows = []
     for offset in range(count):
         log = []
