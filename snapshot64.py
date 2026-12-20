@@ -41,7 +41,11 @@ def verify(path, spec):
             raise ValueError('Unexpected archive contents')
         if any(item.file_size > 128*1024**2 for item in archive.infolist()):
             raise ValueError('Unsupported file size')
-        if json.loads(archive.read('snapshot.json')) != metadata(spec):
+        valid = [metadata(spec)]
+        if 'previous_engine' in spec:
+            previous = {**spec['sources'], 'battle_engine.py': spec['previous_engine']}
+            valid.append(metadata(dict(spec, sources=previous)))
+        if json.loads(archive.read('snapshot.json')) not in valid:
             raise ValueError('Incompatible snapshot')
         return {name: checked(archive.read(name), spec['inputs'][role])
                 for role, name in FILES.items()}

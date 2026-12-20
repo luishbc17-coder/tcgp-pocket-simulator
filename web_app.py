@@ -130,7 +130,7 @@ if _imported_deck is not None:
 # and sub-navigation only renders the active tool (no hidden simulations).
 NAV_ITEMS = ('Meu deck', 'Montador', 'Cartas', 'Duelo', 'Comparar', 'Treinamento', 'Mais')
 COMPARE_ITEMS = ('Contra vários', 'Matriz entre decks')
-TOOLS_ITEMS = ('Testar ideias', 'Diagnóstico', 'Sobre')
+TOOLS_ITEMS = ('Testar ideias', 'Diagnóstico', 'Controle IA', 'Sobre')
 
 def go_to(destination, comparison=None, tool=None):
     st.session_state['main_view_v0933'] = destination
@@ -1855,6 +1855,10 @@ if current_view == 'Diagnóstico':
             st.error(f'{diagnostic["completed"]}/{diagnostic["attempted"]} partidas técnicas concluídas; falhas: {diagnostic["errors"]}')
         else:
             st.success(f'{diagnostic["completed"]}/{diagnostic["attempted"]} partidas técnicas concluídas sem exceções. Não representa win rate contra o meta.')
+
+if current_view == 'Controle IA':
+    from lab11 import render
+    render(st)
 
 if current_view == 'Sobre':
     st.markdown('**Fonte:** [PocketDecks v5](https://github.com/PocketDecks/pokemon-tcg-pocket-cards) — comunitária, não oficial; baseada em dados do Limitless.')

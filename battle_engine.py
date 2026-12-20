@@ -2145,7 +2145,7 @@ class Battle:
             p.hand.remove(card)
             old = p.active
             old.clear_active_effects()
-            p.bench.remove(target)
+            p.bench.pop(next(j for j, mon in enumerate(p.bench) if mon is target))
             self._move_to_active(p, target)
             p.bench.append(old)
             self.log.append(f'P{i} Lyra: switches {old.card.name} into {target.card.name}')
@@ -2216,12 +2216,12 @@ class Battle:
                 raise RuleError('Opponent has no Benched Pokémon for switching')
             if target is None:
                 target = max(opp.bench,key=lambda x:(len(x.energy),x.max_hp-x.damage)) if card.effect == 'sabrina' else min(opp.bench,key=lambda x:(x.max_hp-x.damage,x.card.points))
-            if target not in opp.bench:
+            if not any(target is mon for mon in opp.bench):
                 raise RuleError('Switch target must be opposing Benched Pokémon')
             p.hand.remove(card)
             old = opp.active
             old.clear_active_effects()
-            opp.bench.remove(target)
+            opp.bench.pop(next(j for j, mon in enumerate(opp.bench) if mon is target))
             self._move_to_active(opp, target)
             opp.bench.append(old)
             self.log.append(f'P{i} {card.name}: switches opponent {old.card.name} -> {target.card.name}')
@@ -2419,11 +2419,11 @@ class Battle:
                 raise RuleError('No damaged benched Pokémon for Cyrus')
             if target is None:
                 target = max(candidates, key=lambda x:(x.damage, -(x.max_hp-x.damage)))
-            if target not in candidates:
+            if not any(target is mon for mon in candidates):
                 raise RuleError('Cyrus target must be damaged and benched')
             p.hand.remove(card)
             old = opp.active
-            opp.bench.remove(target)
+            opp.bench.pop(next(j for j, mon in enumerate(opp.bench) if mon is target))
             self._move_to_active(opp, target)
             if old:
                 old.clear_active_effects()

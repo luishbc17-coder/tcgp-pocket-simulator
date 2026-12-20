@@ -1,4 +1,5 @@
 {
+  "previous_engine": "695a8b6854c30f9e02662c79f3efdc442bd9a593557d0efc9aa9924cc9068a29",
   "parent": "95e28b68af9b50af4eafd1174af86a2665f1db99",
   "sources": {
     "action_adaptive.py": "606cd2d6321a041b3ccaf1db2a3fca927e1a8d338db20114d942274cc716f2eb",
@@ -8,7 +9,7 @@
     "action_uncertainty.py": "5a05a3799147256212036d1a79606369a68522014179e08fea44c1ceeb5e5a8c",
     "batch_runner.py": "505c0f639a9b3c147ab0c514ff413396e121f0ae3ed150b3010772ff09b636af",
     "battle_audit.py": "a0e1ae9f03ec0a029f1ce783c6103c740853ad82239f5d6eb55cd6f4719fe294",
-    "battle_engine.py": "695a8b6854c30f9e02662c79f3efdc442bd9a593557d0efc9aa9924cc9068a29",
+    "battle_engine.py": "decfc173145fe0d78fa07a8ffef2cf0aeab489f2ac68a857f06a9bd2c82c8ab0",
     "battle_metrics.py": "8a45a4d4dfa99e74a62482d5e393004f5626189081ae6283024e6a0a00a3b37b",
     "decision_events.py": "9e5cfcc2073cd30e35bda627e41b744d2bf0eb572496a3f2cb9cdb1da70c525a",
     "decision_pilot.py": "c382416afdcbf07254597ba2abee90c74d17dbe0d365173e341cd4c5d89bbb7a",
