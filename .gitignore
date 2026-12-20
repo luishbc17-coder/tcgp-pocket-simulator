@@ -22,3 +22,25 @@ Benchmark_*.json.gz
 Auditoria_*.json.gz
 Decisoes_*.json.gz
 /cards.json
+
+# Dados locais e credenciais
+/private14/
+/private_runs/
+/checkpoints/
+/artifacts/
+*.pem
+*.key
+*.p12
+*.pfx
+*.ckpt
+*.safetensors
+*.pt
+*.pkl
+*.joblib
+*.sqlite*
+*.jsonl
+*.jsonl.gz
+piloto.json
+Glaceon_Ciclo*.json
+trocas_montador*.json
+comparacao_montador*.json
