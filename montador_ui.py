@@ -508,7 +508,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         if options_state[1] and st.session_state.get('deck_lab_search_paused') != spec:
             from builder12_ui import render_comparison
             with st.expander('Comparar sugestões com a IA 10.1 · Beta'):
-                render_comparison(st, options_state[1])
+                render_comparison(st, options_state[1], draft, by_id)
         for i, option in enumerate(options_state[1],1):
             with st.expander(f'Opção {i}: {option["name"]}', expanded=i==1):
                 st.write(option['rationale'])

@@ -7,7 +7,7 @@ import builder12
 import lab11
 
 
-def render_comparison(st, options):
+def render_comparison(st, options, draft=None, by_id=None):
     st.caption('A IA 10.1 pilota cada opção contra os mesmos rivais estratégicos. A comparação preserva seu rascunho e a ordem das sugestões.')
     st.caption('Envie o backup privado do ciclo 6.4 apenas em uma instalação de confiança. O servidor valida o arquivo antes de simular.')
     upload = st.file_uploader('Backup da IA (.zip)', type=['zip'], key='builder12_zip')
@@ -62,3 +62,6 @@ def render_comparison(st, options):
     st.caption('Empates contam como não vitória. Para usar uma lista, abra a opção abaixo e escolha Aplicar ao rascunho.')
     st.download_button('Baixar comparação e listas', json.dumps(result, ensure_ascii=False, indent=2),
                        'comparacao_montador12.json', 'application/json', key='builder12_download')
+    if draft is not None and by_id is not None:
+        from builder13_ui import render_trials
+        render_trials(st, raw, result, draft, by_id)
