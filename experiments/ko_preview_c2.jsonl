@@ -1,0 +1,10 @@
+{"deck": "c2_lugia_ex_piplup_ex_c2", "split": "train", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"left/left": 156, "right/right": 208, "draw/draw": 4}}
+{"deck": "c2_miraidon_ex_b3a_magnezone_b1a", "split": "train", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"right/right": 207, "left/left": 160, "draw/draw": 1}}
+{"deck": "c2_hoopa_ex_b4_mega_absol_ex_b1", "split": "train", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"right/right": 157, "left/left": 209, "right/left": 1, "draw/draw": 1}}
+{"deck": "c2_mega_delphox_ex_c2_greninja_a1", "split": "train", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"right/right": 234, "left/left": 133, "draw/draw": 1}}
+{"deck": "c2_mega_kangaskhan_ex_b2_togekiss_c2", "split": "train", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"right/right": 214, "left/left": 153, "right/left": 1}}
+{"deck": "c2_mega_lucario_ex_b3_lucario_a2", "split": "train", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"left/left": 184, "right/right": 180, "draw/draw": 2, "right/left": 1, "right/draw": 1}}
+{"deck": "c2_milotic_ex_b3b_eevee_ex_a3b", "split": "check", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"right/right": 146, "left/left": 221, "draw/draw": 1}}
+{"deck": "c2_mega_eelektross_ex_c2_eelektross_b4", "split": "check", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"right/right": 198, "left/left": 167, "draw/draw": 3}}
+{"deck": "c2_mega_altaria_ex_b1_espeon_b3a", "split": "check", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"left/left": 160, "right/right": 204, "draw/draw": 4}}
+{"deck": "c2_mega_charizard_y_ex_b1a_entei_ex_a4a", "split": "check", "seed": 57180000, "games_per_rival": 8, "control_candidate": {"left/left": 187, "right/right": 175, "left/right": 2, "draw/draw": 3, "right/left": 1}}
