@@ -3018,6 +3018,9 @@ class Battle:
         if selected.effect == 'energizer_wheel' and (bench_targets is not None
                 or (target is not None and not any(target is mon for mon in me.bench))):
             raise RuleError('Energizer Wheel requires one own Benched Pokémon')
+        if selected.effect == 'zone_water_one_bench' and target is not None and not any(
+                target is mon for mon in me.bench):
+            raise RuleError('Choose one Pokémon on your own Bench')
         if selected.effect == 'psy_turbo_one_psychic' and target is not None and not any(
                 target is mon and mon.card.has_type('psychic') for mon in me.bench):
             raise RuleError('Psy Turbo can choose only one of your Benched Psychic Pokémon')
@@ -3048,7 +3051,7 @@ class Battle:
                  'both_benches_times_20', 'fire_extra_2_plus_60', 'recoil_50', 'head_smash_recoil', 'merciless_strike', 'frenzied_blade',
                  'water_snipe_130_discard', 'ice_blade', 'mirror_shot',
                  'lightning_each_plus_20','basic_plus_50','discard_all_self_energy',
-                 'draw_1','zone_water_to_two_bench','cursed_jewel',
+                 'draw_1','zone_water_one_bench','zone_water_to_two_bench','cursed_jewel',
                  'zone_lightning_to_self','discard_2_lightning','snipe_10_bench',
                  'lightning_board_4_plus_70','evolution_plus_80','search_colorless_1','bench_only_30','bench_only_50',
                  'astonish_shuffle','poison_and_sleep','trainer_lock_next_turn','stiffen','discard_fire_1_burn','burn_if_stadium','lock_retreat','discard_grass_1_poison','two_coins_30_each','rabbit_jumping','psychic_blaster',
@@ -3140,7 +3143,7 @@ class Battle:
             self._resolve_attack_knockouts()
             self.end_turn()
             return
-        if target is not None and selected.effect not in ('energizer_wheel', 'psy_turbo_one_psychic') and (
+        if target is not None and selected.effect not in ('energizer_wheel', 'psy_turbo_one_psychic', 'zone_water_one_bench') and (
                 selected.effect not in ('snipe_10_bench', 'snipe_20_bench', 'bench_only_30', 'bench_only_50')
                 or not any(target is mon for mon in them.bench)):
             raise RuleError('Explicit target must be an opposing Benched Pokémon for this attack')
@@ -3315,9 +3318,9 @@ class Battle:
         if selected.effect == 'enhanced_blade' and me.active.tool is not None:
             damage += 30
             self.log.append(f'P{i} {selected.name}: +30 with Pokémon Tool')
-        if selected.effect == 'exciting_voltage' and me.active.energy.count('lightning') >= 4:
+        if selected.effect == 'exciting_voltage' and me.active.energy.count('lightning') >= selected.cost.count('lightning') + 2:
             damage += 80
-            self.log.append(f'P{i} Exciting Voltage: +80 with 2 extra Lightning Energy')
+            self.log.append(f'P{i} {selected.name}: +80 with 2 extra Lightning Energy')
         if selected.effect == 'power_press_fighting' and me.active.energy.count('fighting') >= 4:
             damage += 60
             self.log.append(f'P{i} Power Press: +60 with 3 extra Fighting Energy')
@@ -3542,6 +3545,9 @@ class Battle:
                 chosen = supporters[0]  # deterministic baseline choice, not optimal
                 them.hand.remove(chosen)
                 self.log.append(f'Mega Absol ex discards opposing Supporter: {chosen.name}')
+        if selected.effect == 'zone_water_one_bench' and me.bench and 'water' in me.energy_types:
+            recipient = target or min(me.bench, key=lambda mon: (len(mon.energy), -mon.max_hp))
+            self._zone_attach(i, recipient, 'water', selected.name)
         if selected.effect == 'psy_turbo_one_psychic':
             eligible = [mon for mon in me.bench if mon.card.has_type('psychic')]
             def utility(mon):
@@ -4059,7 +4065,7 @@ class RuleAgent:
             damage += 70
         if attack.effect == 'enhanced_blade' and attacker.tool is not None:
             damage += 30
-        if attack.effect == 'exciting_voltage' and attacker.energy.count('lightning') >= 4:
+        if attack.effect == 'exciting_voltage' and attacker.energy.count('lightning') >= attack.cost.count('lightning') + 2:
             damage += 80
         if attack.effect == 'power_press_fighting' and attacker.energy.count('fighting') >= 4:
             damage += 60
@@ -4149,6 +4155,8 @@ class RuleAgent:
             score += max(120, min(142, 0.6 * selections * damage_per))
         if attack.effect == 'psychic_board_plus_20':
             score += 20 * sum(mon.energy.count('psychic') for mon in [attacker, *bench])
+        if attack.effect == 'zone_water_one_bench' and bench:
+            score += 30
         if attack.effect in ('zone_water_to_two_bench', 'zone_psychic_to_two_bench'):
             score += 30 * min(2,len(bench))
         if attack.effect == 'secret_guidance':

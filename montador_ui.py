@@ -319,13 +319,14 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     with editor:
         st.progress(min(1.0, n_cards/20), text=f'{n_cards} de 20 cartas')
         if n_cards < 20:
-            term = _norm(st.text_input('Buscar carta', placeholder='Ex. Glaceon ex', key='deck_lab_search')).strip()
+            term = _norm(st.text_input('Buscar carta', placeholder='Ex. Glaceon ex ou C2', key='deck_lab_search')).strip()
             if term:
                 matches = [c for c in core if term in _norm(c['name']) or term in _norm(c['id'])]
                 matches.sort(key=lambda c:(not _norm(c['name']).startswith(term), _norm(c['name']),c['id']))
                 if matches:
-                    options = [c['id'] for c in matches[:80]]
-                    if len(matches)>80:
+                    limit = len(matches) if term in ('c2', 'c2-') else 80
+                    options = [c['id'] for c in matches[:limit]]
+                    if len(matches)>limit:
                         st.caption('Mostrando até 80 resultados. Digite mais letras para refinar.')
                     cid = st.selectbox('Carta a adicionar', options, key='deck_lab_add_choice',
                                        format_func=lambda cid:f'{by_id[cid]["name"]} · {cid.upper()}')

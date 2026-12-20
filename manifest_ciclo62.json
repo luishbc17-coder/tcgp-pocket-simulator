@@ -9,14 +9,14 @@
     "action_uncertainty.py": "5a05a3799147256212036d1a79606369a68522014179e08fea44c1ceeb5e5a8c",
     "batch_runner.py": "505c0f639a9b3c147ab0c514ff413396e121f0ae3ed150b3010772ff09b636af",
     "battle_audit.py": "a0e1ae9f03ec0a029f1ce783c6103c740853ad82239f5d6eb55cd6f4719fe294",
-    "battle_engine.py": "decfc173145fe0d78fa07a8ffef2cf0aeab489f2ac68a857f06a9bd2c82c8ab0",
+    "battle_engine.py": "9bd94c30aa51cb1482a4eb6df406ae52b63ab9790484e8e650a5f83b43c30705",
     "battle_metrics.py": "8a45a4d4dfa99e74a62482d5e393004f5626189081ae6283024e6a0a00a3b37b",
     "decision_events.py": "9e5cfcc2073cd30e35bda627e41b744d2bf0eb572496a3f2cb9cdb1da70c525a",
     "decision_pilot.py": "c382416afdcbf07254597ba2abee90c74d17dbe0d365173e341cd4c5d89bbb7a",
     "deck_identity.py": "9225c09dccc088256cb3f8428676ab78efa9c25086c16840ef459ac33db37d43",
     "development_model.py": "b9372836da0b84b1a8b68774b079625ca67d495f25c106a4384cb5966190e618",
     "evolution_statistics.py": "c35f5ede15f3e2f8c40f0a885eff8573886dc597048541503c02c3f7f423bb60",
-    "gameplay_catalog.py": "226a9c36368f78fa23162b20f086c8d898852945eb77fa89123f5fa5386ecebb",
+    "gameplay_catalog.py": "2e0396cb8051207cba939760ed41fa88f6ae642831ac8d46678a7cc2fdd8dfce",
     "match_diagnostics.py": "14e8aab07666e72e0194590ce49ea2e30922121507d09c266e9eba8c74e37716",
     "matchup_compatibility.py": "199ce56aa82af2476db3e5599e9d12a87a08f43f3ed1fa3d205e51754e5b74c3",
     "memory_versions.py": "8c57b56bd6058967536bdb6489bd3fb22dc2f408c2e299bf557ac6aed6ccbbe7",
@@ -48,5 +48,9 @@
     "catalog": "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5",
     "artifact": "329bf958dbce1ad947265f4944de1d1c2f11e166eb8f8d8d3d2d354c5e12bb69",
     "value": "0a463fe922b4719368994e07982f47d14a6c92a65709dceb2451e65e04283ea8"
+  },
+  "before_c2": {
+    "battle_engine.py": "decfc173145fe0d78fa07a8ffef2cf0aeab489f2ac68a857f06a9bd2c82c8ab0",
+    "gameplay_catalog.py": "226a9c36368f78fa23162b20f086c8d898852945eb77fa89123f5fa5386ecebb"
   }
 }

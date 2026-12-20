@@ -35,7 +35,7 @@ def discover(options, base, fixed, catalog):
             continue
         effects = {a.effect for a in attacks if len(a.cost) <= 2}
         rating = mon.hp - 15*mon.retreat - 30*(mon.points-1)
-        if (('water' in zone and 'zone_water_to_two_bench' in effects)
+        if (('water' in zone and effects.intersection({'zone_water_to_two_bench', 'zone_water_one_bench'}))
                 or ('psychic' in zone and 'zone_psychic_to_two_bench' in effects)):
             groups['Energia'].append((rating, i))
         if (mon.ability in ('legendary_pulse', 'strange_singing', 'soothing_wind')

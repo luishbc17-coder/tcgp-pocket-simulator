@@ -193,6 +193,13 @@ def reset_page():
     st.session_state.page = 1
 
 
+def show_expansion(code):
+    reset_page()
+    st.session_state.update(chosen_set=code, chosen_type='Todas', catalog_query='',
+                            catalog_group_v091='Todas', only_my_cards_v091=False,
+                            catalog_support_filter_v092='Todas')
+
+
 def previous_page():
     st.session_state.page = max(1, st.session_state.page - 1)
 
@@ -241,6 +248,15 @@ if current_view == 'Cartas':
     st.markdown(section('Explore as cartas',
         'Busque por nome, filtre por expansão e adicione cartas ao seu deck.',
         'COLEÇÃO'), unsafe_allow_html=True)
+    c2_cards = [c for c in cards if c['set'].lower() == 'c2']
+    if c2_cards:
+        selected_c2 = st.session_state.get('chosen_set') == c2_cards[0]['set']
+        st.button('Ver todas as expansões' if selected_c2 else
+                  f'C2 · Legend of the Silver Ocean · {len(c2_cards)} cartas',
+                  on_click=show_expansion, args=('Todas' if selected_c2 else c2_cards[0]['set'],),
+                  key='switch_c2', width='stretch')
+        if selected_c2:
+            st.caption('C2 · Legend of the Silver Ocean · Cartas para montagem, sem artes alternativas.')
     st.text_input('Buscar carta', placeholder='Pesquise um Pokémon ou treinador…',
                   key='catalog_query', on_change=reset_page)
     st.radio('Tipo de carta', ['Todas', 'Pokémon', 'Treinadores'],
@@ -254,7 +270,8 @@ if current_view == 'Cartas':
         try:
             with st.spinner('Analisando compatibilidade das cartas...'):
                 support_index = get_card_support_index()
-            stats = coverage_summary({c['id']: 1 for c in cards}, support_index)
+            scope = c2_cards if c2_cards and selected_c2 else cards
+            stats = coverage_summary({c['id']: 1 for c in scope}, support_index)
             st.caption((f'Compatíveis com o motor: {stats["supported"]:,} de {stats["total"]:,} cartas. '
                         'As demais permanecem no catálogo para montagem.').replace(',', '.'))
             st.selectbox('Filtrar pelo suporte do motor',
@@ -284,7 +301,7 @@ if current_view == 'Cartas':
     selected_ids = st.session_state.counts
     support_filter = st.session_state.get('catalog_support_filter_v092', 'Todas')
     filtered = [c for c in cards
-                if query in c['name'].casefold()
+                if (query in c['name'].casefold() or query in c['id'].casefold())
                 and (support_index is None or support_filter == 'Todas'
                      or (support_filter == 'Com efeitos reconhecidos' and support_index[c['id']]['status'] == 'supported')
                      or (support_filter == 'Aguardando implementação' and support_index[c['id']]['status'] != 'supported'))

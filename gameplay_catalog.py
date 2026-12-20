@@ -466,6 +466,43 @@ def _recognize_trainer(r: dict):
     raise UnsupportedEffect(f'{name}: texto de treinador não reconhecido; conferir versão do catálogo')
 
 
+# Exact C2 printing, name, attack, cost, printed damage, rules text and handler.
+_C2_ATTACKS = {
+    'c2-006': ('Shuckle', 'Double Whip', 'G', 30,
+               'Flip 2 coins. This attack does 30 damage for each heads.', 'two_coins_30_each'),
+    'c2-011': ('Volcarona', 'Heat Wave', 'CC', 30,
+               "Your opponent's Active Pokémon is now Burned.", 'fire_fang_incineroar'),
+    'c2-021': ('Mega Starmie ex', 'Galaxy Knuckle', 'WWW', 150,
+               'This Pokémon also does 20 damage to itself.', 'recoil_20'),
+    'c2-023': ('Wailmer', 'Hold Still', 'CC', None,
+               'Heal 30 damage from this Pokémon.', 'heal_self_30'),
+    'c2-025': ('Piplup ex', 'Bratty Bubble', 'W', 40,
+               'Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Pokémon.', 'zone_water_one_bench'),
+    'c2-034': ('Tynamo', 'Thunder Wave', 'L', 10,
+               "Flip a coin. If heads, your opponent's Active Pokémon is now Paralyzed.", 'coin_paralyze'),
+    'c2-036': ('Mega Eelektross ex', 'Thunderstrike Cannon', 'LLL', 120,
+               'If this Pokémon has at least 2 extra [L] Energy attached, this attack does 80 more damage.', 'exciting_voltage'),
+    'c2-044': ('Sigilyph', 'Powerjack', 'C', 10,
+               "If your opponent's Active Pokémon has an Ability, this attack does 40 more damage.", 'opponent_ability_plus_40'),
+    'c2-053': ('Barboach', 'Slight Intrusion', 'F', 30,
+               'This Pokémon also does 10 damage to itself.', 'recoil_10'),
+    'c2-054': ('Whiscash', 'Fight Back', 'FF', 40,
+               'If this Pokémon has damage on it, this attack does 60 more damage.', 'scar_charged_smash'),
+    'c2-063': ('Liepard', 'Spike Draw', 'D', 30,
+               'Draw a card.', 'draw_1'),
+    'c2-067': ('Skrelp', 'Spit Poison', 'D', None,
+               "Your opponent's Active Pokémon is now Poisoned.", 'severe_gas'),
+    'c2-068': ('Dragalge', 'Smokescreen', 'D', 40,
+               "During your opponent's next turn, if the Defending Pokémon tries to use an attack, your opponent flips a coin. If tails, that attack doesn't happen.", 'mirror_shot'),
+    'c2-076': ('Pidgey', 'Quick Attack', 'C', 10,
+               'Flip a coin. If heads, this attack does 20 more damage.', 'tail_strike'),
+    'c2-079': ('Lugia ex', 'Sea Guardian’s Storm', 'CCCC', 200,
+               'Discard all Energy from this Pokémon.', 'discard_all_self_energy'),
+    'c2-082': ('Grafaiai', 'Venomous Hit', 'CC', 50,
+               "Your opponent's Active Pokémon is now Poisoned.", 'severe_gas'),
+}
+
+
 def _recognize_attack(r: dict, raw_attack: dict):
     name = raw_attack.get('name')
     damage = raw_attack.get('damage')
@@ -473,6 +510,12 @@ def _recognize_attack(r: dict, raw_attack: dict):
     if name is None:
         return None
     cost = parse_cost(raw_attack.get('cost'))
+    spec = _C2_ATTACKS.get(r.get('id'))
+    if spec and name == spec[1]:
+        if ((r['name'], name, raw_attack.get('cost'), damage) != spec[:4]
+                or not _same_text(effect, spec[4])):
+            raise UnsupportedEffect(f'{name}: dados da expansão C2 divergentes')
+        return Attack(name, cost, damage or 0, spec[5])
     if (r['name'] == 'Rampardos' and name == 'Head Smash' and cost == ('fighting',) and damage == 130
             and _same_text(effect, "If your opponent's Pokémon is Knocked Out by damage from this attack, this Pokémon also does 50 damage to itself.")):
         return Attack(name, cost, damage, 'head_smash_recoil')
