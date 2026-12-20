@@ -21,7 +21,7 @@ class C2MetaTests(TestCase):
                          [(6, 1), (35, 29), (48, 7)])
         self.assertEqual(len(scope["slugs"]), 47)
         self.assertEqual(len(scope["runnable_slugs"]) + len(scope["blocked"]), 47)
-        self.assertGreaterEqual(len(scope["runnable_slugs"]), 41)
+        self.assertEqual(len(scope["runnable_slugs"]), 47)
         for blocked in scope["blocked"]:
             self.assertTrue(blocked["reason"])
             self.assertNotIn(blocked["slug"], scope["runnable_slugs"])

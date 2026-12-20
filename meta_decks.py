@@ -5099,12 +5099,10 @@ C2_PRESETS = {'c2_miraidon_ex_b3a_magnezone_b1a': {'name': 'Miraidon ex Magnezon
                                             'source_list': 1,
                                             'batch': 'limitless_c2',
                                             'limitless_key': 'mega-eelektross-ex-c2-eelektross-b4',
-                                            'release_stage': 'catalog_only',
+                                            'release_stage': 'technical_tested',
                                             'description': 'Lista de torneio do Play Limitless. Zona de Energia '
                                                            'sugerida para simulação. Treinadores identificados pelo '
-                                                           'nome.',
-                                            'simulation_blocked_reason': 'Efeitos pendentes em cartas de outras '
-                                                                         'coleções. b4-058 Eelektross'},
+                                                           'nome.'},
  'c2_hoopa_ex_b4_togekiss_c2': {'name': 'Hoopa ex Togekiss · C2',
                                 'cards': {'c2-039': 2,
                                           'c2-041': 2,
@@ -5172,11 +5170,9 @@ C2_PRESETS = {'c2_miraidon_ex_b3a_magnezone_b1a': {'name': 'Miraidon ex Magnezon
                                        'source_list': 1,
                                        'batch': 'limitless_c2',
                                        'limitless_key': 'zoroark-ex-b3-mega-absol-ex-b1',
-                                       'release_stage': 'catalog_only',
+                                       'release_stage': 'technical_tested',
                                        'description': 'Lista de torneio do Play Limitless. Zona de Energia sugerida '
-                                                      'para simulação. Treinadores identificados pelo nome.',
-                                       'simulation_blocked_reason': 'Efeitos pendentes em cartas de outras coleções. '
-                                                                    'b3-105 Zorua, b3-106 Zoroark ex'},
+                                                      'para simulação. Treinadores identificados pelo nome.'},
  'c2_umbreon_c1_hydreigon_b1': {'name': 'Umbreon Hydreigon · C2',
                                 'cards': {'b1-184': 2,
                                           'c1-084': 2,
@@ -5529,11 +5525,9 @@ C2_PRESETS = {'c2_miraidon_ex_b3a_magnezone_b1a': {'name': 'Miraidon ex Magnezon
                                           'source_list': 1,
                                           'batch': 'limitless_c2',
                                           'limitless_key': 'mega-kangaskhan-ex-b2-togekiss-c2',
-                                          'release_stage': 'catalog_only',
+                                          'release_stage': 'technical_tested',
                                           'description': 'Lista de torneio do Play Limitless. Zona de Energia sugerida '
-                                                         'para simulação. Treinadores identificados pelo nome.',
-                                          'simulation_blocked_reason': 'Efeitos pendentes em cartas de outras '
-                                                                       'coleções. b2-127 Mega Kangaskhan ex'},
+                                                         'para simulação. Treinadores identificados pelo nome.'},
  'c2_mega_sharpedo_ex_b4_chien_pao_ex_b2a': {'name': 'Mega Sharpedo ex Chien-Pao ex · C2',
                                              'cards': {'b4-034': 2,
                                                        'b4-035': 2,
@@ -5554,12 +5548,10 @@ C2_PRESETS = {'c2_miraidon_ex_b3a_magnezone_b1a': {'name': 'Miraidon ex Magnezon
                                              'source_list': 1,
                                              'batch': 'limitless_c2',
                                              'limitless_key': 'mega-sharpedo-ex-b4-chien-pao-ex-b2a',
-                                             'release_stage': 'catalog_only',
+                                             'release_stage': 'technical_tested',
                                              'description': 'Lista de torneio do Play Limitless. Zona de Energia '
                                                             'sugerida para simulação. Treinadores identificados pelo '
-                                                            'nome.',
-                                             'simulation_blocked_reason': 'Efeitos pendentes em cartas de outras '
-                                                                          'coleções. b4-035 Mega Sharpedo ex'},
+                                                            'nome.'},
  'c2_whiscash_c2_paldean_clodsire_c1': {'name': 'Whiscash Paldean Clodsire · C2',
                                         'cards': {'c2-053': 2,
                                                   'c2-054': 2,
@@ -5605,12 +5597,9 @@ C2_PRESETS = {'c2_miraidon_ex_b3a_magnezone_b1a': {'name': 'Miraidon ex Magnezon
                                     'source_list': 1,
                                     'batch': 'limitless_c2',
                                     'limitless_key': 'milotic-ex-b3b-eevee-ex-a3b',
-                                    'release_stage': 'catalog_only',
+                                    'release_stage': 'technical_tested',
                                     'description': 'Lista de torneio do Play Limitless. Zona de Energia sugerida para '
-                                                   'simulação. Treinadores identificados pelo nome.',
-                                    'simulation_blocked_reason': 'Efeitos pendentes em cartas de outras coleções. '
-                                                                 'a4a-021 Feebas, b3b-015 Milotic ex, a3b-056 Eevee '
-                                                                 'ex, b3-037 Vaporeon ex'},
+                                                   'simulação. Treinadores identificados pelo nome.'},
  'c2_greninja_a1_mega_absol_ex_b1': {'name': 'Greninja Mega Absol ex · C2',
                                      'cards': {'a1-087': 2,
                                                'a1-089': 2,
@@ -5678,11 +5667,9 @@ C2_PRESETS = {'c2_miraidon_ex_b3a_magnezone_b1a': {'name': 'Miraidon ex Magnezon
                               'source_list': 1,
                               'batch': 'limitless_c2',
                               'limitless_key': 'piplup-ex-togekiss-c2',
-                              'release_stage': 'catalog_only',
+                              'release_stage': 'technical_tested',
                               'description': 'Lista de torneio do Play Limitless. Zona de Energia sugerida para '
-                                             'simulação. Treinadores identificados pelo nome.',
-                              'simulation_blocked_reason': 'Efeitos pendentes em cartas de outras coleções. b2-127 '
-                                                           'Mega Kangaskhan ex'},
+                                             'simulação. Treinadores identificados pelo nome.'},
  'c2_mega_starmie_ex_c2_greninja_a1': {'name': 'Mega Starmie ex Greninja · C2',
                                        'cards': {'b1-071': 2,
                                                  'a1-089': 2,

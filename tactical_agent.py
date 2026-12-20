@@ -322,7 +322,7 @@ class TacticalAgent(RuleAgent):
             for evo in sorted(list(p.playable_hand()), key=lambda c: c.stage, reverse=True):
                 for mon in p.all_in_play():
                     if (evo.stage in (1, 2) and evo.stage == mon.card.stage + 1
-                        and evo.evolves_from.casefold() == mon.card.name.casefold()
+                        and evo.evolves_from.casefold() == mon.hand_parent()
                         and p.turns_taken > 1 and mon.entered_at != battle.turn and mon.evolved_at != battle.turn):
                         if self._allow_default_evolution(battle, 'evolution', mon):
                             battle.evolve(mon, evo)
@@ -350,7 +350,7 @@ class TacticalAgent(RuleAgent):
                 if mon.ability_used_turn == battle.turn:
                     continue
                 if mon.ability == 'water_shuriken':
-                    choices = [m for m in foe.all_in_play() if not Battle.poncho_on_bench(foe, m)]
+                    choices = [m for m in foe.all_in_play() if not battle._bench_shield(foe, m)]
                     if choices:
                         victim = min(choices, key=lambda x: (x.max_hp-x.damage, x.card.points))
                         battle.use_ability(mon, victim)
@@ -359,6 +359,8 @@ class TacticalAgent(RuleAgent):
                             return
                 elif mon.ability == 'reckless_shearing':
                     self._shear_when_useful(battle, mon)
+                elif mon.ability == 'frozen_flow' and battle.frozen_flow_useful(mon):
+                    battle.use_ability(mon)
                 elif mon.ability == 'volt_charge' and 'lightning' in p.energy_types:
                     battle.use_ability(mon)
                 elif mon.ability == 'aqua_charge' and 'water' in p.energy_types:

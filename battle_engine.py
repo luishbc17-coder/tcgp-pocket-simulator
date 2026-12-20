@@ -19,6 +19,7 @@ TYPED_SELF_DISCARD = {
     'discard_self_lightning_1': ('lightning', 1),
 }
 C2_ATTACKS = frozenset((
+    'ascension', 'brutal_bash', 'energy_crush', 'turbo_shark', 'family_punch',
     'spread_40', 'armor_press', 'push_down', 'alluring_fireball', 'mystic_flare',
     'aqua_burst', 'tornado_shot', 'dive', 'pin_missile', 'volt_switch', 'zip_zap',
     'aqua_spark', 'junk_spark', 'triple_strike', 'psychic_40', 'dual_draw',
@@ -139,6 +140,10 @@ class InPlay:
     def ability(self) -> str:
         """Live Ability of this Pokémon; do not mutate the underlying Card."""
         return '' if self.ability_suppressed else self.card.ability
+
+    def hand_parent(self):
+        # This alternate name is valid only for evolution from the hand.
+        return 'eevee' if self.ability == 'veevee_evolve' else self.card.name.casefold()
 
     def insatiable_striking_bonus(self, attack: Attack, turn: int | None = None) -> int:
         return 40 if (attack.effect == 'insatiable_striking' and self.insatiable_striking_turn >= 0
@@ -464,7 +469,7 @@ class Battle:
         if ((target.entered_at == self.turn and not boosted) or target.evolved_at == self.turn or
             evolution not in p.hand or evolution.kind != 'pokemon' or
             evolution.stage != target.card.stage + 1 or
-            evolution.evolves_from.casefold() != target.card.name.casefold()):
+            evolution.evolves_from.casefold() != target.hand_parent()):
             raise RuleError('Illegal evolution')
         old_name = target.card.name
         old_spot = 'Ativo' if target is p.active else 'Banco'
@@ -917,6 +922,12 @@ class Battle:
             raise RuleError('Ability already used this turn')
         if energy is not None and effect != 'dragon_blessing':
             raise RuleError("Only Dragon's Blessing allows a discard Energy choice")
+        if effect == 'frozen_flow':
+            if pokemon is not own.active or target is not None or not other.bench:
+                raise RuleError('Frozen Flow requires an Active user and an opposing Bench')
+            pokemon.ability_used_turn = self.turn
+            self._swap_c2(other, self._promotion_choice(other))
+            return
         if effect in ('mach_draw', 'stinging_scales'):
             if target is not None or (effect == 'mach_draw' and len(own.hand) >= 10):
                 raise RuleError('Invalid C2 ability use')
@@ -2853,6 +2864,23 @@ class Battle:
                 # not the normal manually available type of the Energy Zone.
                 self._zone_attach(i, target, kind, attack.name)
 
+    @staticmethod
+    def _promotion_choice(player):
+        return max(player.bench, key=lambda m: (len(m.energy), m.max_hp-m.damage))
+
+    def frozen_flow_useful(self, mon):
+        foe = self.players[1-self.current]
+        if (mon is not self.players[self.current].active or not foe.bench
+                or mon.ability_used_turn == self.turn or not mon.can_attack):
+            return False
+        # Let the opponent choose. Only switch for a new immediate KO.
+        def knockout(target):
+            return any(self.can_pay_energy(mon, a, target)
+                       and self._attack_damage_to(1-self.current, target, a.damage,
+                           mon.card, apply_weakness=True, preview=True) >= target.max_hp-target.damage
+                       for a in mon.card.attacks)
+        return not knockout(foe.active) and all(knockout(m) for m in foe.bench)
+
     def _swap_c2(self, owner, incoming):
         old = owner.active
         slot = next(j for j,m in enumerate(owner.bench) if m is incoming)
@@ -2886,6 +2914,10 @@ class Battle:
 
     def _c2_damage(self, attack, me, foe):
         effect = attack.effect
+        if effect == 'energy_crush':
+            return attack.damage + 20 * sum(len(mon.energy) for mon in foe.all_in_play())
+        if effect == 'brutal_bash':
+            return 30 * sum(mon.card.has_type('darkness') for mon in me.bench)
         if effect == 'aqua_burst':
             return 30 * me.active.energy.count('water')
         if effect == 'aqua_spark':
@@ -3214,7 +3246,8 @@ class Battle:
                         or any(not any(t is mon for mon in them.all_in_play()) for t in bench_targets)):
                     raise RuleError('Invalid Dragon Darts targets')
             if target is not None:
-                pool = (me.bench if selected.effect == 'volt_switch' else
+                pool = ([m for m in me.bench if m.card.has_type('water')] if selected.effect == 'turbo_shark' else
+                        me.bench if selected.effect == 'volt_switch' else
                         them.bench if selected.effect in ('tornado_shot','alluring_fireball') else [])
                 if (not any(target is m for m in pool)
                         or selected.effect == 'volt_switch' and not target.card.has_type('lightning')):
@@ -3265,6 +3298,15 @@ class Battle:
             self.log.append(f'P{i} Secret Guidance: {heads} heads')
             for mon in recipients[:heads]:
                 self._zone_attach(i, mon, 'psychic', selected.name)
+            self.end_turn()
+            return
+        if selected.effect == 'ascension':
+            candidates = self._deck_evolution_candidates(me, me.active)
+            if candidates:
+                self._evolve_from_deck(i, me.active, candidates, selected.name)
+                self.rng.shuffle(me.deck)
+            else:
+                self.log.append('Ascension: no evolution in deck')
             self.end_turn()
             return
         if selected.effect in ('spread_40','dragon_darts'):
@@ -3344,7 +3386,7 @@ class Battle:
             self._resolve_attack_knockouts()
             self.end_turn()
             return
-        if target is not None and selected.effect not in ('energizer_wheel', 'psy_turbo_one_psychic', 'zone_water_one_bench', 'volt_switch', 'tornado_shot') and (
+        if target is not None and selected.effect not in ('energizer_wheel', 'psy_turbo_one_psychic', 'zone_water_one_bench', 'volt_switch', 'tornado_shot', 'turbo_shark') and (
                 selected.effect not in ('snipe_10_bench', 'snipe_20_bench', 'bench_only_30', 'bench_only_50')
                 or not any(target is mon for mon in them.bench)):
             raise RuleError('Explicit target must be an opposing Benched Pokémon for this attack')
@@ -3787,9 +3829,11 @@ class Battle:
                 chosen = supporters[0]  # deterministic baseline choice, not optimal
                 them.hand.remove(chosen)
                 self.log.append(f'Mega Absol ex discards opposing Supporter: {chosen.name}')
-        if selected.effect == 'zone_water_one_bench' and me.bench and 'water' in me.energy_types:
-            recipient = target or min(me.bench, key=lambda mon: (len(mon.energy), -mon.max_hp))
-            self._zone_attach(i, recipient, 'water', selected.name)
+        if selected.effect in ('zone_water_one_bench','turbo_shark') and 'water' in me.energy_types:
+            eligible = [m for m in me.bench if selected.effect != 'turbo_shark' or m.card.has_type('water')]
+            if eligible:
+                recipient = target or min(eligible, key=lambda mon: (len(mon.energy), -mon.max_hp))
+                self._zone_attach(i, recipient, 'water', selected.name)
         if selected.effect == 'psy_turbo_one_psychic':
             eligible = [mon for mon in me.bench if mon.card.has_type('psychic')]
             def utility(mon):
@@ -3940,8 +3984,22 @@ class Battle:
             choices = [m for m in me.bench if m.card.has_type('lightning')]
             if choices:
                 self._swap_c2(me, target or max(choices, key=lambda m: len(m.energy)))
+        original_attacker = me.active
         self._trigger_dark_pendant(struck_active, damage)
         self._resolve_attack_knockouts()
+        # The defending player promotes between hits. Resolve all reactions
+        # and check for a finished game or loss of the attacker first.
+        if selected.effect == 'family_punch' and not self.finished and me.active is original_attacker:
+            second = 40
+            for _, bonus in self.fighting_attack_bonuses(me.active, them.active, me):
+                second += bonus
+            defender = them.active
+            amount = self._attack_damage_to(1-i, defender, second, me.active.card, apply_weakness=True)
+            defender.damage += amount
+            self.log.append(f'P{i} {selected.name} second hit: {amount} damage to {defender.card.name}')
+            self._resolve_attack_retaliation(defender, me.active, amount)
+            self._trigger_dark_pendant(defender, amount)
+            self._resolve_attack_knockouts()
         self.end_turn()
 
     @staticmethod
@@ -4413,7 +4471,7 @@ class RuleAgent:
             score += max(120, min(142, 0.6 * selections * damage_per))
         if attack.effect == 'psychic_board_plus_20':
             score += 20 * sum(mon.energy.count('psychic') for mon in [attacker, *bench])
-        if attack.effect == 'zone_water_one_bench' and bench:
+        if attack.effect in ('zone_water_one_bench','turbo_shark') and bench:
             score += 30
         if attack.effect in ('zone_water_to_two_bench', 'zone_psychic_to_two_bench'):
             score += 30 * min(2,len(bench))
@@ -6377,7 +6435,7 @@ class RuleAgent:
         for evo in sorted(list(p.playable_hand()),key=lambda x: x.stage,reverse=True):
             for target in p.all_in_play():
                 if (evo.stage in (1,2) and evo.stage == target.card.stage+1 and
-                    evo.evolves_from.casefold() == target.card.name.casefold() and
+                    evo.evolves_from.casefold() == target.hand_parent() and
                     ((p.turns_taken > 1 and target.entered_at != battle.turn) or (target is p.active and target.ability == 'boosted_evolution'))
                     and target.evolved_at != battle.turn):
                     battle.evolve(target,evo)
@@ -6416,7 +6474,7 @@ class RuleAgent:
                 continue
             if pokemon.ability == 'water_shuriken':
                 enemy = battle.players[1-i]
-                targets = [m for m in enemy.all_in_play() if not Battle.poncho_on_bench(enemy, m)]
+                targets = [m for m in enemy.all_in_play() if not battle._bench_shield(enemy, m)]
                 if targets:
                     victim = min(targets, key=lambda x: x.max_hp - x.damage)
                     battle.use_ability(pokemon, victim)
@@ -6426,6 +6484,8 @@ class RuleAgent:
             elif pokemon.ability == 'reckless_shearing':
                 self._shear_when_useful(battle, pokemon)
             elif (pokemon.ability == 'volt_charge' and 'lightning' in p.energy_types):
+                battle.use_ability(pokemon)
+            elif pokemon.ability == 'frozen_flow' and battle.frozen_flow_useful(pokemon):
                 battle.use_ability(pokemon)
             elif pokemon.ability == 'aqua_charge' and 'water' in p.energy_types:
                 battle.use_ability(pokemon)

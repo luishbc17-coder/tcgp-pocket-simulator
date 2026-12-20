@@ -42,7 +42,7 @@ class PlanningAgentV098(StrategicAgentV097):
         moves = [(a, 0, mon.card.name) for a in mon.available_attacks]
         for card in player.hand:
             if (card.kind == 'pokemon' and card.stage == mon.card.stage + 1
-                    and card.evolves_from.casefold() == mon.card.name.casefold()):
+                    and card.evolves_from.casefold() == mon.hand_parent()):
                 moves.extend((a, 1, card.name) for a in card.attacks)
         return moves
 
@@ -593,7 +593,7 @@ class PlanningAgentV0910(PlanningAgentV099):
             if card.kind != 'pokemon':
                 continue
             if (card.stage == mon.card.stage + 1 and
-                card.evolves_from.casefold() == mon.card.name.casefold()):
+                card.evolves_from.casefold() == mon.hand_parent()):
                 options.append((card, 'regular'))
             elif (mon.card.stage == 0 and card.stage == 2 and own_candy
                   and self.line_map.get(card.evolves_from.casefold(), '').casefold()
@@ -1047,7 +1047,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 if evo.kind!='pokemon':
                     continue
                 normal=(evo.stage==mon.card.stage+1 and
-                        evo.evolves_from.casefold()==mon.card.name.casefold())
+                        evo.evolves_from.casefold()==mon.hand_parent())
                 if normal:
                     # Retain a charge attack while the normal Zone cannot
                     # supply a printed requirement of the next evolution.
@@ -1119,7 +1119,7 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 continue
             ability=mon.ability
             if ability=='water_shuriken':
-                victims=[m for m in foe.all_in_play() if not Battle.poncho_on_bench(foe, m)]
+                victims=[m for m in foe.all_in_play() if not battle._bench_shield(foe, m)]
                 if not victims:
                     continue
                 def target_value(victim):
@@ -1137,6 +1137,9 @@ class PlanningAgentV0912(PlanningAgentV0911):
                 battle.use_ability(mon,victim)
                 self._turn_sequence_events.append({'kind':'ability','name':'water_shuriken',
                     'user':mon.card.name,'target':victim.card.name})
+            elif ability=='frozen_flow' and battle.frozen_flow_useful(mon):
+                battle.use_ability(mon)
+                self._turn_sequence_events.append({'kind':'ability','name':ability})
             elif ability=='reckless_shearing':
                 if self._shear_when_useful(battle, mon):
                     self._turn_sequence_events.append({'kind':'ability','name':ability})

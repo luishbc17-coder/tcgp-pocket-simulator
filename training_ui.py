@@ -1,6 +1,7 @@
 """Independent Streamlit route for opt-in, exportable policy calibration."""
 import json
 import streamlit as st
+from c2_training import prepare_c2
 from training_center import parse_imports, train, identity, signature, MAX_GAMES
 from training_memory import read_json, compressed
 
@@ -42,6 +43,7 @@ def render_training(active_payload,presets,get_preset,get_gameplay):
         try:add(get_preset(slug))
         except (KeyError,ValueError,RuntimeError):pass
     keys=list(pool)
+    prepare_c2(st, presets, pool, 'training_decks_selection', 'training_holdout_selection')
     if len(keys)<4:
         st.warning('São necessárias pelo menos quatro listas diferentes para separar treino e validação.');return
     # Prefer imported focal decks (not historical opponents) only when explicitly selected by the user.

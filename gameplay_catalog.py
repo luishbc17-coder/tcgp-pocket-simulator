@@ -468,6 +468,13 @@ def _recognize_trainer(r: dict):
 
 # Exact C2 printing, name, attack, cost, printed damage, rules text and handler.
 _C2_ABILITIES = {
+    # Earlier printings used in C2 tournament lists.
+    'a3b-056': ('Eevee ex', 'Veevee ’volve',
+               "This Pokémon can evolve into any Pokémon that evolves from Eevee if you play it from your hand onto this Pokémon. (This Pokémon can't evolve during your first turn or the turn you play it.)", 'veevee_evolve'),
+    'b3-037': ('Vaporeon ex', 'Frozen Flow',
+               "Once during your turn, if this Pokémon is in the Active Spot, you may switch out your opponent's Active Pokémon to the Bench. (Your opponent chooses the new Active Pokémon.)", 'frozen_flow'),
+    'b3b-015': ('Milotic ex', 'Aqua Charge',
+               'Once during your turn, you may take a [W] Energy from your Energy Zone and attach it to this Pokémon.', 'aqua_charge'),
     'c2-005': ('Venomoth', 'Stinging Scales',
                "Once during your turn, you may use this Ability. Do 10 damage to each of your opponent's Pokémon that has damage on it.", 'stinging_scales'),
     'c2-037': ('Stunfisk', 'Body Trap',
@@ -496,6 +503,21 @@ _C2_TRAINERS = {
 }
 
 _C2_ATTACKS = {
+    # Earlier printings used in C2 tournament lists.
+    'b3-105': ('Zorua', 'Ascension', 'D', None,
+               'Put a random card from your deck that evolves from this Pokémon onto this Pokémon to evolve it.', 'ascension'),
+    'b3-106': ('Zoroark ex', 'Brutal Bash', 'D', 30,
+               'This attack does 30 damage for each of your Benched [D] Pokémon.', 'brutal_bash'),
+    'b4-058': ('Eelektross', 'Energy Crush', 'LC', 50,
+               "This attack does 20 more damage for each Energy attached to all of your opponent's Pokémon.", 'energy_crush'),
+    'b4-035': ('Mega Sharpedo ex', 'Turbo Shark', 'W', 70,
+               'Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched [W] Pokémon.', 'turbo_shark'),
+    'b2-127': ('Mega Kangaskhan ex', 'Double-Punching Family', 'CCC', 80,
+               "This attack is used twice in a row. The second attack does 40 damage.(If the first attack Knocks Out your opponent's Active Pokémon, the second attack is used after your opponent chooses a new Active Pokémon.)", 'family_punch'),
+    'a4a-021': ('Feebas', 'Leap Out', 'W', None,
+               'Switch this Pokémon with 1 of your Benched Pokémon.', 'teleport'),
+    'b3b-015': ('Milotic ex', 'Water Pulse', 'WWW', 80,
+               "Your opponent's Active Pokémon is now Asleep.", 'sleep_active'),
     'c2-003': ('Bellossom', 'Petal Blizzard', 'GG', None,
                "This attack does 40 damage to each of your opponent's Pokémon.", 'spread_40'),
     'c2-008': ('Golisopod', 'Armor Press', 'GGC', 60,

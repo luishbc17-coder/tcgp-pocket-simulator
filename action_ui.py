@@ -1,6 +1,7 @@
 """Opt-in training and fixed-roster integration, no automatic model deployment."""
 import json
 import streamlit as st
+from c2_training import prepare_c2
 from validation_cache import position_key
 from learning_cycle import coverage, NAMES, builder_lists, verdict
 from action_lab import learn,benchmark,read_memory,historical_models
@@ -128,6 +129,7 @@ def render_action_training(active,presets,get_preset,get_gameplay):
     seconds={'45 segundos por etapa':45,'90 segundos por etapa':90,'180 segundos por etapa':180,'Contínuo (com checkpoints locais)':None}[seconds]
     st.caption('A etapa pausa entre lotes, não no meio de uma partida. A duração pode exceder o limite enquanto termina o lote ou ajusta o modelo. Não há execução em segundo plano entre etapas. Salve o checkpoint após cada etapa.')
     keys=list(pool)
+    prepare_c2(st, presets, pool, 'action_t', 'action_v')
     if len(keys)<4:st.warning('São necessários pelo menos quatro decks.');return
     fmt=lambda k:pool[k]['name']+' · '+k[:6]
     # Prioritize known training decks and leave genuinely unused lists to confirmation.
