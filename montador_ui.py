@@ -16,7 +16,6 @@ from deck_plans import PLAN_NAMES, role_plan_options
 from deck_refinement import LABELS as REFINEMENT_LABELS, refine_option
 from matchup_compatibility import inspect_deck
 from meta_gauntlet import run_meta_gauntlet
-from visual_theme import section
 
 DRAFT = 'deck_lab_draft'
 LABELS = dict(water='Água', fire='Fogo', grass='Planta', lightning='Elétrica',
@@ -223,79 +222,85 @@ def _show_refinement(result, by_id, *, i, current, draft):
 
 def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load_payload,
                     go_to, presets, get_preset):
-    st.markdown(section('Montador de deck', 'Escolha as cartas, teste a abertura e veja como completar a lista.',
-                        'CRIAR · DIAGNOSTICAR · TESTAR'), unsafe_allow_html=True)
-    st.caption('O rascunho é separado de Meu deck. Nenhuma sugestão troca suas cartas ou energias sem você aplicar.')
-    from deck_pilot import from_memory,describe,planner_from_adaptive
-    from action_lab import historical_models,read_memory
-    from training_memory import read_json
-    from self_play import entry
-    from hashlib import sha256
-    # Import directly here or reuse the session memory from the training tab.
-    with st.expander('Pilotagem das simulações · memória aprendida',expanded=True):
-        f=st.file_uploader('Importar memória de IA para o Montador',type=['json','gz'],key='montador_memory_file')
-        if st.button('Carregar e preparar pilotagem',disabled=f is None,key='montador_memory_load'):
-            try:st.session_state['action_memory']=read_memory(read_json(f.getvalue()))
-            except Exception as exc:st.error(f'Memória inválida: {exc}')
-        memory=st.session_state.get('action_memory');policies={'Estratégica original':None}
-        if memory:
-            labels=memory.get('action_labels',[])
-            fingerprint=sha256(json.dumps([labels,memory['profile']],sort_keys=True,separators=(',',':')).encode()).hexdigest()
-            cached=st.session_state.get('montador_adaptive_policy')
-            if not cached or cached[0]!=fingerprint:
-                with st.spinner('Ajustando a pilotagem uma vez com a memória importada…'):
-                    cached=(fingerprint,from_memory(memory));st.session_state['montador_adaptive_policy']=cached
-            policies={'Adaptativa · memória importada':cached[1],**policies,'Campeã calibrada':entry('Campeã calibrada',memory['profile']),'Planejadora · memória importada':planner_from_adaptive(cached[1])}
-            for i,h in enumerate(historical_models(memory,limit=8)):
-                title=f'Histórica {i+1} · {sum(x.get("pairs",x["n"]) for x in h["model"]["heads"].values())} exemplos'
-                policies[title]=entry(title,h['profile'],h['model'])
-            st.caption(f'{len(labels):,} rótulos disponíveis. A adaptativa é experimental: no ensaio sintético perdeu para a calibrada. Compare políticas antes de confiar no ranking.')
-        else:st.caption('Sem memória de treino carregada. A Estratégica original e artefatos congelados continuam disponíveis.')
-        from pilot_artifacts import load_pilot_artifact
-        artifact=st.file_uploader('Importar aprendizado congelado v0.10.0 (abertura, desenvolvimento, coordenação, sequências ou arquétipos)',type=['json'],key='montador_frozen_artifact')
-        experimental=st.checkbox('Mostrar variantes experimentais do artefato',value=False,key='montador_experimental_artifact')
-        if artifact is not None:
-            payload=artifact.getvalue();artifact_key=sha256(payload).hexdigest()
-            stored=st.session_state.get('montador_artifact_policy')
-            if not stored or stored[0]!=artifact_key:
+    st.subheader('Montador de deck')
+    editor = st.container()
+    actions = st.container()
+    results = st.container()
+    advanced = st.expander('Opções avançadas', expanded=False)
+    with advanced:
+        settings = st.container()
+        tools = st.container()
+    with tools:
+        from deck_pilot import from_memory,describe,planner_from_adaptive
+        from action_lab import historical_models,read_memory
+        from training_memory import read_json
+        from self_play import entry
+        from hashlib import sha256
+        # Import directly here or reuse the session memory from the training tab.
+        with st.expander('Configurar IA',expanded=False):
+            f=st.file_uploader('Importar memória de IA para o Montador',type=['json','gz'],key='montador_memory_file')
+            if st.button('Carregar e preparar pilotagem',disabled=f is None,key='montador_memory_load'):
+                try:st.session_state['action_memory']=read_memory(read_json(f.getvalue()))
+                except Exception as exc:st.error(f'Memória inválida: {exc}')
+            memory=st.session_state.get('action_memory');policies={'Estratégica original':None}
+            if memory:
+                labels=memory.get('action_labels',[])
+                fingerprint=sha256(json.dumps([labels,memory['profile']],sort_keys=True,separators=(',',':')).encode()).hexdigest()
+                cached=st.session_state.get('montador_adaptive_policy')
+                if not cached or cached[0]!=fingerprint:
+                    with st.spinner('Ajustando a pilotagem uma vez com a memória importada…'):
+                        cached=(fingerprint,from_memory(memory));st.session_state['montador_adaptive_policy']=cached
+                policies={'Adaptativa · memória importada':cached[1],**policies,'Campeã calibrada':entry('Campeã calibrada',memory['profile']),'Planejadora · memória importada':planner_from_adaptive(cached[1])}
+                for i,h in enumerate(historical_models(memory,limit=8)):
+                    title=f'Histórica {i+1} · {sum(x.get("pairs",x["n"]) for x in h["model"]["heads"].values())} exemplos'
+                    policies[title]=entry(title,h['profile'],h['model'])
+                st.caption(f'{len(labels):,} rótulos disponíveis. A adaptativa é experimental: no ensaio sintético perdeu para a calibrada. Compare políticas antes de confiar no ranking.')
+            else:st.caption('Sem memória de treino carregada. A Estratégica original e artefatos congelados continuam disponíveis.')
+            from pilot_artifacts import load_pilot_artifact
+            artifact=st.file_uploader('Importar aprendizado congelado v0.10.0 (abertura, desenvolvimento, coordenação, sequências ou arquétipos)',type=['json'],key='montador_frozen_artifact')
+            experimental=st.checkbox('Mostrar variantes experimentais do artefato',value=False,key='montador_experimental_artifact')
+            if artifact is not None:
+                payload=artifact.getvalue();artifact_key=sha256(payload).hexdigest()
+                stored=st.session_state.get('montador_artifact_policy')
+                if not stored or stored[0]!=artifact_key:
+                    try:
+                        stored=(artifact_key,load_pilot_artifact(payload),None)
+                    except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
+                        stored=(artifact_key,None,str(exc))
+                    st.session_state['montador_artifact_policy']=stored
+                if stored[1] is None:st.warning('Artefato não preparado: '+stored[2])
+                else:
+                    policies.update(stored[1]['standard'])
+                    if experimental:policies.update(stored[1]['experimental'])
+                    st.success('Pilotagens congeladas disponíveis para busca, evolução e confirmação. Sem reajuste da memória.')
+                    if not stored[1]['development_enabled']:st.caption('Módulo de desenvolvimento não calibrado; permanece desligado.')
+            policy_key=sha256(json.dumps([(k,describe(v)['id']) for k,v in policies.items()]).encode()).hexdigest()[:12]
+            choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+policy_key)
+            from deck_pilot import versus
+            separate=st.checkbox('Fixar outra pilotagem para os adversários',key='montador_asymmetric')
+            rival_choice=st.selectbox('Pilotagem dos adversários',list(policies),index=list(policies).index('Estratégica original'),key='montador_rival_policy_'+policy_key) if separate else choice
+            pilot_entry=versus(policies[choice],policies[rival_choice]) if separate else policies[choice]
+            pilot_meta=describe(pilot_entry)
+            if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
+            st.caption('Planejadora experimental: busca limitada de energia, descontos, recuo e cura; usa a Adaptativa como referência. Não é busca exaustiva nem promoção automática.')
+            st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
+        from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
+        st.session_state.setdefault('builder_memory',empty_deck_memory())
+        with st.expander('Importar e exportar memória',expanded=False):
+            uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
+            if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
                 try:
-                    stored=(artifact_key,load_pilot_artifact(payload),None)
-                except (ValueError,TypeError,KeyError,AttributeError,OverflowError) as exc:
-                    stored=(artifact_key,None,str(exc))
-                st.session_state['montador_artifact_policy']=stored
-            if stored[1] is None:st.warning('Artefato não preparado: '+stored[2])
-            else:
-                policies.update(stored[1]['standard'])
-                if experimental:policies.update(stored[1]['experimental'])
-                st.success('Pilotagens congeladas disponíveis para busca, evolução e confirmação. Sem reajuste da memória.')
-                if not stored[1]['development_enabled']:st.caption('Módulo de desenvolvimento não calibrado; permanece desligado.')
-        policy_key=sha256(json.dumps([(k,describe(v)['id']) for k,v in policies.items()]).encode()).hexdigest()[:12]
-        choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+policy_key)
-        from deck_pilot import versus
-        separate=st.checkbox('Fixar outra pilotagem para os adversários',key='montador_asymmetric')
-        rival_choice=st.selectbox('Pilotagem dos adversários',list(policies),index=list(policies).index('Estratégica original'),key='montador_rival_policy_'+policy_key) if separate else choice
-        pilot_entry=versus(policies[choice],policies[rival_choice]) if separate else policies[choice]
-        pilot_meta=describe(pilot_entry)
-        if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
-        st.caption('Planejadora experimental: busca limitada de energia, descontos, recuo e cura; usa a Adaptativa como referência. Não é busca exaustiva nem promoção automática.')
-        st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
-    from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
-    st.session_state.setdefault('builder_memory',empty_deck_memory())
-    with st.expander('Memória cumulativa do Montador · v0.9.24.4',expanded=True):
-        uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
-        if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
-            try:
-                combined=st.session_state['builder_memory']
-                for upload in uploads:combined=merge_deck_memory(combined,read_deck_memory(upload.getvalue())['records'])
-                st.session_state['builder_memory']=combined
-                st.session_state.pop('deck_lab_search_cache',None);st.session_state.pop('deck_lab_search_paused',None)
-                st.success('Experiências incorporadas sem duplicar registros iguais.')
-            except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
-        builder_memory=st.session_state['builder_memory']
-        st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. Resultados históricos propõem listas, não substituem simulações novas.")
-        st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_download',on_click='ignore')
-        use_history=st.checkbox('Reaproveitar candidatos históricos compatíveis',value=True,key='builder_use_history')
-        st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
+                    combined=st.session_state['builder_memory']
+                    for upload in uploads:combined=merge_deck_memory(combined,read_deck_memory(upload.getvalue())['records'])
+                    st.session_state['builder_memory']=combined
+                    st.session_state.pop('deck_lab_search_cache',None);st.session_state.pop('deck_lab_search_paused',None)
+                    st.success('Experiências incorporadas sem duplicar registros iguais.')
+                except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
+            builder_memory=st.session_state['builder_memory']
+            st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. Resultados históricos propõem listas, não substituem simulações novas.")
+            st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_download',on_click='ignore')
+            use_history=st.checkbox('Reaproveitar candidatos históricos compatíveis',value=True,key='builder_use_history')
+            st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
     st.session_state.setdefault('deck_lab_name', active_payload['name'] or 'Meu rascunho')
     st.session_state.setdefault('deck_lab_energy', list(active_payload['energy_types']))
@@ -307,483 +312,497 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         st.session_state['deck_lab_name'] = active_payload['name'] or 'Meu rascunho'
         st.session_state['deck_lab_energy'] = list(active_payload['energy_types'])
         st.session_state['deck_lab_focus'] = []
-    starter, reset = st.columns(2)
-    starter.button('Copiar Meu deck', on_click=copy_current, width='stretch', key='deck_lab_copy')
-    reset.button('Limpar cartas do rascunho', on_click=clear_draft,
-                 width='stretch', key='deck_lab_reset')
     draft = st.session_state[DRAFT]
-    name = st.text_input('Nome do rascunho', key='deck_lab_name', max_chars=100)
     if '_deck_lab_next_energy' in st.session_state:
         st.session_state['deck_lab_energy']=st.session_state.pop('_deck_lab_next_energy')
-    energy = st.multiselect('Zona de Energia', energies, format_func=LABELS.__getitem__, max_selections=3,
-                            key='deck_lab_energy')
     n_cards = sum(draft.values())
-    st.metric('Cartas no rascunho', f'{n_cards}/20')
-    term = _norm(st.text_input('Buscar carta por nome ou ID', key='deck_lab_search')).strip()
-    if term:
-        matches = [c for c in core if term in _norm(c['name']) or term in _norm(c['id'])]
-        matches.sort(key=lambda c:(not _norm(c['name']).startswith(term), _norm(c['name']),c['id']))
-        if matches:
-            options = [c['id'] for c in matches[:80]]
-            if len(matches)>80:
-                st.caption('Mostrando até 80 resultados. Digite mais letras para refinar.')
-            cid = st.selectbox('Carta a adicionar', options, key='deck_lab_add_choice',
-                               format_func=lambda cid:f'{by_id[cid]["name"]} · {cid.upper()}')
-            max_by_name = sum(q for ident,q in draft.items()
-                              if _norm(by_id.get(ident,{}).get('name',ident)) == _norm(by_id[cid]['name']))
-            if st.button('＋ Adicionar uma cópia', key='deck_lab_add', disabled=(n_cards>=20 or max_by_name>=2)):
-                st.session_state[DRAFT] = {**draft,cid:draft.get(cid,0)+1}
-                st.rerun()
-        else:
-            st.info('Nenhuma carta encontrada.')
-    if draft:
-        st.dataframe([{'Carta':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':n}
-                      for cid,n in draft.items()], width='stretch', hide_index=True)
-        remove = st.selectbox('Carta a remover', list(draft), key='deck_lab_remove_choice',
-                              format_func=lambda cid:f'{by_id.get(cid,{}).get("name",cid)} · {cid.upper()}')
-        if st.button('− Remover uma cópia', key='deck_lab_remove'):
-            updated=dict(draft)
-            updated[remove]-=1
-            if not updated[remove]:
-                del updated[remove]
-            st.session_state[DRAFT]=updated
-            st.rerun()
+    with editor:
+        st.progress(min(1.0, n_cards/20), text=f'{n_cards} de 20 cartas')
+        if n_cards < 20:
+            term = _norm(st.text_input('Buscar carta', placeholder='Ex. Glaceon ex', key='deck_lab_search')).strip()
+            if term:
+                matches = [c for c in core if term in _norm(c['name']) or term in _norm(c['id'])]
+                matches.sort(key=lambda c:(not _norm(c['name']).startswith(term), _norm(c['name']),c['id']))
+                if matches:
+                    options = [c['id'] for c in matches[:80]]
+                    if len(matches)>80:
+                        st.caption('Mostrando até 80 resultados. Digite mais letras para refinar.')
+                    cid = st.selectbox('Carta a adicionar', options, key='deck_lab_add_choice',
+                                       format_func=lambda cid:f'{by_id[cid]["name"]} · {cid.upper()}')
+                    max_by_name = sum(q for ident,q in draft.items()
+                                      if _norm(by_id.get(ident,{}).get('name',ident)) == _norm(by_id[cid]['name']))
+                    if st.button('＋ Adicionar uma cópia', key='deck_lab_add', disabled=(n_cards>=20 or max_by_name>=2)):
+                        st.session_state[DRAFT] = {**draft,cid:draft.get(cid,0)+1}
+                        st.rerun()
+                else:
+                    st.info('Nenhuma carta encontrada.')
+        energy = st.multiselect('Energia do deck', energies, format_func=LABELS.__getitem__, max_selections=3,
+                                key='deck_lab_energy')
+        if draft:
+            if len(draft) <= 3:
+                st.caption(' · '.join(f"{n}× {by_id.get(cid, {}).get('name', cid)}" for cid, n in draft.items()))
+            with st.expander('Ver ou remover cartas'):
+                st.dataframe([{'Carta':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':n}
+                              for cid,n in draft.items()], width='stretch', hide_index=True)
+                remove = st.selectbox('Carta a remover', list(draft), key='deck_lab_remove_choice',
+                                      format_func=lambda cid:f'{by_id.get(cid,{}).get("name",cid)} · {cid.upper()}')
+                if st.button('− Remover uma cópia', key='deck_lab_remove'):
+                    updated=dict(draft)
+                    updated[remove]-=1
+                    if not updated[remove]:
+                        del updated[remove]
+                    st.session_state[DRAFT]=updated
+                    st.rerun()
+    with settings:
+        with st.expander('Editar rascunho'):
+            name = st.text_input('Nome do rascunho', key='deck_lab_name', max_chars=100)
+            starter, reset = st.columns(2)
+            starter.button('Copiar Meu deck', on_click=copy_current, width='stretch', key='deck_lab_copy')
+            reset.button('Limpar cartas do rascunho', on_click=clear_draft,
+                         width='stretch', key='deck_lab_reset')
+        with st.expander('Estratégia e simulação'):
+            sample_col, seed_col = st.columns(2)
+            with sample_col:
+                trials=st.select_slider('Situações de abertura', options=[64,128,256,512,1024], value=256,
+                                        key='deck_lab_trials')
+            with seed_col:
+                seed=int(st.number_input('Semente das situações', min_value=0, max_value=2_000_000_000,
+                                         step=1, value=20261204,key='deck_lab_seed'))
+            battle_games=st.select_slider('Partidas por adversário na validação do refinamento',options=[64,128,256,512],value=128,key='deck_lab_refinement_games')
+            pokemon = [cid for cid in draft if by_id.get(cid,{}).get('type') == 'Pokémon']
+            if '_deck_lab_next_focus' in st.session_state:
+                st.session_state['deck_lab_focus'] = st.session_state.pop('_deck_lab_next_focus')
+            prior_focus = st.session_state.get('deck_lab_focus') or []
+            valid_prior = [cid for cid in prior_focus if cid in pokemon]
+            if prior_focus != valid_prior:
+                st.session_state['deck_lab_focus'] = valid_prior
+            selected_focus = st.multiselect('Pokémon em foco (opcional)', pokemon,
+                format_func=lambda cid:f'{by_id[cid]["name"]} · {cid.upper()}', key='deck_lab_focus')
+            effective_focus = tuple(selected_focus) if selected_focus else None
+            automatic = tuple(cid for cid in pokemon if by_id[cid].get('stage') not in ('Basic',None,''))
+            if not automatic:
+                automatic = tuple(pokemon) if n_cards < 20 or len({by_id[cid]['name'] for cid in pokemon})==1 else ()
+            analysis_focus = effective_focus if effective_focus is not None else automatic
+            objective=st.selectbox('Objetivo estratégico',list(OBJECTIVES),format_func=OBJECTIVES.__getitem__,key='deck_lab_objective')
+            allow_indirect=st.checkbox('Permitir foco sem ataque pagável diretamente (energização indireta experimental)',value=False,key='deck_lab_indirect')
+            if objective=='support': st.caption('Presença é um indicador de suporte; o benefício específico da habilidade ainda não é medido.')
+            st.caption('O foco é medido separadamente de outros Pokémon. Sem seleção, o Montador prioriza as evoluções do rascunho ao sugerir.')
+            screen_rivals = [k for k in SCREEN_RIVALS if k in presets]
+            strategy, rival_control = st.columns(2)
+            mode = strategy.radio('Tipo de sugestão',('Planos distintos','Variações e trocas'),key='deck_lab_plan_mode',
+                                  horizontal=True)
+            eligible = [k for k,p in presets.items() if p.get('release_stage')!='catalog_only'
+                        and not p.get('simulation_blocked_reason')]
+            choices = [None,*eligible]
+            priority = rival_control.selectbox('Priorizar confronto', choices,
+                index=choices.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
+                format_func=lambda k:presets[k]['name'] if k else 'Nenhum (geral)',key='deck_lab_priority',
+                disabled=mode!='Planos distintos')
+            from action_execution import resources
+            from deck_search import SearchPaused
+            search_mode=st.radio('Velocidade da busca dos planos',('Rápido','Equilibrado','Completo'),horizontal=True,key='deck_lab_search_mode',disabled=mode!='Planos distintos')
+            cap=min(2,resources()['worker_cap'])
+            workers=st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
+            stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
+            st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
     current={'name':name or 'Meu rascunho','cards':dict(draft),'energy_types':list(energy)}
-    if st.button('Enviar rascunho para Meu deck', key='deck_lab_send', disabled=not (draft and energy)):
-        try:
-            load_payload(current)
-            st.session_state['_next_lab_route']='Meu deck'
-            st.rerun()
-        except ValueError as exc:
-            st.error(str(exc))
-
-    st.divider()
-    st.subheader('Situações de abertura e sugestões')
-    sample_col, seed_col = st.columns(2)
-    with sample_col:
-        trials=st.select_slider('Situações de abertura', options=[64,128,256,512,1024], value=256,
-                                key='deck_lab_trials')
-    with seed_col:
-        seed=int(st.number_input('Semente das situações', min_value=0, max_value=2_000_000_000,
-                                 step=1, value=20261204,key='deck_lab_seed'))
-    battle_games=st.select_slider('Partidas por adversário na validação do refinamento',options=[64,128,256,512],value=128,key='deck_lab_refinement_games')
-    pokemon = [cid for cid in draft if by_id.get(cid,{}).get('type') == 'Pokémon']
-    if '_deck_lab_next_focus' in st.session_state:
-        st.session_state['deck_lab_focus'] = st.session_state.pop('_deck_lab_next_focus')
-    prior_focus = st.session_state.get('deck_lab_focus') or []
-    valid_prior = [cid for cid in prior_focus if cid in pokemon]
-    if prior_focus != valid_prior:
-        st.session_state['deck_lab_focus'] = valid_prior
-    selected_focus = st.multiselect('Pokémon em foco (opcional)', pokemon,
-        format_func=lambda cid:f'{by_id[cid]["name"]} · {cid.upper()}', key='deck_lab_focus')
-    effective_focus = tuple(selected_focus) if selected_focus else None
-    automatic = tuple(cid for cid in pokemon if by_id[cid].get('stage') not in ('Basic',None,''))
-    if not automatic:
-        automatic = tuple(pokemon) if n_cards < 20 or len({by_id[cid]['name'] for cid in pokemon})==1 else ()
-    analysis_focus = effective_focus if effective_focus is not None else automatic
-    objective=st.selectbox('Objetivo estratégico',list(OBJECTIVES),format_func=OBJECTIVES.__getitem__,key='deck_lab_objective')
-    allow_indirect=st.checkbox('Permitir foco sem ataque pagável diretamente (energização indireta experimental)',value=False,key='deck_lab_indirect')
-    if objective=='support': st.caption('Presença é um indicador de suporte; o benefício específico da habilidade ainda não é medido.')
-    st.caption('O foco é medido separadamente de outros Pokémon. Sem seleção, o Montador prioriza as evoluções do rascunho ao sugerir.')
-    screen_rivals = [k for k in SCREEN_RIVALS if k in presets]
-    strategy, rival_control = st.columns(2)
-    mode = strategy.radio('Tipo de sugestão',('Planos distintos','Variações e trocas'),key='deck_lab_plan_mode',
-                          horizontal=True)
-    eligible = [k for k,p in presets.items() if p.get('release_stage')!='catalog_only'
-                and not p.get('simulation_blocked_reason')]
-    choices = [None,*eligible]
-    priority = rival_control.selectbox('Priorizar confronto', choices,
-        index=choices.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
-        format_func=lambda k:presets[k]['name'] if k else 'Nenhum (geral)',key='deck_lab_priority',
-        disabled=mode!='Planos distintos')
-    from action_execution import resources
-    from deck_search import SearchPaused
-    search_mode=st.radio('Velocidade da busca dos planos',('Rápido','Equilibrado','Completo'),horizontal=True,key='deck_lab_search_mode',disabled=mode!='Planos distintos')
-    cap=min(2,resources()['worker_cap'])
-    workers=st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
-    stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
-    st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
     spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,use_history)
     from deck_checkpoint import export_checkpoint,restore_checkpoint
-    with st.expander('Checkpoint portátil da busca',expanded=False):
-        resume_file=st.file_uploader('Restaurar checkpoint do Montador',type=['json'],key='builder_checkpoint_upload')
-        resume_search=st.button('Importar checkpoint e continuar',disabled=resume_file is None or mode!='Planos distintos' or not(draft and energy and n_cards<20),key='builder_checkpoint_restore')
-        st.caption('Use somente seus próprios checkpoints. Importe primeiro as mesmas memórias e mantenha as configurações originais. O checksum não autentica os resultados.')
-    diagnose, suggest=st.columns(2)
-    do_report=diagnose.button('Diagnosticar rascunho', key='deck_lab_diagnose',
-                              disabled=not (draft and energy), width='stretch')
-    paused=st.session_state.get('deck_lab_search_paused')==spec
-    do_options=suggest.button('Continuar busca' if paused and mode=='Planos distintos' else 'Sugerir até 3 formas de completar', key='deck_lab_suggest',
-                              disabled=not (draft and energy and n_cards<20 and (pokemon or mode=='Variações e trocas')),
-                              width='stretch')
-    do_options=do_options or resume_search
-    if mode=='Planos distintos' and not pokemon and n_cards<20:
-        st.caption('Adicione pelo menos um Pokémon para montar os planos ao redor dele.')
-    if n_cards<20:
-        st.caption('O rascunho incompleto recebe um diagnóstico de estrutura. Nas sugestões com 20 cartas, '
-                   'o Montador testa se o plano funciona na abertura e tria os finalistas em partidas completas '
-                   'contra os rivais de referência disponíveis.')
-    if do_report or do_options:
-        try:
-            with st.spinner('Analisando a linha principal e testando as sugestões…'):
-                gameplay=get_gameplay()
-                get=_compiler(*_indexes(core,gameplay))
-                review=energy_review([get(cid)[0] for cid in analysis_focus],energy)
-                st.session_state['deck_lab_energy_review']=(spec,review)
-                if do_report:
-                    report=composition_report(draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus)
-                    st.session_state['deck_lab_report']=(spec,report)
-                if do_options:
-                    if not do_report:
-                        st.session_state['deck_lab_report']=(spec,composition_report(
-                            draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
-                    if mode=='Planos distintos':
-                        picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
-                        search_spec=(spec,deck_digest([core,gameplay,[get_preset(slug) for slug in picked],builder_memory if use_history else {}]))
-                        cache=st.session_state.get('deck_lab_search_cache')
-                        if resume_search:
-                            restored=restore_checkpoint(resume_file.getvalue(),'plans',search_spec)
-                            cache=(search_spec,restored);st.session_state['deck_lab_search_cache']=cache
-                            st.session_state['deck_lab_options']=(spec,[])
-                        if not cache or cache[0]!=search_spec:
-                            cache=(search_spec,{})
-                            st.session_state['deck_lab_search_cache']=cache
-                            st.session_state['deck_lab_options']=(spec,[])
-                        bar=st.progress(0,text='Preparando planos…');detail=st.empty()
-                        def progress(phase,done,total,games,reused):
-                            bar.progress(done/max(1,total),text=phase)
-                            detail.caption(f'{done}/{total} listas nesta etapa · {games:,} partidas concluídas nesta execução · {reused} triagens recuperadas')
-                        def publish(partial):
-                            st.session_state['deck_lab_options']=(spec,partial)
-                        options=role_plan_options(draft,energy,core,gameplay,
-                            screen_opponents=tuple(get_preset(slug) for slug in picked),
-                            priority=presets[priority]['name'] if priority else None,
-                            trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
-                            search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,deck_memory=builder_memory if use_history else None)
-                        rows=[r for option in options for r in from_diagnostic(option)]
-                        st.session_state['builder_memory']=merge_deck_memory(builder_memory,rows)
-                        bar.progress(1.,text='Busca concluída · experiências incorporadas')
-                        st.session_state.pop('deck_lab_search_paused',None)
-                    else:
-                        options=completion_options(draft,energy,core,gameplay,
-                            candidate_decks=tuple(get_preset(slug) for slug in presets),
-                            screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
-                            trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
-                    st.session_state['deck_lab_options']=(spec,options)
-                    st.session_state['deck_lab_refinements']={}
-                    st.session_state['deck_lab_refinement_history']={}
-        except SearchPaused:
-            st.session_state['deck_lab_search_paused']=spec
-            st.info('Etapa pausada. Clique novamente em Sugerir/Continuar busca, sem mudar os parâmetros. As triagens e aberturas concluídas estão na sessão. Baixe o checkpoint para recuperar após reboot.')
-        except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
-            st.error(f'Não foi possível analisar: {exc}')
-    if st.session_state.get('deck_lab_search_paused')==spec:
-        cached=st.session_state.get('deck_lab_search_cache')
-        if cached and cached[0][0]==spec:
-            st.download_button('Baixar checkpoint parcial do Montador',export_checkpoint('plans',cached[0],cached[1]),'checkpoint_montador_v09241.json','application/json',key='builder_checkpoint_download',on_click='ignore')
-    energy_state=st.session_state.get('deck_lab_energy_review')
-    if energy_state and energy_state[0]==spec:
-        review=energy_state[1]
-        if review['blocked']:
-            st.warning('Sem ataque pagável diretamente pela Zona: '+', '.join(review['blocked'])+'. Pode depender de efeitos de energização indireta.')
-            if review['suggested']:
-                st.caption('Zona sugerida por cobertura de custos, ainda não testada: '+', '.join(LABELS[e] for e in review['suggested']))
-                if st.button('Usar Zona sugerida',key='deck_lab_fix_energy'):
-                    st.session_state['_deck_lab_next_energy']=review['suggested']; st.rerun()
-    report_state=st.session_state.get('deck_lab_report')
-    options_state=st.session_state.get('deck_lab_options')
-    if report_state and report_state[0]==spec:
-        _show_report(report_state[1])
-    if options_state and options_state[0]==spec:
-        st.caption('A triagem usa poucas partidas por rival, com a pilotagem selecionada nos dois lados. '
-                   'Serve para descartar opções frágeis; confirme em outra semente e com mais partidas.')
-        if not options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
-            st.warning('Nenhuma opção compatível preservou todas as escolhas. '
-                       'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
-        if mode=='Planos distintos' and options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
-            offered={o.get('plan_key') for o in options_state[1]}
-            missing=[label for k,label in PLAN_NAMES.items() if k not in offered]
+    with tools:
+        with st.expander('Checkpoint portátil da busca',expanded=False):
+            resume_file=st.file_uploader('Restaurar checkpoint do Montador',type=['json'],key='builder_checkpoint_upload')
+            resume_search=st.button('Importar checkpoint e continuar',disabled=resume_file is None or mode!='Planos distintos' or not(draft and energy and n_cards<20),key='builder_checkpoint_restore')
+            st.caption('Use somente seus próprios checkpoints. Importe primeiro as mesmas memórias e mantenha as configurações originais. O checksum não autentica os resultados.')
+    with actions:
+        paused = st.session_state.get('deck_lab_search_paused') == spec
+        do_options = False
+        if n_cards < 20:
+            missing = not draft or (not pokemon and mode == 'Planos distintos')
             if missing:
-                st.info('Sem proposta que demonstrasse o plano no teste de abertura: '+', '.join(missing)+'.')
-        if options_state[1] and st.session_state.get('deck_lab_search_paused') != spec:
-            from builder12_ui import render_comparison
-            with st.expander('Comparar sugestões com a IA · v0.10.8'):
-                render_comparison(st, options_state[1], draft, by_id)
-        for i, option in enumerate(options_state[1],1):
-            with st.expander(f'Opção {i}: {option["name"]}', expanded=i==1):
-                st.write(option['rationale'])
-                search=option.get('search')
-                if search:
-                    st.caption(f"Busca {search['mode']} · {search['shortlisted']} listas triadas · {search['joint_packages']} pacotes de duas trocas · {search['workers']} processo(s).")
-                    if search['errors']:st.warning('Alguns testes não concluíram; resultados ausentes não contam como derrotas.')
-                    if search['mode']!='Completo':st.caption('Resultado mostrado: finalistas em sementes novas. A triagem curta pode eliminar listas boas; confirme com séries maiores.')
-                e=option.get('plan_evidence')
-                if e:
-                    key=option['plan_key']
-                    label2,label3,m2,m3={
-                        'consistency':('Foco em jogo até o turno 2','Foco em jogo até o turno 3','in_play2','in_play3'),
-                        'tempo':('Atacante secundário causou dano até o turno 2','Atacante secundário causou dano até o turno 3','damage2','damage3'),
-                        'energy':('Acelerador anexou Energia ao foco ou à linha até o turno 2',
-                                  'Acelerador anexou Energia ao foco ou à linha até o turno 3','extra2','extra3'),
-                    }[key]
-                    c2,c3=st.columns(2)
-                    c2.metric(label2,_rate(e[m2]))
-                    c3.metric(label3,_rate(e[m3]))
-                    st.caption(f'{e["valid"]} aberturas sem pressão, em turnos próprios. Os resultados contra rivais vêm das partidas completas.')
-                for role in option.get('roles',()):
-                    st.write('• '+role)
-                st.dataframe([{'Adicionar':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q}
-                              for cid,q in option['added'].items()], width='stretch',hide_index=True)
-                screen = option.get('screen')
-                if not objective_eligible(objective,screen,option['diagnosis'].get('focus_ids',())):
-                    st.warning('Alternativa exploratória: não demonstrou atender ao objetivo estratégico selecionado nesta triagem.')
-                if screen:
-                    fs=focus_summary(screen)
-                    if fs['games']: st.caption(f'Foco atacou em {_rate(fs["attack_presence"])} das partidas; {_rate(fs["attack_share"])} dos ataques registrados.')
-                    st.metric('Vitórias na triagem', f'{screen["wins"]}/{screen["games"]}')
-                    st.dataframe([{'Rival':row['name'],'Vitórias':row['wins'],'Derrotas':row['losses'],
-                                  'Empates':row['draws'],
-                                  'Vitórias começando':f'{row["first_wins"]}/{row["played"]//2}',
-                                  'Vitórias em segundo':f'{row["second_wins"]}/{row["played"]//2}'}
-                                  for row in screen['rivals']],
-                                 width='stretch', hide_index=True)
-                else:
-                    st.caption('Sem resultado comparável na triagem por adversários.')
-                swaps = option.get('swaps')
-                if swaps:
-                    st.markdown('**Trocas testadas nas mesmas partidas**')
-                    rows = []
-                    for row in swaps['rows']:
-                        result = row['screen']
-                        label = ' + '.join(row['changes']) or 'Lista base'
-                        wins = f'{result["wins"]}/{result["games"]}' if result else 'Não concluído'
-                        rows.append({'Versão':label,'Vitórias':wins,
-                                     **({r['name']:f'{r["wins"]}/{r["played"]}' for r in result['rivals']} if result else {})})
-                    st.dataframe(rows, width='stretch', hide_index=True)
-                    st.caption(('A lista exibida incorporou a melhor troca nesta triagem. ' if swaps['changed']
-                                else 'A lista exibida manteve a base. ') +
-                               f'O filtro exige pelo menos {swaps["margin"]} vitórias a mais nesta amostra para trocar. '
-                               'Não é prova de superioridade; confira com outra semente.')
-                if screen:
-                    _show_match_diagnostics(screen['rivals'])
-                    st.download_button('Baixar diagnóstico da sugestão (JSON)',json.dumps(option,ensure_ascii=False),
-                        f'diagnostico_opcao_{i}.json','application/json',key=f'deck_lab_export_diagnosis_{i}')
-                _show_report(option['diagnosis'])
-                if option.get('plan_key'):
-                    payload = {'name':f'{current["name"]} · {option["name"]}',
-                               'cards':option['cards'],'energy_types':option['energy_types']}
-                    st.download_button('Baixar deck desta opção',json.dumps(payload,ensure_ascii=False),
-                        f'deck_{option["plan_key"]}.json','application/json',key=f'deck_lab_export_option_{i}')
-                if st.button('Aplicar ao rascunho',key=f'deck_lab_apply_{i}'):
-                    proposed=dict(option['cards'])
-                    if sum(proposed.values())==20 and all(proposed.get(cid,0)>=qty for cid,qty in draft.items()):
-                        st.session_state['_deck_lab_next_focus'] = option['diagnosis']['focus_ids']
-                        st.session_state[DRAFT]=proposed
-                        st.rerun()
-                    st.error('Esta opção não preserva todas as cartas ou não soma 20.')
-                if st.button('Comparar Zonas de Energia (mesmas cartas)',key=f'deck_lab_zones_{i}'):
+                st.caption('Adicione um Pokémon para começar.')
+            elif not energy:
+                st.caption('Escolha a energia do deck para continuar.')
+            do_options = st.button(
+                'Continuar busca' if paused and mode == 'Planos distintos' else 'Completar deck',
+                key='deck_lab_suggest', type='primary', width='stretch',
+                disabled=missing or not energy)
+        elif not energy:
+            st.caption('Escolha a energia do deck para continuar.')
+        do_options = do_options or resume_search
+        if draft:
+            with st.expander('Outras ações' if n_cards < 20 else 'Salvar e analisar', expanded=n_cards == 20):
+                if st.button('Enviar para Meu deck', key='deck_lab_send', disabled=not (draft and energy)):
                     try:
-                        picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
-                        with st.spinner('Comparando tipos de Energia em partidas completas…'):
-                            zones=compare_energy_zones(option,core,get_gameplay(),opponents=tuple(get_preset(slug) for slug in picked),games=battle_games,seed=seed+8_000_000,pilot_entry=pilot_entry)
-                            st.session_state[f'deck_lab_zones_result_{i}']=(spec,zones)
-                    except (requests.RequestException,ValueError,TypeError,KeyError,RuleError,UnsupportedEffect) as exc:
-                        st.error(f'Não foi possível comparar Zonas: {exc}')
-                zone_result=st.session_state.get(f'deck_lab_zones_result_{i}')
-                if zone_result and zone_result[0]==spec:
-                    zdata=zone_result[1]
-                    st.caption('Comparação exploratória: mesmas cartas e sementes; até quatro Zonas. Não altera a lista automaticamente.')
-                    if len(zdata['rows'])==1:
-                        st.info('Apenas a Zona atual foi testada: nenhuma alternativa de cobertura direta ampliava os custos de ataque destas cartas. Adicionar um tipo sem uso não é uma melhoria presumida.')
-                    st.dataframe([{'Zona':', '.join(LABELS[e] for e in row['energy_types']), 'Vitórias':_rate((row['screen'] or {}).get('rate')), 'Foco atacou':_rate(row['focus']['attack_presence']), 'Partidas':(row['screen'] or {}).get('games',0)} for row in zdata['rows']],width='stretch',hide_index=True)
-                    st.download_button('Baixar comparação de Zonas (JSON)',json.dumps(zdata,ensure_ascii=False),f'zonas_{i}.json','application/json',key=f'deck_lab_zones_export_{i}')
-                if st.button('Gerar novamente com base no diagnóstico',key=f'deck_lab_refine_{i}',
-                             width='stretch'):
-                    try:
-                        with st.spinner('Testando trocas e comparando com a sugestão original…'):
-                            picked=tuple(dict.fromkeys(([priority] if priority and mode=='Planos distintos'
-                                                        else [])+screen_rivals))[:3]
-                            rival_name=presets[priority]['name'] if priority and mode=='Planos distintos' else None
-                            history=st.session_state.get('deck_lab_refinement_history',{})
-                            history_key=(repr(spec),i)
-                            previous=history.get(history_key,[])
-                            refined=refine_option(option,draft,core,get_gameplay(),
-                                opponents=tuple(get_preset(slug) for slug in picked),
-                                priority=rival_name,seed=seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
-                                excluded=tuple(x['cards'] for x in options_state[1] if x is not option)+tuple(previous))
-                            if refined.get('cards'):
-                                history[history_key]=previous+[refined['cards']]
-                                st.session_state['deck_lab_refinement_history']=history
-                        state=st.session_state.get('deck_lab_refinements',{})
-                        st.session_state['deck_lab_refinements']={**state,i:(spec,refined)}
-                    except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
-                        st.error(f'Não foi possível refinar esta opção: {exc}')
-                refined_state=st.session_state.get('deck_lab_refinements',{}).get(i)
-                if refined_state and refined_state[0]==spec:
-                    refined=refined_state[1]
-                    _show_refinement(refined,by_id,i=i,current=current,draft=draft)
-                    if refined.get('recommended') and st.button('Refinar novamente a melhor versão',key=f'deck_lab_evolve_{i}'):
-                        try:
-                            with st.spinner('Buscando a próxima geração sem mudar suas cartas obrigatórias…'):
-                                gameplay=get_gameplay()
-                                generation=refined.get('generation',1)+1
-                                next_seed=seed+generation*10_000_000
-                                next_option={'cards':refined['cards'],'energy_types':refined['energy_types'],
-                                    'screen':refined['screen_after'],'diagnosis':composition_report(refined['cards'],refined['energy_types'],core,gameplay,trials=int(trials),seed=next_seed,focus_ids=refined['focus'])}
-                                picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
-                                step=refine_option(next_option,draft,core,gameplay,opponents=tuple(get_preset(slug) for slug in picked),
-                                    priority=presets[priority]['name'] if priority else None,seed=next_seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
-                                    excluded=tuple(refined.get('lineage',[]))+ (refined['baseline_cards'],))
-                                if step.get('recommended'):
-                                    step['generation']=generation
-                                    step['lineage']=refined.get('lineage',[])+[refined['baseline_cards']]
-                                    st.session_state['deck_lab_refinements'][i]=(spec,step); st.rerun()
-                                else:
-                                    st.warning('Nenhuma nova versão aprovada. A melhor versão anterior foi mantida.')
-                                    st.session_state[f'deck_lab_failed_step_{i}']=(spec,step,generation)
-                        except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
-                            st.error(f'Não foi possível avançar: {exc}')
-                    failed_step=st.session_state.get(f'deck_lab_failed_step_{i}')
-                    if failed_step and failed_step[0]==spec:
-                        st.download_button('Baixar tentativa de nova geração',json.dumps(failed_step[1],ensure_ascii=False),f'geracao_{i}_{failed_step[2]}.json','application/json',key=f'geracao_export_{i}')
-
-    with st.expander('Finalistas históricos · confirmação com pilotagem comum',expanded=False):
-        from deck_confirmation import confirmation,STAGES
-        from deck_memory import available_zones
-        archive=st.session_state['builder_memory']
-        pool=archived_finalists(archive,draft,energy,analysis_focus)
-        labels={deck_digest(r['cards']):r for r in pool}
-        if not pool:
-            zone_text=', '.join(LABELS.get(e,e) for e in energy) or 'nenhuma'
-            focus_text=', '.join(by_id.get(cid,{}).get('name',cid) for cid in analysis_focus) or 'nenhum'
-            st.warning(f"Nenhuma lista compatível entre {len(archive['records'])} registros. Zona atual: {zone_text}. Foco: {focus_text}.")
-            zones=available_zones(archive,draft,analysis_focus)
-            if zones:
-                st.caption('Há listas com o mesmo rascunho e foco nas zonas abaixo. Selecione a zona explicitamente para comparar.')
-                for zone,count in zones:
-                    zone_name=', '.join(LABELS.get(e,e) for e in zone)
-                    if st.button(f'Usar {zone_name} · {count} listas disponíveis',key='builder_history_zone_'+deck_digest(zone)[:12]):
-                        st.session_state['_deck_lab_next_energy']=zone
+                        load_payload(current)
+                        st.session_state['_next_lab_route']='Meu deck'
                         st.rerun()
-            else:
-                st.caption('Nenhuma zona histórica contém listas que satisfaçam simultaneamente todas as cartas do rascunho e o foco. Confira os IDs e a memória importada.')
-        def label_history(k):
-            r=labels[k]; names=', '.join(f'{q}× {by_id.get(cid,{}).get("name",cid)}' for cid,q in r['cards'].items() if by_id.get(cid,{}).get('type')=='Pokémon')
-            return f"{names or 'Lista'} · {r['plan']} · {r['wins']}/{r['games']} histórico · {k[:6]}"
-        st.caption('Escolha listas antigas ou novas. Todas são simuladas com a mesma política, adversários e sementes por etapa. Resultados históricos não contam como vitórias novas.')
-        selected=st.multiselect('Listas a confirmar (2–12)',list(labels),format_func=label_history,default=list(labels)[:min(6,len(labels))],max_selections=12,key='builder_confirm_lists_'+deck_digest(sorted(labels))[:12])
-        common_choice=st.selectbox('Pilotagem dos candidatos',list(policies),index=list(policies).index('Estratégica original'),key='builder_confirm_policy')
-        common_rival=st.selectbox('Pilotagem fixa dos rivais',['Igual à dos candidatos']+list(policies),key='builder_confirm_rival')
-        common_pilot=policies[common_choice] if common_rival=='Igual à dos candidatos' else versus(policies[common_choice],policies[common_rival])
-        max_games=st.select_slider('Maior etapa: partidas por rival',options=list(STAGES),value=128,key='builder_confirm_max')
-        confirm_seed=int(st.number_input('Nova semente da confirmação',min_value=0,max_value=2_000_000_000,value=270000041,step=1,key='builder_confirm_seed'))
-        all_finalists=[r for r in pool if r['selected'] or r['stage']=='finalistas' or r['stage'].startswith('confirmation_')]
-        if all_finalists:
-            st.download_button('Exportar todos os finalistas históricos compatíveis',json.dumps([dict(name=f"{r['plan']} · {deck_digest(r['cards'])[:6]}",cards=r['cards'],energy_types=r['energy_types']) for r in all_finalists],ensure_ascii=False),'todos_finalistas_montador.json','application/json',key='builder_all_finalists_download',on_click='ignore')
-        if selected:
-            st.download_button('Exportar todas as listas selecionadas',json.dumps([dict(name=label_history(k),cards=labels[k]['cards'],energy_types=labels[k]['energy_types']) for k in selected],ensure_ascii=False),'finalistas_montador.json','application/json',key='builder_finalists_download',on_click='ignore')
-        confirm_key=deck_digest([selected,draft,list(energy),list(analysis_focus),common_choice,describe(common_pilot)['id'],max_games,confirm_seed,priority,objective])
-        confirm_upload=st.file_uploader('Restaurar checkpoint da confirmação',type=['json'],key='builder_confirm_checkpoint_upload')
-        restore_confirm=st.button('Importar checkpoint e continuar confirmação',disabled=confirm_upload is None or len(selected)<2,key='builder_confirm_checkpoint_restore')
-        start_confirm=st.button('Executar / continuar confirmação comum',disabled=len(selected)<2,key='builder_confirm_run')
-        if start_confirm or restore_confirm:
+                    except ValueError as exc:
+                        st.error(str(exc))
+
+                do_report = st.button('Analisar deck', key='deck_lab_diagnose', disabled=not energy)
+        else:
+            do_report = False
+    with results:
+        if do_report or do_options:
             try:
-                gameplay=get_gameplay();picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3];opponents=[get_preset(k) for k in picked]
-                full_key=deck_digest([confirm_key,core,gameplay,opponents])
-                cache=st.session_state.get('builder_confirm_cache')
-                if restore_confirm:
-                    cache=(full_key,restore_checkpoint(confirm_upload.getvalue(),'confirmation',full_key));st.session_state['builder_confirm_cache']=cache
-                if not cache or cache[0]!=full_key:cache=(full_key,{});st.session_state['builder_confirm_cache']=cache
-                bar=st.progress(0,text='Preparando confirmação…')
-                def confirm_progress(phase,done,total,games,reused):bar.progress(done/max(1,total),text=f'{phase} · {games} partidas novas')
-                report=confirmation([labels[k] for k in selected],draft,energy,analysis_focus,core,gameplay,opponents,seed=confirm_seed,pilot=common_pilot,maximum=max_games,workers=workers,state=cache[1],seconds=stage_seconds or None,progress=confirm_progress,priority=presets[priority]['name'] if priority else None,objective=objective)
-                st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],report['records'])
-                st.session_state['builder_confirm_result']=(confirm_key,report);st.session_state.pop('builder_confirm_paused',None);bar.progress(1.,text='Confirmação concluída')
-            except SearchPaused:
-                st.info('Etapa pausada. Clique novamente sem alterar a seleção ou parâmetros.')
-                st.session_state['builder_confirm_paused']=confirm_key
-            except (ValueError,TypeError,KeyError,RuleError,UnsupportedEffect,requests.RequestException) as exc:st.error(f'Confirmação não concluída: {exc}')
-        if st.session_state.get('builder_confirm_paused')==confirm_key:
-            cached=st.session_state.get('builder_confirm_cache')
-            if cached:st.download_button('Baixar checkpoint parcial da confirmação',export_checkpoint('confirmation',cached[0],cached[1]),'checkpoint_confirmacao_v09241.json','application/json',key='builder_confirm_checkpoint_download',on_click='ignore')
-        result=st.session_state.get('builder_confirm_result')
-        if result and result[0]==confirm_key:
-            report=result[1]
-            for stage in report['stages']:
-                st.markdown(f"**{stage['games_per_rival']} partidas por adversário**")
-                st.dataframe([{'Lista':deck_digest(r['cards'])[:6],'Vitórias':f"{r['screen']['wins']}/{r['screen']['games']}",'Taxa':_rate(r['screen']['rate']),'Foco atacou':_rate(r['focus']['attack_presence']),'Objetivo atendido':r['eligible'],**{x['name']:f"{x['wins']}/{x['played']}" for x in r['screen']['rivals']}} for r in stage['rows']],hide_index=True,width='stretch')
-            st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09243.json','application/json',key='builder_confirm_export',on_click='ignore')
-            st.caption(report['note']+' A seleção considera primeiro o objetivo estratégico, depois o confronto prioritário e a taxa geral.')
-
-    from sequence_ui import render_sequence
-    render_sequence(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
-    from synergy_ui import render_synergy
-    render_synergy(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,presets=presets,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
-    def save_evolution_records(records):
-        st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],records)
-    render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
-        draft=draft,energy=energy,focus=analysis_focus,objective=objective,allow_indirect=allow_indirect,
-        core=core,by_id=by_id,get_gameplay=get_gameplay,presets=presets,get_preset=get_preset,
-        eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT,pilot_entry=pilot_entry,
-        archive=st.session_state['builder_memory'],on_records=save_evolution_records)
-
-    updated_memory=st.session_state['builder_memory']
-    st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_latest_download',on_click='ignore')
-    st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
-
-    if n_cards==20 and energy:
-        st.divider()
-        st.subheader('Validação em partidas completas')
-        st.caption('Aqui há um adversário real do simulador. A abertura rápida acima não substitui este teste.')
-        default_rivals=list(dict.fromkeys(([priority] if priority and mode=='Planos distintos' else [])+screen_rivals))[:5]
-        chosen=st.multiselect('Adversários do teste', list(presets), default=default_rivals,
-                              max_selections=5, format_func=lambda slug:presets[slug]['name'],
-                              key='deck_lab_rivals')
-        games=st.select_slider('Partidas por adversário de teste', options=[4,8,16,32,64,128], value=32,
-                               key='deck_lab_full_games')
-        contest=(current,list(chosen),games,seed,tuple(analysis_focus),pilot_meta["id"])
-        if st.button('Testar rascunho em partidas', disabled=not chosen, key='deck_lab_duel'):
-            try:
-                with st.spinner('Rodando partidas com a pilotagem selecionada…'):
+                with st.spinner('Analisando a linha principal e testando as sugestões…'):
                     gameplay=get_gameplay()
-                    diag=inspect_deck(current,core,gameplay)
-                    if not diag['technical_demo_ready']:
-                        st.warning('O deck tem cartas ou regras da lista que impedem partidas completas.')
-                        for issue in diag['issues']:
-                            st.write('• '+issue)
-                        for card in diag['cards']:
-                            if card['reason']:
-                                st.write('• '+card['name']+': '+card['reason'])
-                    else:
-                        out=run_meta_gauntlet(current,{k:get_preset(k) for k in chosen},core,gameplay,
-                            games_per_opponent=games,seed=seed,agent_mode='strategic',
-                            diagnose=True,focus_ids=analysis_focus,pilot_entry=pilot_entry)
-                        st.session_state['deck_lab_duel_report']=(contest,out)
+                    get=_compiler(*_indexes(core,gameplay))
+                    review=energy_review([get(cid)[0] for cid in analysis_focus],energy)
+                    st.session_state['deck_lab_energy_review']=(spec,review)
+                    if do_report:
+                        report=composition_report(draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus)
+                        st.session_state['deck_lab_report']=(spec,report)
+                    if do_options:
+                        if not do_report:
+                            st.session_state['deck_lab_report']=(spec,composition_report(
+                                draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
+                        if mode=='Planos distintos':
+                            picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
+                            search_spec=(spec,deck_digest([core,gameplay,[get_preset(slug) for slug in picked],builder_memory if use_history else {}]))
+                            cache=st.session_state.get('deck_lab_search_cache')
+                            if resume_search:
+                                restored=restore_checkpoint(resume_file.getvalue(),'plans',search_spec)
+                                cache=(search_spec,restored);st.session_state['deck_lab_search_cache']=cache
+                                st.session_state['deck_lab_options']=(spec,[])
+                            if not cache or cache[0]!=search_spec:
+                                cache=(search_spec,{})
+                                st.session_state['deck_lab_search_cache']=cache
+                                st.session_state['deck_lab_options']=(spec,[])
+                            bar=st.progress(0,text='Preparando planos…');detail=st.empty()
+                            def progress(phase,done,total,games,reused):
+                                bar.progress(done/max(1,total),text=phase)
+                                detail.caption(f'{done}/{total} listas nesta etapa · {games:,} partidas concluídas nesta execução · {reused} triagens recuperadas')
+                            def publish(partial):
+                                st.session_state['deck_lab_options']=(spec,partial)
+                            options=role_plan_options(draft,energy,core,gameplay,
+                                screen_opponents=tuple(get_preset(slug) for slug in picked),
+                                priority=presets[priority]['name'] if priority else None,
+                                trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
+                                search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,deck_memory=builder_memory if use_history else None)
+                            rows=[r for option in options for r in from_diagnostic(option)]
+                            st.session_state['builder_memory']=merge_deck_memory(builder_memory,rows)
+                            bar.progress(1.,text='Busca concluída · experiências incorporadas')
+                            st.session_state.pop('deck_lab_search_paused',None)
+                        else:
+                            options=completion_options(draft,energy,core,gameplay,
+                                candidate_decks=tuple(get_preset(slug) for slug in presets),
+                                screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
+                                trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
+                        st.session_state['deck_lab_options']=(spec,options)
+                        st.session_state['deck_lab_refinements']={}
+                        st.session_state['deck_lab_refinement_history']={}
+            except SearchPaused:
+                st.session_state['deck_lab_search_paused']=spec
+                st.info('Busca pausada. Toque em Continuar busca para retomar.')
             except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
-                st.error(f'Partidas não executadas: {exc}')
-        tested=st.session_state.get('deck_lab_duel_report')
-        if tested and tested[0]==contest:
-            out=tested[1]
-            st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. Política: {pilot_meta["name"]}.')
-            if out['completed']:
-                rate = out['outcomes']['left']/out['completed']
-                st.metric('Vitórias nestes confrontos', f'{out["outcomes"]["left"]}/{out["completed"]} ({_rate(rate)})')
-                if rate < .35:
-                    st.warning('Esta lista teve dificuldade contra estes rivais, mesmo que cause dano cedo na abertura.')
-            rows=[]
-            for row in out['results']:
-                scores=row.get('outcomes') or {}
-                rows.append({'Adversário':row['name'],'Estado':{
-                    'completed':'Concluído','partial':'Parcial','error':'Erro',
-                    'blocked':'Incompatível','mirror':'Espelhado'}.get(row['status'],row['status']),
-                    'Vitórias':scores.get('left'),'Derrotas':scores.get('right'),
-                    'Empates':scores.get('draw'),'Taxa de vitória':_rate(row['win_rate']/100 if row.get('win_rate') is not None else None),'Concluídas':row['completed']})
-            st.dataframe(rows,width='stretch',hide_index=True)
-            _show_match_diagnostics(out['results'])
-            st.download_button('Baixar validação (JSON)',json.dumps(out,ensure_ascii=False),
-                               'validacao_montador.json','application/json', key='deck_lab_duel_export')
+                st.error(f'Não foi possível analisar: {exc}')
+        if st.session_state.get('deck_lab_search_paused')==spec:
+            cached=st.session_state.get('deck_lab_search_cache')
+            if cached and cached[0][0]==spec:
+                st.download_button('Baixar checkpoint parcial do Montador',export_checkpoint('plans',cached[0],cached[1]),'checkpoint_montador_v09241.json','application/json',key='builder_checkpoint_download',on_click='ignore')
+        energy_state=st.session_state.get('deck_lab_energy_review')
+        if energy_state and energy_state[0]==spec:
+            review=energy_state[1]
+            if review['blocked']:
+                st.warning('Sem ataque pagável diretamente pela Zona: '+', '.join(review['blocked'])+'. Pode depender de efeitos de energização indireta.')
+                if review['suggested']:
+                    st.caption('Zona sugerida por cobertura de custos, ainda não testada: '+', '.join(LABELS[e] for e in review['suggested']))
+                    if st.button('Usar Zona sugerida',key='deck_lab_fix_energy'):
+                        st.session_state['_deck_lab_next_energy']=review['suggested']; st.rerun()
+        report_state=st.session_state.get('deck_lab_report')
+        options_state=st.session_state.get('deck_lab_options')
+        if report_state and report_state[0]==spec:
+            with st.expander('Análise do rascunho', expanded=do_report):
+                _show_report(report_state[1])
+        if options_state and options_state[0]==spec:
+            if not options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
+                st.warning('Nenhuma opção compatível preservou todas as escolhas. '
+                           'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
+            if mode=='Planos distintos' and options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
+                offered={o.get('plan_key') for o in options_state[1]}
+                missing=[label for k,label in PLAN_NAMES.items() if k not in offered]
+                if missing:
+                    st.info('Sem proposta que demonstrasse o plano no teste de abertura: '+', '.join(missing)+'.')
+            for i, option in enumerate(options_state[1],1):
+                with st.expander(f'Opção {i}: {option["name"]}', expanded=False):
+                    st.write(option['rationale'])
+                    st.dataframe([{'Adicionar':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q}
+                                  for cid,q in option['added'].items()], width='stretch',hide_index=True)
+                    screen = option.get('screen')
+                    if not objective_eligible(objective,screen,option['diagnosis'].get('focus_ids',())):
+                        st.warning('Alternativa exploratória: não demonstrou atender ao objetivo estratégico selecionado nesta triagem.')
+                    if screen:
+                        st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
+                    if st.button('Usar esta opção',key=f'deck_lab_apply_{i}'):
+                        proposed=dict(option['cards'])
+                        if sum(proposed.values())==20 and all(proposed.get(cid,0)>=qty for cid,qty in draft.items()):
+                            st.session_state['_deck_lab_next_focus'] = option['diagnosis']['focus_ids']
+                            st.session_state[DRAFT]=proposed
+                            st.rerun()
+                        st.error('Esta opção não preserva todas as cartas ou não soma 20.')
+                    with st.expander('Detalhes e ajustes'):
+                        search=option.get('search')
+                        if search:
+                            st.caption(f"Busca {search['mode']} · {search['shortlisted']} listas triadas · {search['joint_packages']} pacotes de duas trocas · {search['workers']} processo(s).")
+                            if search['errors']:st.warning('Alguns testes não concluíram; resultados ausentes não contam como derrotas.')
+                            if search['mode']!='Completo':st.caption('Resultado mostrado: finalistas em sementes novas. A triagem curta pode eliminar listas boas; confirme com séries maiores.')
+                        e=option.get('plan_evidence')
+                        if e:
+                            key=option['plan_key']
+                            label2,label3,m2,m3={
+                                'consistency':('Foco em jogo até o turno 2','Foco em jogo até o turno 3','in_play2','in_play3'),
+                                'tempo':('Atacante secundário causou dano até o turno 2','Atacante secundário causou dano até o turno 3','damage2','damage3'),
+                                'energy':('Acelerador anexou Energia ao foco ou à linha até o turno 2',
+                                          'Acelerador anexou Energia ao foco ou à linha até o turno 3','extra2','extra3'),
+                            }[key]
+                            c2,c3=st.columns(2)
+                            c2.metric(label2,_rate(e[m2]))
+                            c3.metric(label3,_rate(e[m3]))
+                            st.caption(f'{e["valid"]} aberturas sem pressão, em turnos próprios. Os resultados contra rivais vêm das partidas completas.')
+                        for role in option.get('roles',()):
+                            st.write('• '+role)
+                        if screen:
+                            fs=focus_summary(screen)
+                            if fs['games']: st.caption(f'Foco atacou em {_rate(fs["attack_presence"])} das partidas; {_rate(fs["attack_share"])} dos ataques registrados.')
+                            st.metric('Vitórias na triagem', f'{screen["wins"]}/{screen["games"]}')
+                            st.dataframe([{'Rival':row['name'],'Vitórias':row['wins'],'Derrotas':row['losses'],
+                                          'Empates':row['draws'],
+                                          'Vitórias começando':f'{row["first_wins"]}/{row["played"]//2}',
+                                          'Vitórias em segundo':f'{row["second_wins"]}/{row["played"]//2}'}
+                                          for row in screen['rivals']],
+                                         width='stretch', hide_index=True)
+                        else:
+                            st.caption('Sem resultado comparável na triagem por adversários.')
+                        swaps = option.get('swaps')
+                        if swaps:
+                            st.markdown('**Trocas testadas nas mesmas partidas**')
+                            rows = []
+                            for row in swaps['rows']:
+                                result = row['screen']
+                                label = ' + '.join(row['changes']) or 'Lista base'
+                                wins = f'{result["wins"]}/{result["games"]}' if result else 'Não concluído'
+                                rows.append({'Versão':label,'Vitórias':wins,
+                                             **({r['name']:f'{r["wins"]}/{r["played"]}' for r in result['rivals']} if result else {})})
+                            st.dataframe(rows, width='stretch', hide_index=True)
+                            st.caption(('A lista exibida incorporou a melhor troca nesta triagem. ' if swaps['changed']
+                                        else 'A lista exibida manteve a base. ') +
+                                       f'O filtro exige pelo menos {swaps["margin"]} vitórias a mais nesta amostra para trocar. '
+                                       'Não é prova de superioridade; confira com outra semente.')
+                        if screen:
+                            _show_match_diagnostics(screen['rivals'])
+                            st.download_button('Baixar diagnóstico da sugestão (JSON)',json.dumps(option,ensure_ascii=False),
+                                f'diagnostico_opcao_{i}.json','application/json',key=f'deck_lab_export_diagnosis_{i}')
+                        _show_report(option['diagnosis'])
+                        if option.get('plan_key'):
+                            payload = {'name':f'{current["name"]} · {option["name"]}',
+                                       'cards':option['cards'],'energy_types':option['energy_types']}
+                            st.download_button('Baixar deck desta opção',json.dumps(payload,ensure_ascii=False),
+                                f'deck_{option["plan_key"]}.json','application/json',key=f'deck_lab_export_option_{i}')
+                        if st.button('Comparar Zonas de Energia (mesmas cartas)',key=f'deck_lab_zones_{i}'):
+                            try:
+                                picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
+                                with st.spinner('Comparando tipos de Energia em partidas completas…'):
+                                    zones=compare_energy_zones(option,core,get_gameplay(),opponents=tuple(get_preset(slug) for slug in picked),games=battle_games,seed=seed+8_000_000,pilot_entry=pilot_entry)
+                                    st.session_state[f'deck_lab_zones_result_{i}']=(spec,zones)
+                            except (requests.RequestException,ValueError,TypeError,KeyError,RuleError,UnsupportedEffect) as exc:
+                                st.error(f'Não foi possível comparar Zonas: {exc}')
+                        zone_result=st.session_state.get(f'deck_lab_zones_result_{i}')
+                        if zone_result and zone_result[0]==spec:
+                            zdata=zone_result[1]
+                            st.caption('Comparação exploratória: mesmas cartas e sementes; até quatro Zonas. Não altera a lista automaticamente.')
+                            if len(zdata['rows'])==1:
+                                st.info('Apenas a Zona atual foi testada: nenhuma alternativa de cobertura direta ampliava os custos de ataque destas cartas. Adicionar um tipo sem uso não é uma melhoria presumida.')
+                            st.dataframe([{'Zona':', '.join(LABELS[e] for e in row['energy_types']), 'Vitórias':_rate((row['screen'] or {}).get('rate')), 'Foco atacou':_rate(row['focus']['attack_presence']), 'Partidas':(row['screen'] or {}).get('games',0)} for row in zdata['rows']],width='stretch',hide_index=True)
+                            st.download_button('Baixar comparação de Zonas (JSON)',json.dumps(zdata,ensure_ascii=False),f'zonas_{i}.json','application/json',key=f'deck_lab_zones_export_{i}')
+                        if st.button('Gerar novamente com base no diagnóstico',key=f'deck_lab_refine_{i}',
+                                     width='stretch'):
+                            try:
+                                with st.spinner('Testando trocas e comparando com a sugestão original…'):
+                                    picked=tuple(dict.fromkeys(([priority] if priority and mode=='Planos distintos'
+                                                                else [])+screen_rivals))[:3]
+                                    rival_name=presets[priority]['name'] if priority and mode=='Planos distintos' else None
+                                    history=st.session_state.get('deck_lab_refinement_history',{})
+                                    history_key=(repr(spec),i)
+                                    previous=history.get(history_key,[])
+                                    refined=refine_option(option,draft,core,get_gameplay(),
+                                        opponents=tuple(get_preset(slug) for slug in picked),
+                                        priority=rival_name,seed=seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
+                                        excluded=tuple(x['cards'] for x in options_state[1] if x is not option)+tuple(previous))
+                                    if refined.get('cards'):
+                                        history[history_key]=previous+[refined['cards']]
+                                        st.session_state['deck_lab_refinement_history']=history
+                                state=st.session_state.get('deck_lab_refinements',{})
+                                st.session_state['deck_lab_refinements']={**state,i:(spec,refined)}
+                            except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
+                                st.error(f'Não foi possível refinar esta opção: {exc}')
+                        refined_state=st.session_state.get('deck_lab_refinements',{}).get(i)
+                        if refined_state and refined_state[0]==spec:
+                            refined=refined_state[1]
+                            _show_refinement(refined,by_id,i=i,current=current,draft=draft)
+                            if refined.get('recommended') and st.button('Refinar novamente a melhor versão',key=f'deck_lab_evolve_{i}'):
+                                try:
+                                    with st.spinner('Buscando a próxima geração sem mudar suas cartas obrigatórias…'):
+                                        gameplay=get_gameplay()
+                                        generation=refined.get('generation',1)+1
+                                        next_seed=seed+generation*10_000_000
+                                        next_option={'cards':refined['cards'],'energy_types':refined['energy_types'],
+                                            'screen':refined['screen_after'],'diagnosis':composition_report(refined['cards'],refined['energy_types'],core,gameplay,trials=int(trials),seed=next_seed,focus_ids=refined['focus'])}
+                                        picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
+                                        step=refine_option(next_option,draft,core,gameplay,opponents=tuple(get_preset(slug) for slug in picked),
+                                            priority=presets[priority]['name'] if priority else None,seed=next_seed,trials=int(trials),battle_games=battle_games,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
+                                            excluded=tuple(refined.get('lineage',[]))+ (refined['baseline_cards'],))
+                                        if step.get('recommended'):
+                                            step['generation']=generation
+                                            step['lineage']=refined.get('lineage',[])+[refined['baseline_cards']]
+                                            st.session_state['deck_lab_refinements'][i]=(spec,step); st.rerun()
+                                        else:
+                                            st.warning('Nenhuma nova versão aprovada. A melhor versão anterior foi mantida.')
+                                            st.session_state[f'deck_lab_failed_step_{i}']=(spec,step,generation)
+                                except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
+                                    st.error(f'Não foi possível avançar: {exc}')
+                            failed_step=st.session_state.get(f'deck_lab_failed_step_{i}')
+                            if failed_step and failed_step[0]==spec:
+                                st.download_button('Baixar tentativa de nova geração',json.dumps(failed_step[1],ensure_ascii=False),f'geracao_{i}_{failed_step[2]}.json','application/json',key=f'geracao_export_{i}')
+            if options_state[1] and st.session_state.get('deck_lab_search_paused') != spec:
+                from builder12_ui import render_comparison
+                with st.expander('Comparar sugestões com a IA'):
+                    render_comparison(st, options_state[1], draft, by_id)
+    with tools:
+        with st.expander('Finalistas históricos · confirmação com pilotagem comum',expanded=False):
+            from deck_confirmation import confirmation,STAGES
+            from deck_memory import available_zones
+            archive=st.session_state['builder_memory']
+            pool=archived_finalists(archive,draft,energy,analysis_focus)
+            labels={deck_digest(r['cards']):r for r in pool}
+            if not pool:
+                zone_text=', '.join(LABELS.get(e,e) for e in energy) or 'nenhuma'
+                focus_text=', '.join(by_id.get(cid,{}).get('name',cid) for cid in analysis_focus) or 'nenhum'
+                st.warning(f"Nenhuma lista compatível entre {len(archive['records'])} registros. Zona atual: {zone_text}. Foco: {focus_text}.")
+                zones=available_zones(archive,draft,analysis_focus)
+                if zones:
+                    st.caption('Há listas com o mesmo rascunho e foco nas zonas abaixo. Selecione a zona explicitamente para comparar.')
+                    for zone,count in zones:
+                        zone_name=', '.join(LABELS.get(e,e) for e in zone)
+                        if st.button(f'Usar {zone_name} · {count} listas disponíveis',key='builder_history_zone_'+deck_digest(zone)[:12]):
+                            st.session_state['_deck_lab_next_energy']=zone
+                            st.rerun()
+                else:
+                    st.caption('Nenhuma zona histórica contém listas que satisfaçam simultaneamente todas as cartas do rascunho e o foco. Confira os IDs e a memória importada.')
+            def label_history(k):
+                r=labels[k]; names=', '.join(f'{q}× {by_id.get(cid,{}).get("name",cid)}' for cid,q in r['cards'].items() if by_id.get(cid,{}).get('type')=='Pokémon')
+                return f"{names or 'Lista'} · {r['plan']} · {r['wins']}/{r['games']} histórico · {k[:6]}"
+            st.caption('Escolha listas antigas ou novas. Todas são simuladas com a mesma política, adversários e sementes por etapa. Resultados históricos não contam como vitórias novas.')
+            selected=st.multiselect('Listas a confirmar (2–12)',list(labels),format_func=label_history,default=list(labels)[:min(6,len(labels))],max_selections=12,key='builder_confirm_lists_'+deck_digest(sorted(labels))[:12])
+            common_choice=st.selectbox('Pilotagem dos candidatos',list(policies),index=list(policies).index('Estratégica original'),key='builder_confirm_policy')
+            common_rival=st.selectbox('Pilotagem fixa dos rivais',['Igual à dos candidatos']+list(policies),key='builder_confirm_rival')
+            common_pilot=policies[common_choice] if common_rival=='Igual à dos candidatos' else versus(policies[common_choice],policies[common_rival])
+            max_games=st.select_slider('Maior etapa: partidas por rival',options=list(STAGES),value=128,key='builder_confirm_max')
+            confirm_seed=int(st.number_input('Nova semente da confirmação',min_value=0,max_value=2_000_000_000,value=270000041,step=1,key='builder_confirm_seed'))
+            all_finalists=[r for r in pool if r['selected'] or r['stage']=='finalistas' or r['stage'].startswith('confirmation_')]
+            if all_finalists:
+                st.download_button('Exportar todos os finalistas históricos compatíveis',json.dumps([dict(name=f"{r['plan']} · {deck_digest(r['cards'])[:6]}",cards=r['cards'],energy_types=r['energy_types']) for r in all_finalists],ensure_ascii=False),'todos_finalistas_montador.json','application/json',key='builder_all_finalists_download',on_click='ignore')
+            if selected:
+                st.download_button('Exportar todas as listas selecionadas',json.dumps([dict(name=label_history(k),cards=labels[k]['cards'],energy_types=labels[k]['energy_types']) for k in selected],ensure_ascii=False),'finalistas_montador.json','application/json',key='builder_finalists_download',on_click='ignore')
+            confirm_key=deck_digest([selected,draft,list(energy),list(analysis_focus),common_choice,describe(common_pilot)['id'],max_games,confirm_seed,priority,objective])
+            confirm_upload=st.file_uploader('Restaurar checkpoint da confirmação',type=['json'],key='builder_confirm_checkpoint_upload')
+            restore_confirm=st.button('Importar checkpoint e continuar confirmação',disabled=confirm_upload is None or len(selected)<2,key='builder_confirm_checkpoint_restore')
+            start_confirm=st.button('Executar / continuar confirmação comum',disabled=len(selected)<2,key='builder_confirm_run')
+            if start_confirm or restore_confirm:
+                try:
+                    gameplay=get_gameplay();picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3];opponents=[get_preset(k) for k in picked]
+                    full_key=deck_digest([confirm_key,core,gameplay,opponents])
+                    cache=st.session_state.get('builder_confirm_cache')
+                    if restore_confirm:
+                        cache=(full_key,restore_checkpoint(confirm_upload.getvalue(),'confirmation',full_key));st.session_state['builder_confirm_cache']=cache
+                    if not cache or cache[0]!=full_key:cache=(full_key,{});st.session_state['builder_confirm_cache']=cache
+                    bar=st.progress(0,text='Preparando confirmação…')
+                    def confirm_progress(phase,done,total,games,reused):bar.progress(done/max(1,total),text=f'{phase} · {games} partidas novas')
+                    report=confirmation([labels[k] for k in selected],draft,energy,analysis_focus,core,gameplay,opponents,seed=confirm_seed,pilot=common_pilot,maximum=max_games,workers=workers,state=cache[1],seconds=stage_seconds or None,progress=confirm_progress,priority=presets[priority]['name'] if priority else None,objective=objective)
+                    st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],report['records'])
+                    st.session_state['builder_confirm_result']=(confirm_key,report);st.session_state.pop('builder_confirm_paused',None);bar.progress(1.,text='Confirmação concluída')
+                except SearchPaused:
+                    st.info('Etapa pausada. Clique novamente sem alterar a seleção ou parâmetros.')
+                    st.session_state['builder_confirm_paused']=confirm_key
+                except (ValueError,TypeError,KeyError,RuleError,UnsupportedEffect,requests.RequestException) as exc:st.error(f'Confirmação não concluída: {exc}')
+            if st.session_state.get('builder_confirm_paused')==confirm_key:
+                cached=st.session_state.get('builder_confirm_cache')
+                if cached:st.download_button('Baixar checkpoint parcial da confirmação',export_checkpoint('confirmation',cached[0],cached[1]),'checkpoint_confirmacao_v09241.json','application/json',key='builder_confirm_checkpoint_download',on_click='ignore')
+            result=st.session_state.get('builder_confirm_result')
+            if result and result[0]==confirm_key:
+                report=result[1]
+                for stage in report['stages']:
+                    st.markdown(f"**{stage['games_per_rival']} partidas por adversário**")
+                    st.dataframe([{'Lista':deck_digest(r['cards'])[:6],'Vitórias':f"{r['screen']['wins']}/{r['screen']['games']}",'Taxa':_rate(r['screen']['rate']),'Foco atacou':_rate(r['focus']['attack_presence']),'Objetivo atendido':r['eligible'],**{x['name']:f"{x['wins']}/{x['played']}" for x in r['screen']['rivals']}} for r in stage['rows']],hide_index=True,width='stretch')
+                st.download_button('Exportar relatório da confirmação comum',json.dumps(report,ensure_ascii=False),'confirmacao_montador_v09243.json','application/json',key='builder_confirm_export',on_click='ignore')
+                st.caption(report['note']+' A seleção considera primeiro o objetivo estratégico, depois o confronto prioritário e a taxa geral.')
 
-        render_pilot_benchmark(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
-        render_pilot_ablation(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
-        from action_ui import render_action_benchmark
-        render_action_benchmark(current,presets,get_preset,get_gameplay,default_rivals)
+        from sequence_ui import render_sequence
+        render_sequence(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
+        from synergy_ui import render_synergy
+        render_synergy(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,presets=presets,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
+        def save_evolution_records(records):
+            st.session_state['builder_memory']=merge_deck_memory(st.session_state['builder_memory'],records)
+        render_evolution(spec=spec,options=options_state[1] if options_state and options_state[0]==spec else [],
+            draft=draft,energy=energy,focus=analysis_focus,objective=objective,allow_indirect=allow_indirect,
+            core=core,by_id=by_id,get_gameplay=get_gameplay,presets=presets,get_preset=get_preset,
+            eligible=eligible,priority=priority,screen_rivals=screen_rivals,seed=seed,draft_key=DRAFT,pilot_entry=pilot_entry,
+            archive=st.session_state['builder_memory'],on_records=save_evolution_records)
+
+        updated_memory=st.session_state['builder_memory']
+        st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_latest_download',on_click='ignore')
+        st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
+    if n_cards==20 and energy:
+        with results.expander('Testar em partidas'):
+            default_rivals=list(dict.fromkeys(([priority] if priority and mode=='Planos distintos' else [])+screen_rivals))[:5]
+            chosen=st.multiselect('Adversários do teste', list(presets), default=default_rivals,
+                                  max_selections=5, format_func=lambda slug:presets[slug]['name'],
+                                  key='deck_lab_rivals')
+            games=st.select_slider('Partidas por adversário de teste', options=[4,8,16,32,64,128], value=32,
+                                   key='deck_lab_full_games')
+            contest=(current,list(chosen),games,seed,tuple(analysis_focus),pilot_meta["id"])
+            if st.button('Simular partidas', disabled=not chosen, key='deck_lab_duel'):
+                try:
+                    with st.spinner('Rodando partidas com a pilotagem selecionada…'):
+                        gameplay=get_gameplay()
+                        diag=inspect_deck(current,core,gameplay)
+                        if not diag['technical_demo_ready']:
+                            st.warning('O deck tem cartas ou regras da lista que impedem partidas completas.')
+                            for issue in diag['issues']:
+                                st.write('• '+issue)
+                            for card in diag['cards']:
+                                if card['reason']:
+                                    st.write('• '+card['name']+': '+card['reason'])
+                        else:
+                            out=run_meta_gauntlet(current,{k:get_preset(k) for k in chosen},core,gameplay,
+                                games_per_opponent=games,seed=seed,agent_mode='strategic',
+                                diagnose=True,focus_ids=analysis_focus,pilot_entry=pilot_entry)
+                            st.session_state['deck_lab_duel_report']=(contest,out)
+                except (requests.RequestException, ValueError, TypeError, KeyError, RuleError, UnsupportedEffect) as exc:
+                    st.error(f'Partidas não executadas: {exc}')
+            tested=st.session_state.get('deck_lab_duel_report')
+            if tested and tested[0]==contest:
+                out=tested[1]
+                st.caption(f'{out["completed"]} partidas concluídas; {out["failed"]} falhas. Política: {pilot_meta["name"]}.')
+                if out['completed']:
+                    rate = out['outcomes']['left']/out['completed']
+                    st.metric('Vitórias nestes confrontos', f'{out["outcomes"]["left"]}/{out["completed"]} ({_rate(rate)})')
+                    if rate < .35:
+                        st.warning('Esta lista teve dificuldade contra estes rivais, mesmo que cause dano cedo na abertura.')
+                rows=[]
+                for row in out['results']:
+                    scores=row.get('outcomes') or {}
+                    rows.append({'Adversário':row['name'],'Estado':{
+                        'completed':'Concluído','partial':'Parcial','error':'Erro',
+                        'blocked':'Incompatível','mirror':'Espelhado'}.get(row['status'],row['status']),
+                        'Vitórias':scores.get('left'),'Derrotas':scores.get('right'),
+                        'Empates':scores.get('draw'),'Taxa de vitória':_rate(row['win_rate']/100 if row.get('win_rate') is not None else None),'Concluídas':row['completed']})
+                st.dataframe(rows,width='stretch',hide_index=True)
+                _show_match_diagnostics(out['results'])
+                st.download_button('Baixar validação (JSON)',json.dumps(out,ensure_ascii=False),
+                                   'validacao_montador.json','application/json', key='deck_lab_duel_export')
+        with tools:
+            render_pilot_benchmark(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
+            render_pilot_ablation(current,presets,get_preset,get_gameplay,analysis_focus,default_rivals)
+            from action_ui import render_action_benchmark
+            render_action_benchmark(current,presets,get_preset,get_gameplay,default_rivals)
