@@ -79,7 +79,10 @@ def pilot102(model):
                 return prior
             self.energy_done = True
             value, selected = max(((float(np.dot(model['weights'], v)), m) for m, v in opts if legal(b, p, 'energy', m)), key=lambda x: x[0], default=(-99, prior))
-            return selected if value >= model['cutoff'] else prior
+            target = selected if value >= model['cutoff'] else prior
+            if target is not prior:
+                self.events.append((b.turn, 'Energia', prior.card.name, target.card.name))
+            return target
 
     class Planner(Energy):
         limit = 3
@@ -100,9 +103,17 @@ def pilot102(model):
         def __init__(self, line):
             super().__init__(line)
             self.audit = []
+            self.events = []
 
         def _coordinate_action(self, b, kind, proposed):
+            size = len(self.log_search)
             m = super()._coordinate_action(b, kind, proposed)
+            if len(self.log_search) > size:
+                event = self.log_search[-1]
+                if event['prior'] != event['chosen']:
+                    board = b.players[b.current].all_in_play()
+                    self.events.append((b.turn, 'Recuo', board[event['prior']].card.name,
+                                        board[event['chosen']].card.name))
             if kind != 'energy' or m is None or self.audit or b.finished:
                 return m
             side = b.current
@@ -133,12 +144,60 @@ def pilot102(model):
             if min(old, new, other) <= 0:
                 raise ValueError('Invalid reserve')
             self.audit.append([b.turn, old, new, other, values])
+            if old != new:
+                self.events.append((b.turn, 'Energia no banco', m.card.name, board[new].card.name))
             return board[new]
 
     return Reserve
 
 
-def run(raw, deck, rival, count, seed):
+def protection(base):
+    """One extra two-turn search when a valuable attacker is in danger."""
+    import reply_search as rs
+
+    class Guard(base):
+        def __init__(self, line):
+            super().__init__(line)
+            self.guard = []
+
+        def _coordinate_action(self, b, kind, proposed):
+            prior = super()._coordinate_action(b, kind, proposed)
+            if kind != 'retreat' or self.guard or b.finished or prior is not None:
+                return prior
+            p, foe = b.players[b.current], b.players[1-b.current]
+            if not p.bench or not rs.legal(b, p, kind, p.bench[0]):
+                return prior
+            a = p.active
+            if a.card.points < 2 and foe.points + a.card.points < 3 and len(a.energy) < 2:
+                return prior
+            if not p.item_locked and any(c.effect == 'x_speed' for c in p.playable_hand()):
+                return prior
+            routes = self._routes(b, p, foe, cards=False)
+            current = routes[0]
+            if current['ko'] or not current['danger']:
+                return prior
+            safe = [r['index'] for r in routes[1:] if not r['danger'] or r['finish']]
+            if not safe:
+                return prior
+            side = b.current
+            context, belief = rs._hypotheses(b, side, rs.pool)
+            if not belief:
+                return prior
+            seed = rs._seed(b, side) ^ 0x2401
+            values = {k: [] for k in [0, *safe]}
+            for n in range(rs.SAMPLES):
+                for k in values:
+                    sim = rs.sampled_battle(b, side, context, belief, seed+n*104729)
+                    values[k].append(rs.continuation(sim, side, kind, k or None, self.line_map, rs.weights, 2))
+            chosen = rs.choose(values, 0)
+            self.guard.append(dict(turn=b.turn, active=a.card.name, points=a.card.points,
+                                   opponent=foe.points, chosen=chosen, hp=current['hp'],
+                                   threat=current['threat'], target=routes[chosen]['name']))
+            return rs.resolve_target(p, tuple(p.all_in_play()), chosen)
+    return Guard
+
+
+def run(raw, deck, rival, count, seed, guard=0):
     import reply_search as rs
     from control101 import ControlPilot
     if (count not in SIZES or not 0 <= seed <= 10**10 or
@@ -147,6 +206,11 @@ def run(raw, deck, rival, count, seed):
     backup, model = unpack(raw)
     _, decks = initialize_worker(backup)
     candidate = pilot102(model) if model is not None else None
+    if guard not in (0, 1) or (guard and candidate is None):
+        raise ValueError('Invalid comparison')
+    baseline = candidate if guard else ControlPilot
+    if guard:
+        candidate = protection(candidate)
     rows = []
     for offset in range(count):
         log = []
@@ -158,17 +222,28 @@ def run(raw, deck, rival, count, seed):
             if len(log) > 1 or (not log and before != after):
                 raise ValueError('Unexpected divergence')
         else:
-            before = play(ControlPilot)
+            before = play(baseline)
+            pilots = []
             def factory(line):
                 pilot = candidate(line)
+                pilots.append(pilot)
                 pilot.audit = log
                 return pilot
             after = play(factory)
-        rows.append(dict(seed=seed, offset=offset, reference=before, candidate=after, decisions=[] if candidate else log, reserve_checks=len(log) if candidate else 0))
+        row = dict(seed=seed, offset=offset, reference=before, candidate=after,
+                   decisions=[] if candidate else log, reserve_checks=len(log) if candidate else 0)
+        if candidate:
+            pilot = pilots[0]
+            row['changes'] = pilot.events
+            row['protection'] = getattr(pilot, 'guard', [])
+            if guard and not any(e['chosen'] for e in pilot.guard) and before != after:
+                raise ValueError('Unexpected divergence')
+        rows.append(row)
     result = rs.paired_summary(rows)
     result['ci_pp'] = [100*x for x in rs.paired_interval(result['up'], result['down'], count)]
     return dict(deck=decks[deck]['name'], rival=decks[rival]['name'], seed=seed,
-                reference='v0.10.1' if candidate else '6.6', candidate='v0.10.2' if candidate else '10.1', summary=result, rows=rows)
+                reference='v0.10.2' if guard else ('v0.10.1' if candidate else '6.6'),
+                candidate='Proteção beta' if guard else ('v0.10.2' if candidate else '10.1'), summary=result, rows=rows)
 
 
 def isolated(raw, settings):
@@ -178,7 +253,7 @@ def isolated(raw, settings):
 
 
 def render(st):
-    st.subheader('Controle IA · v0.10.2')
+    st.subheader('Controle IA · v0.10.5')
     st.caption('Compare a v0.10.2 com a v0.10.1 usando a mesma semente e posição inicial. A nova IA planeja recuos e distribui energia entre reservas.')
     st.info('Envie IA_Privada_v0102.zip sem descompactar. O backup antigo do ciclo 6.4 mantém a comparação 10.1 × 6.6. Use apenas um servidor de confiança, pois o arquivo será enviado para processamento.')
     upload = st.file_uploader('Pacote privado da IA (.zip)', type=['zip'], key='snapshot11')
@@ -194,30 +269,91 @@ def render(st):
         st.error('Arquivo incompatível. Use o pacote original da v0.10.2 ou o backup do ciclo 6.4.')
         return
     modern = model is not None
-    st.success('v0.10.2 × v0.10.1' if modern else 'Comparação anterior · 10.1 × 6.6')
+    guard = modern and st.checkbox('Testar proteção de atacantes contra a v0.10.2', value=False)
+    if guard:
+        st.warning('Experimento opcional. A IA reavalia uma vez se vale salvar um atacante em perigo. Em 6.888 pares, recuperou 4 vitórias e perdeu 7. Sem ganho confirmado.')
+    else:
+        st.caption('v0.10.2 × v0.10.1' if modern else 'Comparação anterior · 10.1 × 6.6')
     names = [d['name'] for d in decks]
     deck = st.selectbox('Seu deck', range(len(names)), format_func=names.__getitem__, index=7)
-    rival = st.selectbox('Rival', [i for i in range(len(names)) if i != deck], format_func=names.__getitem__)
-    count = st.selectbox('Pares de partidas', SIZES, index=1)
+    options = [i for i in range(len(names)) if i != deck]
+    rivals = st.multiselect('Rivais', options, default=options[:1],
+                            format_func=names.__getitem__, max_selections=5)
+    count = st.selectbox('Pares por rival', SIZES, index=1)
     seed = st.number_input('Semente inicial', min_value=0, max_value=10**10, value=5600000000, step=1)
-    key = (deck, rival, count, seed, modern)
+    total = count * len(rivals)
+    key = (deck, tuple(rivals), count, seed, modern, guard)
+    if not rivals or total > 128:
+        st.warning('Selecione de 1 a 5 rivais e até 128 pares no total.')
+        return
+    st.caption(f'{total} pares · {2*total} partidas. Cada rival usa as mesmas sementes nas duas IAs.')
     if st.button('Comparar as duas IAs', type='primary'):
         st.session_state.pop('result11', None)
+        results = []
+        bar = st.progress(0)
         try:
-            with st.spinner(f'Simulando {2*count} partidas…'):
-                st.session_state['result11'] = (key, isolated(raw, key[:4]))
+            for i, rival in enumerate(rivals):
+                with st.spinner(f'{i+1}/{len(rivals)} · {names[rival]}'):
+                    results.append(isolated(raw, (deck, rival, count, seed, int(guard))))
+                bar.progress((i+1)/len(rivals))
         except (subprocess.SubprocessError, OSError, ValueError):
-            st.error('A simulação não terminou. Tente uma amostra menor ou confira o motor instalado.')
+            st.error('A comparação não terminou. Tente menos pares por rival.')
+            return
+        finally:
+            bar.empty()
+        st.session_state['result11'] = (key, results)
     saved = st.session_state.get('result11')
-    if saved and saved[0] == key:
-        result = saved[1]
+    if not saved or saved[0] != key:
+        return
+    results = saved[1]
+    first = results[0]
+    st.subheader(f"{first['deck']} · {first['candidate']} × {first['reference']}")
+    up = sum(r['summary']['up'] for r in results)
+    down = sum(r['summary']['down'] for r in results)
+    st.metric('Diferença na taxa de vitória', f'{100*(up-down)/total:+.2f} p.p.')
+    st.write(f'{up} vitórias recuperadas · {down} perdidas · {total-up-down} pares sem mudança no indicador de vitória.')
+    table = []
+    for result in results:
         s = result['summary']
-        st.metric('Diferença de vitórias', f"{s['delta_pp']:+.2f} p.p.")
-        st.write(f"{result['candidate']} ganhou {s['candidate_wins']} de {count}. A {result['reference']} ganhou {s['reference_wins']} de {count}.")
         lo, hi = s['ci_pp']
-        st.caption(f'Intervalo aproximado de 95% de {lo:+.2f} a {hi:+.2f} p.p. Empates contam como não vitória. Amostra exploratória.')
-        st.download_button('Baixar resultados por partida', json.dumps(result, ensure_ascii=False, indent=2),
-                           'controle102.json' if modern else 'controle11.json', 'application/json')
+        table.append({'Rival': result['rival'], result['reference']: s['reference_wins'],
+                      result['candidate']: s['candidate_wins'], 'Saldo': s['up']-s['down'],
+                      'Diferença (p.p.)': round(s['delta_pp'], 2),
+                      'IC 95% (p.p.)': f'{lo:+.2f} a {hi:+.2f}'})
+    st.dataframe(table, hide_index=True)
+    st.caption(f'Vitórias em {count} pares por rival. Empate conta como não vitória. Intervalos aproximados por rival, sem ajuste para várias comparações. Amostra exploratória.')
+    if modern:
+        details(st, results)
+    st.download_button('Baixar resultados por partida', json.dumps(results if len(results)>1 else first,
+                       ensure_ascii=False, indent=2), 'controle105.json', 'application/json')
+
+
+def details(st, results):
+    st.subheader('Decisões por partida')
+    st.caption('As mudanças mostram a proposta inicial e a escolha da candidata. Uma vitória pode depender de várias decisões.')
+    filtered = st.checkbox('Somente partidas com vitória recuperada ou perdida', value=False)
+    labels = {'left': 'Vitória', 'right': 'Derrota', 'draw': 'Empate'}
+    entries = []
+    for result in results:
+        for row in result['rows']:
+            a, b = row['reference'], row['candidate']
+            changed = (a == 'left') != (b == 'left')
+            if filtered and not changed:
+                continue
+            events = [f'T{turn} · {kind} · {src} → {dst}' for turn, kind, src, dst in row['changes']]
+            for g in row['protection']:
+                action = 'recuou para ' + g['target'] if g['chosen'] else 'ficou em campo'
+                events.append(f"T{g['turn']} · {g['active']} {action} · {g['hp']} PV, ameaça estimada de {g['threat']}, {g['points']} ponto(s) em risco, adversário com {g['opponent']}")
+            if events or changed:
+                entries.append({'Rival': result['rival'], 'Semente': row['seed']+row['offset'],
+                                'Referência': labels[a], 'Candidata': labels[b],
+                                'Decisões': ' | '.join(events) or 'Sem alteração registrada nessas etapas'})
+    if entries:
+        for e in entries:
+            with st.expander(f"{e['Rival']} · {e['Semente']} · {e['Referência']} → {e['Candidata']}"):
+                st.write(e['Decisões'])
+    else:
+        st.caption('Nenhuma decisão ou mudança de vitória para o filtro atual.')
 
 
 if __name__ == '__main__':
