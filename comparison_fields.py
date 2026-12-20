@@ -1,4 +1,4 @@
-"""Scope against the registered decks and a pinned C1 Standard Limitless ranking.
+"""Scope against the registered decks and a pinned C2 Standard Limitless ranking.
 
 The ranked field is a reproducible snapshot by usage count, not live data,
 the app's own ranking, or a measure of strength. Identical gameplay lists
@@ -12,71 +12,66 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
-SOURCE_URL = "https://play.limitlesstcg.com/decks?game=POCKET&format=standard&set=C1"
+SOURCE_URL = "https://play.limitlesstcg.com/decks?game=POCKET&format=standard&set=C2"
 SOURCE_DATE = "2026-12-20"
-SOURCE_POPULATION = {"tournaments": 145, "players": 14540, "matches_or_games": 45022}
+SOURCE_POPULATION = {"tournaments": 10, "players": 739, "matches_or_games": 2074}
 
-# (Limitless slug, exact published label, number of players, published share %).
-# Order is explicitly the provider's Standard C1 table with Combine turned off.
+# Published shares overlap for multi-deck events. Preserve them as display values only.
 _TOP50_ROWS = (
-    ('mega-charizard-y-ex-b1a-entei-ex-a4a', 'Mega Charizard Y ex Entei ex', 1868, 12.85),
-    ('hoopa-ex-b4-mega-absol-ex-b1', 'Hoopa ex Mega Absol ex', 1086, 7.47),
-    ('suicune-ex-a4a-baxcalibur-b2a', 'Suicune ex Baxcalibur', 1082, 7.44),
-    ('mega-altaria-ex-b1-espeon-b3a', 'Mega Altaria ex Espeon', 827, 5.69),
-    ('magnezone-b1a-miraidon-ex-b3a', 'Magnezone Miraidon ex', 758, 5.21),
-    ('mega-altaria-ex-b1-greninja-a1', 'Mega Altaria ex Greninja', 751, 5.17),
-    ('vespiquen-ex-b4-shuckle-ex-a4', 'Vespiquen ex Shuckle ex', 736, 5.06),
-    ('mega-lucario-ex-b3-lucario-a2', 'Mega Lucario ex Lucario', 726, 4.99),
-    ('umbreon-c1-hydreigon-b1', 'Umbreon Hydreigon', 643, 4.42),
-    ('mega-greninja-ex-c1-greninja-ex-b1', 'Mega Greninja ex Greninja ex', 504, 3.47),
-    ('giratina-ex-c1-dragonair-b4', 'Giratina ex Dragonair', 421, 2.9),
-    ('hydreigon-mega-absol-ex-b1', 'Hydreigon Mega Absol ex', 408, 2.81),
-    ('mega-manectric-ex-b2b-heliolisk-b4', 'Mega Manectric ex Heliolisk', 382, 2.63),
-    ('greninja-ex-b1-mega-greninja-ex-c1', 'Greninja ex Mega Greninja ex', 377, 2.59),
-    ('entei-ex-a4a-charizard-c1', 'Entei ex Charizard', 310, 2.13),
-    ('mega-sceptile-ex-b3-greninja-a1', 'Mega Sceptile ex Greninja', 299, 2.06),
-    ('mega-mewtwo-x-ex-mew-ex-c1', 'Mega Mewtwo X ex Mew ex', 286, 1.97),
-    ('dedenne-ex-b3b-indeedee-ex-b1', 'Dedenne ex Indeedee ex', 274, 1.88),
-    ('mega-mewtwo-x-ex-c1-mega-diancie-ex-b3b', 'Mega Mewtwo X ex Mega Diancie ex', 249, 1.71),
-    ('hoopa-ex-b4-mega-sableye-ex-b3b', 'Hoopa ex Mega Sableye ex', 207, 1.42),
-    ('pikachu-ex-pawmot-c1', 'Pikachu ex Pawmot', 205, 1.41),
-    ('mega-greninja-ex-c1-suicune-ex-a4a', 'Mega Greninja ex Suicune ex', 201, 1.38),
-    ('chien-pao-ex-baxcalibur-b2a', 'Chien-Pao ex Baxcalibur', 199, 1.37),
-    ('lopunny-raboot-c1', 'Lopunny Raboot', 184, 1.27),
-    ('umbreon-c1-mega-sableye-ex-b3b', 'Umbreon Mega Sableye ex', 164, 1.13),
-    ('miraidon-ex-b3a-magnezone-b1a', 'Miraidon ex Magnezone', 160, 1.1),
-    ('umbreon-c1-mega-absol-ex-b1', 'Umbreon Mega Absol ex', 146, 1.0),
-    ('dragonair-mega-rayquaza-ex-b4', 'Dragonair Mega Rayquaza ex', 143, 0.98),
-    ('mega-skarmory-ex-c1-mantyke-a4a', 'Mega Skarmory ex Mantyke', 126, 0.87),
-    ('butterfree-b3b-mega-sceptile-ex-b3', 'Butterfree Mega Sceptile ex', 104, 0.72),
-    ('pidgeot-umbreon-c1', 'Pidgeot Umbreon', 98, 0.67),
-    ('hydreigon-b1-mega-sableye-ex-b3b', 'Hydreigon Mega Sableye ex', 97, 0.67),
-    ('mega-diancie-ex-carbink-b3b', 'Mega Diancie ex Carbink', 88, 0.61),
-    ('mega-greninja-ex-c1-greninja-a1', 'Mega Greninja ex Greninja', 85, 0.58),
-    ('alolan-exeggutor-ex-ribombee-c1', 'Alolan Exeggutor ex Ribombee', 84, 0.58),
-    ('mega-tyranitar-ex-c1', 'Mega Tyranitar ex', 82, 0.56),
-    ('milotic-ex-b3b-eevee-ex-a3b', 'Milotic ex Eevee ex', 81, 0.56),
-    ('umbreon-ex-a4-umbreon-c1', 'Umbreon ex Umbreon', 76, 0.52),
-    ('mega-tyranitar-ex-c1-chingling-b1', 'Mega Tyranitar ex Chingling', 73, 0.5),
-    ('azumarill-lopunny-c1', 'Azumarill Lopunny', 69, 0.47),
-    ('hoopa-ex-b4-greninja-a1', 'Hoopa ex Greninja', 68, 0.47),
-    ('mega-dragonite-ex-c1-dragonite-a1', 'Mega Dragonite ex Dragonite', 66, 0.45),
-    ('greninja-a1-mega-mewtwo-x-ex-c1', 'Greninja Mega Mewtwo X ex', 64, 0.44),
-    ('raikou-ex-a4a-pawmot-c1', 'Raikou ex Pawmot', 63, 0.43),
-    ('giratina-ex-a2b-darkrai-ex-a2', 'Giratina ex Darkrai ex', 57, 0.39),
-    ('mega-blaziken-ex-b1', 'Mega Blaziken ex', 57, 0.39),
-    ('mega-venusaur-ex-b1a-venusaur-c1', 'Mega Venusaur ex Venusaur', 57, 0.39),
-    ('greninja-ex-b1-suicune-ex-a4a', 'Greninja ex Suicune ex', 51, 0.35),
-    ('mega-sharpedo-ex-b4-chien-pao-ex-b2a', 'Mega Sharpedo ex Chien-Pao ex', 47, 0.32),
-    ('entei-ex-a4a', 'Entei ex', 47, 0.32),
+    ('miraidon-ex-b3a-magnezone-b1a', 'Miraidon ex Magnezone', 96, 12.99),
+    ('hydreigon-mega-absol-ex-b1', 'Hydreigon Mega Absol ex', 64, 8.66),
+    ('suicune-ex-a4a-blastoise-c1', 'Suicune ex Blastoise', 56, 7.58),
+    ('entei-ex-a4a-charizard-c1', 'Entei ex Charizard', 41, 5.55),
+    ('mega-lucario-ex-b3-lucario-a2', 'Mega Lucario ex Lucario', 36, 4.87),
+    ('magnezone-b1a-miraidon-ex-b3a', 'Magnezone Miraidon ex', 34, 4.6),
+    ('lugia-ex-piplup-ex-c2', 'Lugia ex Piplup ex', 33, 4.47),
+    ('mega-altaria-ex-b1-espeon-b3a', 'Mega Altaria ex Espeon', 31, 4.19),
+    ('mega-diancie-ex-carbink-b3b', 'Mega Diancie ex Carbink', 30, 4.06),
+    ('dedenne-ex-b3b-indeedee-ex-b1', 'Dedenne ex Indeedee ex', 29, 3.92),
+    ('mega-charizard-y-ex-b1a-entei-ex-a4a', 'Mega Charizard Y ex Entei ex', 28, 3.79),
+    ('vespiquen-ex-b4-shuckle-ex-a4', 'Vespiquen ex Shuckle ex', 23, 3.11),
+    ('mega-altaria-ex-b1-polteageist-c2', 'Mega Altaria ex Polteageist', 23, 3.11),
+    ('mega-delphox-ex-c2-greninja-a1', 'Mega Delphox ex Greninja', 21, 2.84),
+    ('mega-altaria-ex-b1-greninja-a1', 'Mega Altaria ex Greninja', 18, 2.44),
+    ('pikachu-ex-pawmot-c1', 'Pikachu ex Pawmot', 18, 2.44),
+    ('magnezone-ex-b3-magnezone-b1a', 'Magnezone ex Magnezone', 15, 2.03),
+    ('hoopa-ex-b4-mega-absol-ex-b1', 'Hoopa ex Mega Absol ex', 15, 2.03),
+    ('mega-mewtwo-x-ex-c1-mantyke-a4a', 'Mega Mewtwo X ex Mantyke', 13, 1.76),
+    ('mega-eelektross-ex-c2-eelektross-b4', 'Mega Eelektross ex Eelektross', 12, 1.62),
+    ('hoopa-ex-b4-togekiss-c2', 'Hoopa ex Togekiss', 12, 1.62),
+    ('mega-manectric-ex-b2b-heliolisk-b4', 'Mega Manectric ex Heliolisk', 11, 1.49),
+    ('zoroark-ex-b3-mega-absol-ex-b1', 'Zoroark ex Mega Absol ex', 11, 1.49),
+    ('umbreon-c1-hydreigon-b1', 'Umbreon Hydreigon', 11, 1.49),
+    ('suicune-ex-a4a-baxcalibur-b2a', 'Suicune ex Baxcalibur', 10, 1.35),
+    ('mega-mewtwo-x-ex-c1-mega-diancie-ex-b3b', 'Mega Mewtwo X ex Mega Diancie ex', 9, 1.22),
+    ('mega-mewtwo-x-ex-c1', 'Mega Mewtwo X ex', 7, 0.95),
+    ('mega-greninja-ex-c1-greninja-a1', 'Mega Greninja ex Greninja', 7, 0.95),
+    ('dragonair-mega-rayquaza-ex-b4', 'Dragonair Mega Rayquaza ex', 6, 0.81),
+    ('magnezone-ex-b3-miraidon-ex-b3a', 'Magnezone ex Miraidon ex', 6, 0.81),
+    ('hydreigon-b1-mega-sableye-ex-b3b', 'Hydreigon Mega Sableye ex', 6, 0.81),
+    ('mega-sceptile-ex-b3-greninja-a1', 'Mega Sceptile ex Greninja', 6, 0.81),
+    ('blastoise-c1-lugia-ex-c2', 'Blastoise Lugia ex', 6, 0.81),
+    ('mega-greninja-ex-c1-greninja-ex-b1', 'Mega Greninja ex Greninja ex', 6, 0.81),
+    ('mega-rayquaza-ex-dragonair-b4', 'Mega Rayquaza ex Dragonair', 6, 0.81),
+    ('mega-starmie-ex-piplup-ex-c2', 'Mega Starmie ex Piplup ex', 6, 0.81),
+    ('mega-eelektross-ex-c2-raikou-ex-a4a', 'Mega Eelektross ex Raikou ex', 5, 0.68),
+    ('mega-eelektross-ex-c2-pichu-a4', 'Mega Eelektross ex Pichu', 5, 0.68),
+    ('mega-kangaskhan-ex-b2-togekiss-c2', 'Mega Kangaskhan ex Togekiss', 5, 0.68),
+    ('mega-sharpedo-ex-b4-chien-pao-ex-b2a', 'Mega Sharpedo ex Chien-Pao ex', 4, 0.54),
+    ('whiscash-c2-paldean-clodsire-c1', 'Whiscash Paldean Clodsire', 4, 0.54),
+    ('milotic-ex-b3b-eevee-ex-a3b', 'Milotic ex Eevee ex', 4, 0.54),
+    ('greninja-a1-mega-absol-ex-b1', 'Greninja Mega Absol ex', 4, 0.54),
+    ('togekiss-c2-mega-sableye-ex-b3b', 'Togekiss Mega Sableye ex', 4, 0.54),
+    ('piplup-ex-togekiss-c2', 'Piplup ex Togekiss', 4, 0.54),
+    ('mega-starmie-ex-c2-greninja-a1', 'Mega Starmie ex Greninja', 4, 0.54),
+    ('pikachu-ex-c1-togekiss-c2', 'Pikachu ex Togekiss', 4, 0.54),
+    ('piplup-ex-lugia-ex-c2', 'Piplup ex Lugia ex', 4, 0.54),
+    ('mega-delphox-ex-c2', 'Mega Delphox ex', 4, 0.54),
+    ('lugia-ex-pidgeot-c2', 'Lugia ex Pidgeot', 4, 0.54),
 )
-
-# Limitless exposes these same card pairs under both display orders in this
-# snapshot. Keep each rank for disclosure, schedule only their first match.
-_REVERSED_VARIANTS = {
-    "greninja-ex-b1-mega-greninja-ex-c1": "mega-greninja-ex-c1-greninja-ex-b1",
-    "miraidon-ex-b3a-magnezone-b1a": "magnezone-b1a-miraidon-ex-b3a",
-}
+_REVERSED_VARIANTS = {'magnezone-b1a-miraidon-ex-b3a': 'miraidon-ex-b3a-magnezone-b1a',
+ 'mega-rayquaza-ex-dragonair-b4': 'dragonair-mega-rayquaza-ex-b4',
+ 'piplup-ex-lugia-ex-c2': 'lugia-ex-piplup-ex-c2'}
 
 
 def default_top50_snapshot() -> dict:
@@ -132,7 +127,8 @@ def _ranked_candidate(row, slug, preset):
     known_blocked = bool(preset.get("simulation_blocked_reason"))
     release_tested = preset.get("release_stage") == "technical_tested"
     tournament = source.netloc == "play.limitlesstcg.com" and "/tournament/" in source.path
-    return (not known_blocked, release_tested, exact_external_slug, tournament)
+    return (not known_blocked, preset.get("limitless_key") == row["key"],
+            release_tested, exact_external_slug, tournament)
 
 
 def resolve_comparison_field(mode: str, presets: Mapping[str, Mapping], *,

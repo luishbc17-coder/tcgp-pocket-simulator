@@ -11,7 +11,7 @@ from gameplay_catalog import GAMEPLAY_URL, audit_core_cards, audit_gameplay_reco
 from engine_diagnostics import run_smoke_checks
 from matchup_compatibility import parse_payload, inspect_matchup, inspect_deck, load_compiled_deck
 from battle_engine import play_fixture_match, RuleError, UnsupportedEffect
-from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, MEWTWO_Y_BATCH_SLUGS, MEWTWO_Y_DECK_SLUGS, FOSSIL_DECK_SLUGS, FOSSIL_RELEASE_SLUGS, FINAL_TRAINER_SLUGS, get_preset, verify_presets
+from meta_decks import C2_SLUGS, DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, MEWTWO_Y_BATCH_SLUGS, MEWTWO_Y_DECK_SLUGS, FOSSIL_DECK_SLUGS, FOSSIL_RELEASE_SLUGS, FINAL_TRAINER_SLUGS, get_preset, verify_presets
 from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
@@ -366,6 +366,7 @@ if current_view == 'Meu deck':
                    'Decks novos são liberados somente após a verificação completa de seus efeitos.')
         folders = {
             'Todos': tuple(DECKS),
+            'Limitless · C2': C2_SLUGS,
             'Fósseis': FOSSIL_DECK_SLUGS,
             'Treinadores finais': FINAL_TRAINER_SLUGS,
             'Mega Mewtwo Y ex': MEWTWO_Y_DECK_SLUGS,
@@ -373,7 +374,7 @@ if current_view == 'Meu deck':
             'Treinadores 40': NEW_TRAINER_SLUGS,
             'Arquivo Treinadores 20': ARCHIVED_TRAINER_SLUGS,
             'Biblioteca anterior': tuple(slug for slug in DECKS
-                if slug not in (*NEW_TRAINER_SLUGS, *ARCHIVED_TRAINER_SLUGS, *MEWTWO_Y_BATCH_SLUGS,
+                if slug not in (*C2_SLUGS, *NEW_TRAINER_SLUGS, *ARCHIVED_TRAINER_SLUGS, *MEWTWO_Y_BATCH_SLUGS,
                                 *FOSSIL_RELEASE_SLUGS, *FINAL_TRAINER_SLUGS)),
 
         }
@@ -392,6 +393,10 @@ if current_view == 'Meu deck':
                                         my_preset.get('release_stage','catalog_only'),
                                         sum(my_preset['cards'].values())),
                         unsafe_allow_html=True)
+            if my_preset_slug in C2_SLUGS:
+                st.caption(f"[Lista de torneio {my_preset['source_list']}]({my_preset['source']}) · Energia sugerida pelo simulador.")
+                if my_preset.get('simulation_blocked_reason'):
+                    st.warning(my_preset['simulation_blocked_reason'])
             if st.button('🧩 Carregar lista no Meu deck', key='load_preset_v092',
                          use_container_width=True):
                 try:
@@ -483,7 +488,7 @@ def available_policy(key, modes, default):
         st.session_state[key] = default
 
 FIELD_CHOICES={'all':'Todos os decks da biblioteca', 'manual':'Escolher decks',
-               'top50':'Top 50 do meta'}
+               'top50':'Top 50 · C2'}
 
 
 def comparison_scope(mode):
@@ -493,8 +498,12 @@ def comparison_scope(mode):
         used=len(config['slugs'])
         source=config.get('source_url')
         observed=config.get('source_date') or 'data não informada'
-        caption=f'Limitless · C1 Standard · Top {ranked} em {observed} · {used} listas na biblioteca.'
+        ready=len(config['runnable_slugs'])
+        caption=f'Limitless · C2 Standard · Top {ranked} em {observed} · {ready} de {used} listas simuláveis.'
         st.caption(caption+ (f' [Fonte do ranking]({source})' if source else ''))
+        st.caption('As energias são sugestões do simulador. As participações publicadas podem se sobrepor.')
+        if config['blocked']:
+            st.caption(f"{len(config['blocked'])} listas aguardam efeitos de cartas anteriores à C2 e ficam fora das partidas.")
         unmatched=len(config.get('unmatched',()))
         repeated=len(config.get('duplicate_ranks',()))
         if unmatched or repeated:
@@ -508,7 +517,7 @@ def comparison_scope(mode):
                     'Estado':{'registered':'Cadastrado','blocked':'Bloqueado','unmatched':'Sem lista',
                               'duplicate':'Repetido'}.get(r['status'],r['status']),'Motivo':r.get('reason')}
                     for r in config['entries']],width='stretch',hide_index=True)
-    return list(config['slugs'])
+    return list(config['runnable_slugs'] if mode == 'top50' else config['slugs'])
 
 
 if current_view == 'Matriz entre decks':
