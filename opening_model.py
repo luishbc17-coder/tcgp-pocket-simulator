@@ -156,14 +156,16 @@ class OpeningPilot(FastDrawPilot):
     def __init__(self,line,profile,model,opening):
         super().__init__(line,profile,model)
         self.opening=opening
+    def _allow_opening_change(self,hand,roster,zone,first,prior,alt,score,features):
+        return True
     def select_opening(self,hand,roster,zone,first):
         choices=basics(hand);prior=default_opening(choices)
         if len(choices)<2:return prior
         self.pilot_counts['opening_choices']+=1
-        candidates=[(sum(w*x for w,x in zip(self.opening['weights'],vector(prior,c,hand,roster,zone,first))),c)
-                    for c in choices if c.id!=prior.id]
-        score,alt=max(candidates,key=lambda x:x[0])
-        if score>=self.opening['cutoff']:
+        candidates=[(c,vector(prior,c,hand,roster,zone,first)) for c in choices if c.id!=prior.id]
+        alt,features=max(candidates,key=lambda x:sum(w*v for w,v in zip(self.opening['weights'],x[1])))
+        score=sum(w*v for w,v in zip(self.opening['weights'],features))
+        if score>=self.opening['cutoff'] and self._allow_opening_change(hand,roster,zone,first,prior,alt,score,features):
             self.pilot_counts['opening_changes']+=1
             self.pilot_counts['opening_first_changes' if first else 'opening_second_changes']+=1
             return alt

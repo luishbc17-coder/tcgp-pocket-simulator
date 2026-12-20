@@ -309,7 +309,8 @@ class TacticalAgent(RuleAgent):
                         if (evo.stage == 2 and p.turns_taken > 1
                             and self.line_map.get(evo.evolves_from.casefold(), '').casefold() == mon.card.name.casefold()
                             and mon.entered_at != battle.turn and mon.evolved_at != battle.turn):
-                            battle.rare_candy(candy, mon, evo, self.line_map)
+                            if self._allow_default_evolution(battle, 'candy', mon):
+                                battle.rare_candy(candy, mon, evo, self.line_map)
                             made = True
                             break
                     if made:
@@ -319,7 +320,8 @@ class TacticalAgent(RuleAgent):
                     if (evo.stage in (1, 2) and evo.stage == mon.card.stage + 1
                         and evo.evolves_from.casefold() == mon.card.name.casefold()
                         and p.turns_taken > 1 and mon.entered_at != battle.turn and mon.evolved_at != battle.turn):
-                        battle.evolve(mon, evo)
+                        if self._allow_default_evolution(battle, 'evolution', mon):
+                            battle.evolve(mon, evo)
                         break
 
         self._quick_grow_when_useful(battle)
@@ -368,6 +370,10 @@ class TacticalAgent(RuleAgent):
                     battle.use_ability(mon)
 
         return self._after_setup(battle)
+
+    def _allow_default_evolution(self, battle, kind, mon):
+        """Optional instrumentation at the default evolution boundary."""
+        return True
 
     def _coordinate_action(self, battle, kind, proposed):
         """Final standard-action boundary; historical pilots pass through."""

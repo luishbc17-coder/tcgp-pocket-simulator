@@ -505,6 +505,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             missing=[label for k,label in PLAN_NAMES.items() if k not in offered]
             if missing:
                 st.info('Sem proposta que demonstrasse o plano no teste de abertura: '+', '.join(missing)+'.')
+        if options_state[1] and st.session_state.get('deck_lab_search_paused') != spec:
+            from builder12_ui import render_comparison
+            with st.expander('Comparar sugestões com a IA 10.1 · Beta'):
+                render_comparison(st, options_state[1], draft, by_id)
         for i, option in enumerate(options_state[1],1):
             with st.expander(f'Opção {i}: {option["name"]}', expanded=i==1):
                 st.write(option['rationale'])
