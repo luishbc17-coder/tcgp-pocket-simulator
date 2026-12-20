@@ -70,9 +70,67 @@ def render_optimizer(st, raw, result, draft, by_id):
                        'deck28.json', 'application/json', key='opt_deck28')
 
 
+def render_discovery(st, raw, result, draft):
+    from builder29 import explore
+
+    key = json.dumps([result['policy'], result['options'], result['rivals'],
+                      result['seed'], result['count'], draft], sort_keys=True)
+    st.caption('Teste até três Pokémon Básicos fora das sugestões. Cada teste troca um Treinador da lista com mais vitórias e mantém as cartas fixadas e a energia.')
+    if st.button('Buscar e testar Pokémon', key='run29', width='stretch'):
+        st.session_state.pop('discovery29', None)
+        status = st.empty()
+
+        def progress(stage):
+            status.caption('Testando novos Pokémon…' if stage < 7
+                           else 'Conferindo a melhor troca em novas partidas…')
+
+        try:
+            report = explore(raw, result, draft, progress)
+            st.session_state['discovery29'] = (key, report)
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError):
+            st.error('Teste interrompido. Tente menos rivais. Seu rascunho foi preservado.')
+        finally:
+            status.empty()
+    saved = st.session_state.get('discovery29')
+    if not saved or saved[0] != key:
+        return
+    report = saved[1]
+    if not report['trials']:
+        st.info('Nenhuma troca compatível encontrada com as cartas fixadas e a energia atual.')
+        return
+    number = report['source'] + 1
+    if report['recommended']:
+        winner = report['trials'][report['winner']]
+        st.success(f"Na opção {number}, troque {winner['removed']} por {winner['added']}.")
+    else:
+        st.info(f'Mantenha a opção {number}. Nenhuma troca mostrou vantagem suficiente.')
+    for t in report['trials']:
+        st.write(f"**{t['added']}** · {t['role']} · sai {t['removed']}")
+        st.caption(f"Triagem · {t['wins']} vitórias contra {t['baseline']} da original em {t['games']} partidas por lista.")
+    if 'validation' in report:
+        check = report['validation']
+        a, b = check['overall']['wins']
+        lo, hi = report['interval']
+        name = report['trials'][report['winner']]['added']
+        st.write(f"Confirmação · {b} vitórias com {name} e {a} com a original em {check['overall']['games']} partidas por lista.")
+        st.caption(f"Variação de {report['delta']:+.2f} p.p. · IC aproximado de 95% de {lo:+.2f} a {hi:+.2f} p.p.")
+        st.dataframe([{'Rival': m['name'], 'Original': m['wins'][0], name: m['wins'][1]}
+                      for m in check['matchups']], hide_index=True)
+    if report['recommended'] and st.button('Usar esta troca', key='apply29'):
+        st.session_state['deck_lab_draft'] = dict(report['selected']['cards'])
+        st.session_state['_deck_lab_next_energy'] = list(report['selected']['energy_types'])
+        st.rerun()
+    st.download_button('Baixar lista indicada', json.dumps(report['selected'], ensure_ascii=False),
+                       'deck29.json', 'application/json', key='deck29')
+    st.download_button('Baixar resultados da busca', json.dumps(report, ensure_ascii=False),
+                       'otimizacao29.json', 'application/json', key='report29')
+
+
 def render_trials(st, raw, result, draft, by_id):
     if result.get('matchups'):
         render_optimizer(st, raw, result, draft, by_id)
+        with st.expander('Explorar novos Pokémon'):
+            render_discovery(st, raw, result, draft)
     with st.expander('Testar uma troca manualmente'):
         render_single(st, raw, result, draft, by_id)
 
