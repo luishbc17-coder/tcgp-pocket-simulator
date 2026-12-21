@@ -6,6 +6,7 @@ No model, hidden state, card identities or learned weights enter the rows.
 This is discovery data, never a validation holdout or a promotion criterion.
 """
 from collections import Counter
+from math import isfinite
 from random import Random
 
 import champion_runtime as champion
@@ -41,7 +42,7 @@ def _attack(a):
 
 
 def audit_match(left, right, zl, zr, line, seed, offset, *,
-                factory=None, policy_id=None, families=FAMILIES, energy_features=None):
+                factory=None, policy_id=None, families=FAMILIES, energy_features=None, selector=None):
     """Audit actual ordinary attachments, retreats and final attack selections.
 
     Special actions outside these hooks are not covered. The RNG used to
@@ -56,6 +57,7 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
     base = type(factory(line))
     selected = {}
     counts = Counter()
+    sampling_mass = Counter()
     rngs = {kind: Random((seed+offset)*7+i) for i, kind in enumerate(FAMILIES)}
 
     def play(branch=None, instrument=False):
@@ -69,19 +71,37 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
                     return chosen
                 # All candidates are distinct by identity and stable board order.
                 index = next((i for i, x in enumerate(choices) if x is chosen), None)
-                if index is None or len(choices) < 2:
+                if index is None or len(choices) < 2 or len(features) != len(choices):
                     return chosen
                 ordinal = cursors[kind]
                 cursors[kind] += 1
                 if branch is None:
                     counts[kind] += 1
                     rng = rngs[kind]
-                    if rng.randrange(counts[kind]) == 0:
+                    if selector is None:
+                        if rng.randrange(counts[kind]) != 0:
+                            return chosen
                         alt = rng.choice([i for i in range(len(choices)) if i != index])
-                        event = dict(kind=kind, ordinal=ordinal, context=_context(b),
-                                     prior=features[index], alternative=features[alt],
-                                     options=len(choices))
-                        selected[kind] = (event, index, alt, features, _state(b))
+                        weight = None
+                    else:
+                        # Selector sees only exported features, never a game outcome,
+                        # hidden engine state, deck ID or actual game randomness.
+                        pick = selector(kind, index, features, rng)
+                        if pick is None:
+                            return chosen
+                        alt, weight = pick
+                        if (type(alt) is not int or alt == index or not 0 <= alt < len(choices)
+                            or not isfinite(weight) or not 0 < weight <= 100):
+                            raise ValueError('Invalid exploration proposal')
+                        sampling_mass[kind] += weight
+                        if rng.random()*sampling_mass[kind] >= weight:
+                            return chosen
+                    event = dict(kind=kind, ordinal=ordinal, context=_context(b),
+                                 prior=features[index], alternative=features[alt],
+                                 options=len(choices))
+                    if weight is not None:
+                        event['sampling_weight'] = weight
+                    selected[kind] = (event, index, alt, features, _state(b))
                 else:
                     event, prior, alt, old_features, state = selected[kind]
                     if ordinal == event['ordinal']:
