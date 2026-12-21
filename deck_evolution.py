@@ -49,7 +49,7 @@ def pareto(rows, objective):
 
 def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                   objective='protagonist', budget=5000, seed=42, progress=None, allow_indirect=False, pilot_entry=None, package_search=False, memory=None,
-                  preserve_team=False):
+                  preserve_team=False, evolve_team=False):
     if objective not in OBJECTIVES or type(budget) is not int or not 100 <= budget <= 100000:
         raise ValueError('Objetivo ou orçamento inválido.')
     if type(seed) is not int or not 0<=seed<2**63: raise ValueError('Semente inválida.')
@@ -85,18 +85,42 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     search_cap-=inter_count*inter_n*k
     charged=0; completed=0; failures=0; cache={}; archive=[]; history=[]; final=[]
     failure_log=[]; interventions=[]; packages=[]; neighbors=defaultdict(list); learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0}); method_learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0})
-    if preserve_team:
+    if preserve_team and evolve_team:
+        raise ValueError('Escolha apenas um modo de evolução.')
+    if preserve_team or evolve_team:
         import bench_strategy
         donors = bench_strategy.sources(fixed, zone, get)
         def team(cards):
             return {cid: n for cid, n in cards.items() if get(cid)[0].kind == 'pokemon'}
         original_team = team(base)
+        def valid_team(cards):
+            current = team(cards)
+            if preserve_team and current != original_team:
+                return False
+            if not bench_strategy.valid(cards, fixed, zone, get, donors):
+                return False
+            if current == original_team:
+                return True
+            # Only allow a new support, a usable attacker or its prerequisites.
+            parents = {get(k)[0].evolves_from.casefold() for k in current}
+            if any(get(k)[0].effect == 'rare_candy' for k in cards):
+                parents.update(line[p].casefold() for p in tuple(parents) if line.get(p))
+            for cid in current.keys() - original_team.keys():
+                mon = get(cid)[0]
+                if mon.name.casefold() in parents:
+                    continue
+                if any(set(a.cost) <= {*zone, 'colorless'} and
+                       (a.damage >= 60 or a.effect == 'both_benches_times_20') for a in mon.attacks):
+                    continue
+                if 'energy_team' not in profile(mon, zone, [get(k)[0] for k in current],
+                                                [get(k)[0] for k in focus])['roles']:
+                    return False
+            return True
 
     def valid(c):
         return (sum(c.values())==20 and all(0<n<=2 and get(cid)[0] for cid,n in c.items())
                 and not any(c==r[1] and set(zone)==set(r[2]) for r in rivals)
-                and (not preserve_team or (team(c) == original_team
-                     and bench_strategy.valid(c, fixed, zone, get, donors)))
+                and (not (preserve_team or evolve_team) or valid_team(c))
                 and _structure(c,zone,get,line,fixed))
     def evaluate(cards,phase,gen,parents=(),method='seed'):
         nonlocal charged,completed,failures
@@ -339,6 +363,12 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     for r in order:
         if len(picks)==4: break
         if all(signature(r['cards'])!=signature(p['cards']) for p in picks): picks.append(r)
+    if evolve_team and not any(team(r['cards']) != original_team for r in picks):
+        # Compare a different lineup on fresh games, without displacing the reference.
+        alternate = next((r for r in ranked(archive) if r['eligible']
+                          and team(r['cards']) != original_team), None)
+        if alternate:
+            picks = picks[:3] + [alternate]
     for r in picks:
         v=evaluate(r['cards'],'validation',r['generation'],r['parents'],r['method'])
         if v: final.append(v)
@@ -368,6 +398,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                 charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
                 validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
                 intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],
+                team_variants=sum(team(r['cards']) != original_team for r in archive) if evolve_team else 0,
                 candidates=len(archive),initial_seeds=sum(r['generation']==0 for r in archive),history=history,finalists=final,preferred_cards=chosen['cards'],recommended=chosen is not original,
                 failure_log=failure_log,partial_games_in_failed_screens=sum(e.get('completed',0)+e.get('completed_previous',0) for f in failure_log for e in f['details']),interventions=interventions,learning={'cards':{cid:d for cid,d in learning.items() if d['tests']},'methods':{m:d for m,d in method_learning.items() if d['tests']}},
                 statistics_note='Intervalos Wilson/Bonferroni aproximados, emparelhamento por semente e rival, 3 comparações finais; empates não são vitórias. Resultados adaptativos da busca são exploratórios.',

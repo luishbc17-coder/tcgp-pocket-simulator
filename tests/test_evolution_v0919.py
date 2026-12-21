@@ -22,6 +22,30 @@ class EvolutionTests(unittest.TestCase):
         opt={'cards':base,'energy_types':['water'],'diagnosis':{'focus_ids':['focus']}}
         rivals=[{'name':'rival','cards':other,'energy_types':['water']}]
         return get,core,base,opt,rivals
+    def test_evolve_team_preserves_pins_and_checks_parent(self):
+        get, core, base, opt, rivals = self.setup_data()
+        def swap(old, new):
+            cards = dict(base)
+            cards[new] = cards.pop(old)
+            return dict(opt, cards=cards)
+        candidates = [opt, swap('c', 'child'), swap('b', 'child'),
+                      swap('focus', 'g'), swap('cape', 'g')]
+        with patch('deck_evolution._compiler', return_value=get):
+            report = optimize_deck(candidates, {'focus':2, 'cape':2}, core, core,
+                                   opponents=rivals, objective='competitive',
+                                   budget=800, seed=12, evolve_team=True)
+        self.assertEqual(report['initial_seeds'], 2)
+        self.assertGreater(report['team_variants'], 0)
+        self.assertEqual(report['finalists'][0]['cards'], base)
+        self.assertLessEqual(report['charged_games'], 800)
+        for row in report['search_results'] + report['finalists']:
+            cards = row['cards']
+            self.assertEqual(sum(cards.values()), 20)
+            self.assertEqual(cards['focus'], 2)
+            self.assertEqual(cards['cape'], 2)
+            if 'child' in cards:
+                self.assertIn('b', cards)
+
     def test_preserve_team_only_swaps_unpinned_trainers(self):
         get, core, base, opt, rivals = self.setup_data()
         with patch('deck_evolution._compiler', return_value=get):

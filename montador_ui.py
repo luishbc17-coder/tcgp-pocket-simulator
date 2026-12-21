@@ -538,9 +538,9 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
                     if mode == 'Planos distintos' and screen:
                         key = f'quick_evolution_{i}'
-                        identity = (spec, tuple(sorted(option['cards'].items())))
+                        identity = ('teams-v1', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
                         if st.button('Evoluir esta opção', key=key+'_start',
-                                     help='Testa trocas de Treinadores em até 3.000 partidas. Mantém seus Pokémon, energias e cartas escolhidas.'):
+                                     help='Testa Pokémon e Treinadores em até 3.000 partidas. Mantém suas cartas e as energias escolhidas.'):
                             from deck_evolution import optimize_deck
                             rivals = list(dict.fromkeys(([priority] if priority else []) + screen_rivals))[:3]
                             bar = st.progress(0, text='Preparando as trocas…')
@@ -550,26 +550,28 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                             st.session_state.pop(key, None)
                             try:
                                 report = optimize_deck(
-                                    [option], draft, core, get_gameplay(),
+                                    [option] + [o for o in options_state[1] if o is not option],
+                                    draft, core, get_gameplay(),
                                     opponents=[get_preset(x) for x in rivals],
                                     priority=presets[priority]['name'] if priority else None,
                                     objective=objective, budget=3000, seed=seed,
                                     progress=update, allow_indirect=allow_indirect,
-                                    pilot_entry=pilot_entry, preserve_team=True, memory=None)
+                                    pilot_entry=pilot_entry, evolve_team=True, memory=None)
                                 original, *others = report['finalists']
                                 best = max(others, key=lambda x: (x['approved'], x['eligible'], x['delta']), default=None)
                                 if report['recommended']:
                                     best = next(x for x in others if x['cards'] == report['preferred_cards'])
                                 st.session_state[key] = (identity, len(report['history']), report['candidates'],
-                                                         report['completed_games'], original['screen']['wins'], best)
+                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'])
                             except ValueError as exc:
                                 st.warning(f'Não foi possível comparar as trocas. {exc}')
                             finally:
                                 bar.empty()
                         saved = st.session_state.get(key)
                         if saved and saved[0] == identity:
-                            _, rounds, count, games, wins, best = saved
+                            _, rounds, count, games, wins, best, variants = saved
                             st.caption(f'{rounds} gerações · {count} listas · {games} partidas')
+                            st.caption(f'Listas com mudanças nos Pokémon sugeridos · {variants}')
                             if best:
                                 def describe_changes(changes):
                                     return ', '.join(f'{n}× {by_id.get(cid, {}).get("name", cid)}' for cid, n in changes.items())
