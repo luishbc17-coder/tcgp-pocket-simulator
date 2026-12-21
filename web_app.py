@@ -11,7 +11,9 @@ from gameplay_catalog import GAMEPLAY_URL, audit_core_cards, audit_gameplay_reco
 from engine_diagnostics import run_smoke_checks
 from matchup_compatibility import parse_payload, inspect_matchup, inspect_deck, load_compiled_deck
 from battle_engine import play_fixture_match, RuleError, UnsupportedEffect
-from meta_decks import C2_SLUGS, DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, MEWTWO_Y_BATCH_SLUGS, MEWTWO_Y_DECK_SLUGS, FOSSIL_DECK_SLUGS, FOSSIL_RELEASE_SLUGS, FINAL_TRAINER_SLUGS, get_preset, verify_presets
+from meta_decks import DECKS, TOURNAMENT_BATCH_SLUGS, DOUBLE_BATCH_SLUGS, TRAINER20_BATCH_SLUGS, NEW_TRAINER_SLUGS, ARCHIVED_TRAINER_SLUGS, MEWTWO_Y_BATCH_SLUGS, MEWTWO_Y_DECK_SLUGS, FOSSIL_DECK_SLUGS, FOSSIL_RELEASE_SLUGS, FINAL_TRAINER_SLUGS, get_preset, verify_presets
+# Derive the group from the loaded catalog even during a rolling refresh.
+C2_SLUGS = tuple(slug for slug in DECKS if slug.startswith('c2_'))
 from offmeta_builder import generate_favorite_candidates
 from offmeta_benchmark import evaluate_candidate_field
 from limitless_meta import default_snapshot, validate_snapshot, evaluate_reference_coverage, REFERENCE_URL
@@ -366,7 +368,7 @@ if current_view == 'Meu deck':
                    'Decks novos são liberados somente após a verificação completa de seus efeitos.')
         folders = {
             'Todos': tuple(DECKS),
-            'Limitless · C2': C2_SLUGS,
+            **({'Limitless · C2': C2_SLUGS} if C2_SLUGS else {}),
             'Fósseis': FOSSIL_DECK_SLUGS,
             'Treinadores finais': FINAL_TRAINER_SLUGS,
             'Mega Mewtwo Y ex': MEWTWO_Y_DECK_SLUGS,
