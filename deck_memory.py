@@ -129,7 +129,7 @@ def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,ex
 
     Rival names are weak context hints, not proof of identical deck compositions.
     Filter seeds BEFORE selecting representatives so a repeated validation does
-    not hide an older usable record. Keep one legacy champion; use the remaining
+    not hide an older usable record. Keep one evidence-ranked champion; use the remaining
     slots for context relevance and diversity.
     """
     if limit<=0:return []
@@ -139,27 +139,46 @@ def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,ex
     def eligible(r):
         seed=r.get('seed')
         return seed is not None and all(abs(seed-s)>=110_000 for s in seeds)
-    def shrink(w,n):return (w+16)/(n+32)
+    from evolution_statistics import wilson
+
+    def matched(r):
+        return [x for x in r['rivals'] if x['name'] in targets]
+
+    def evidence_rank(r):
+        """Choose evidence by relevance and reliability, never by its win rate."""
+        names = {x['name'] for x in matched(r)}
+        stage = r['stage']
+        strength = (3 if stage == 'evolution_confirmation' or stage.startswith('confirmation_')
+                    else 2 if stage in ('evolution_validation', 'finalistas')
+                    else 1 if stage == 'swap_experiment' else 0)
+        return (r['policy'] == policy, priority in names if priority else True,
+                len(names), strength, r['games'], r['seed'], record_key(r))
+
     def context_score(r):
-        matched=[x for x in r['rivals'] if x['name'] in targets]
-        target=next((x for x in matched if x['name']==priority),None)
-        # Equal weight per matched rival; an easy rival with a large sample
-        # cannot dominate. Unmatched records remain exploratory candidates.
-        general=shrink(r['wins'],r['games'])
-        match=sum(shrink(x['wins'],x['played']) for x in matched)/len(matched) if matched else general
-        priority_rate=shrink(target['wins'],target['played']) if target else match
-        overlap=len({x['name'] for x in matched})/max(1,len(targets))
+        # Conservative evidence for ranking proposals, not a current win estimate.
+        rows = matched(r)
+        target = next((x for x in rows if x['name'] == priority), None)
+        def lower(w, n):
+            return wilson(w, n, z=2.576)[0]
+        general = lower(r['wins'], r['games'])
+        match = sum(lower(x['wins'], x['played']) for x in rows)/len(rows) if rows else general
+        priority_rate = lower(target['wins'], target['played']) if target else match
+        overlap = len({x['name'] for x in rows})/max(1, len(targets))
         return (.55*match+.25*priority_rate+.20*general
                 +.08*overlap+.04*(r['policy']==policy)+.02*r['selected'])
-    # Cache per-record score and build a single representative per legal list.
+
     choices=[r for r in compatible(memory,fixed,energy,focus) if eligible(r)]
-    legacy=sorted(choices,key=lambda r:(r['selected'],r['stage']=='finalistas',r['games'],r['wins']/r['games'],key(r['cards'])),reverse=True)
     representatives={}
-    for r in sorted(choices,key=lambda r:(context_score(r),r['games'],key(r['cards'])),reverse=True):
-        representatives.setdefault(key(r['cards']),r)
+    for r in choices:
+        k = key(r['cards'])
+        if k not in representatives or evidence_rank(r) > evidence_rank(representatives[k]):
+            representatives[k] = r
     legal={k:r for k,r in representatives.items() if k not in excluded and (valid is None or valid(r['cards']))}
     if not legal:return []
-    champion=next(r for r in legacy if key(r['cards']) in legal)
+    # Only a selected representative is eligible for the historical champion slot.
+    # A later unfavorable confirmation supersedes earlier lucky triage.
+    champions = [r for r in legal.values() if r['selected']] or list(legal.values())
+    champion=max(champions,key=lambda r:(context_score(r),r['games'],key(r['cards'])))
     chosen=[champion];legal.pop(key(champion['cards']))
     anchors=[dict(k) for k in excluded]+[champion['cards']]
     def dist(a,b):
