@@ -201,12 +201,34 @@ def distinct_core(left, right, get):
     return first != second and sum((a - b).values()) >= 3
 
 
+BUILD_PROFILES = ('Competitivo', 'Alternativo', 'Contra-meta')
+
+
+def select_finalist(finals, order, get, style):
+    leader = max(finals, key=order)
+    if style != 'Alternativo' or not leader[6]:
+        return leader, False
+    # Compare only final games within the same plan and eligibility tier.
+    challengers = [r for r in finals if r[6] and order(r)[0] == order(leader)[0]
+                   and r[6]['rate'] + .10 + 1e-12 >= leader[6]['rate']
+                   and distinct_core(r[4], leader[4], get)]
+    return (max(challengers, key=order), True) if challengers else (leader, False)
+
+
 def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
                       priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False,pilot_entry=None,
-                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None,deck_memory=None,discover=False):
+                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None,deck_memory=None,discover=False,style='Competitivo'):
     """Return at most one measured candidate per plan, never substitute a decoy."""
     from deck_search import MODES,SearchRunner,joint_packages
     opening_sample,first_games,finalists_n,final_games=MODES[search_mode]
+    if style not in BUILD_PROFILES:
+        raise ValueError('Perfil de montagem inválido.')
+    if style == 'Contra-meta':
+        if not priority:
+            raise ValueError('Escolha o adversário do Contra-meta.')
+        screen_opponents = [d for d in screen_opponents if d.get('name') == priority][:1]
+        first_games *= 3
+        final_games *= 3
     _check_trials(trials,seed)
     fixed=_shape(counts)
     energy=_energy_tuple(energy_types)
@@ -248,6 +270,8 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
         ready=_compatible_reference(entry,get)
         if ready and len(rivals)<3:
             rivals.append((str(entry.get('name','Adversário')),ready,_energy_tuple(entry.get('energy_types'))))
+    if style == 'Contra-meta' and not rivals:
+        raise ValueError('O adversário escolhido não está disponível para simulação. Escolha outro.')
     common={**_COMMON,'copycat':6.,'may':5.,'sightseer':5.,'protective_poncho':3.,
             'elegant_cape':4.,'lucky_ice_pop':5.,'center_lady':4.}
     weights={
@@ -438,7 +462,17 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             record(preliminary,'triagem',seed,first_games)
             if search_mode!='Completo' and rivals:
                 # Finalists use one new common block; no mixing preliminary wins.
-                winners=sorted(preliminary,key=order,reverse=True)[:finalists_n]
+                ordered = sorted(preliminary, key=order, reverse=True)
+                winners = ordered[:finalists_n]
+                if style == 'Alternativo' and len(winners) > 1:
+                    # Reserve a finalist slot for a genuine change of partner.
+                    leader = winners[0]
+                    if not any(distinct_core(r[4], leader[4], get) for r in winners[1:]):
+                        challenger = next((r for r in ordered[finalists_n:] if r[6]
+                                           and order(r)[0] == order(leader)[0]
+                                           and distinct_core(r[4], leader[4], get)), None)
+                        if challenger:
+                            winners[-1] = challenger
                 # Reuse opening evidence only, never outcomes, on the new seeds.
                 lookup={r[1]:r for r in shortlist}
                 finals=evaluate([lookup[r[3]] for r in winners],seed+1_000_000,final_games,'finalistas')
@@ -452,7 +486,8 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                           all(distinct_core(row[4], o['cards'], get) for o in options)]
             if not finals:
                 continue
-            _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(objective_eligible(objective,row[6],focus),row[0],row[1],row[2]))
+            winner, different = select_finalist(finals, order, get, style)
+            _,_,_,sig,cards,role,screen = winner
             # Avoid repeating full opening diagnostics after an interrupted stage.
             dkey=(runner.namespace,'diagnosis',sig,seed,trials)
             if dkey not in opening_cache:
@@ -481,6 +516,10 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 title = title + ' · ' + names
                 rationale = bench.reason(donors, role, get)
                 rationale += f" Em {evidence['extra3']:.0%} das aberturas, a linha recebeu Água extra até o terceiro turno."
+            if different:
+                reference = max(finals, key=order)[6]
+                rationale += (f" Neste plano, a lista líder venceu {reference['wins']} de "
+                              f"{reference['games']} partidas. Esta opção muda o parceiro.")
             if discover:
                 link = builder_links.explain(cards, focus, role, energy, get)
                 if link:
@@ -489,17 +528,22 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 row=next((r for r in screen['rivals'] if r['name']==priority),None)
                 if row and row['wins']/row['played']<.5:
                     diag['advice'].insert(0,f'O confronto prioritário ainda foi desfavorável: {row["wins"]}/{row["played"]} vitórias nesta amostra.')
-            options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,
+            options.append(dict(name=title,cards=cards,added=added,energy_types=list(energy),diagnosis=diag,alternative_partner=different,
                                 screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
                                 plan_key=key,plan_evidence=evidence,plan_cards=list(role),objective=objective,focus_summary=focus_summary(screen),
                                 search=dict(context=runner.namespace,historical_candidates=len(historical),selected_historical=sig in history_sigs,mode=search_mode,workers=runner.workers,opening_candidates=len(ranked),shortlisted=len(shortlist),joint_packages=len(package_sigs),selected_joint_package=sig in package_sigs,trace=trace,completed_games_this_run=runner.games,cached_screens=runner.reused,errors=list(runner.errors))))
             if publish and not discover:publish(list(options))
     if discover:
-        options.sort(key=lambda o: (o['screen'] or {}).get('rate',0),reverse=True)
+        options.sort(key=lambda o: (o['alternative_partner'], (o['screen'] or {}).get('rate',0)), reverse=True)
         for i, option in enumerate(options):
             role = option['plan_cards']
             names = ', '.join(dict.fromkeys(get(k)[0].name for k in role if get(k)[0].kind=='pokemon'))
             label = ('Competitiva' if option['screen'] else 'Sugestão') if not i else f'Alternativa {i}'
+            if style == 'Alternativo':
+                label = 'Outro parceiro' if option['alternative_partner'] else 'Plano'
+                label += f' {i+1}'
+            elif style == 'Contra-meta':
+                label = f'Contra-meta {i+1}'
             option['name'] = label + ' · ' + (names or PLAN_NAMES[option['plan_key']])
         if publish:publish(list(options))
     return options

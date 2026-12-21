@@ -388,25 +388,36 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             if objective=='support': st.caption('Presença é um indicador de suporte; o benefício específico da habilidade ainda não é medido.')
             st.caption('O foco é medido separadamente de outros Pokémon. Sem seleção, o Montador prioriza as evoluções do rascunho ao sugerir.')
             screen_rivals = [k for k in SCREEN_RIVALS if k in presets]
-            strategy, rival_control = st.columns(2)
-            mode = strategy.radio('Tipo de sugestão',('Planos distintos','Variações e trocas'),key='deck_lab_plan_mode',
-                                  horizontal=True)
+            # Keep the previous seed-to-rival assignments for general comparisons.
+            screen_rivals.sort(key=lambda k: k != 'hoopa_mega_absol')
+            mode = st.radio('Tipo de sugestão',('Planos distintos','Variações e trocas'),
+                            key='deck_lab_plan_mode', horizontal=True)
             eligible = [k for k,p in presets.items() if p.get('release_stage')!='catalog_only'
                         and not p.get('simulation_blocked_reason')]
-            choices = [None,*eligible]
-            priority = rival_control.selectbox('Priorizar confronto', choices,
-                index=choices.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
-                format_func=lambda k:presets[k]['name'] if k else 'Nenhum (geral)',key='deck_lab_priority',
-                disabled=mode!='Planos distintos')
             from action_execution import resources
             from deck_search import SearchPaused
             search_mode=st.radio('Velocidade da busca dos planos',('Rápido','Equilibrado','Completo'),horizontal=True,key='deck_lab_search_mode',disabled=mode!='Planos distintos')
             cap=min(2,resources()['worker_cap'])
             workers=st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
             stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
-            st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
+            st.caption('O modo Rápido compara até 2 finalistas por plano. O Equilibrado compara até 3. O Completo testa toda a seleção inicial.')
+    from deck_plans import BUILD_PROFILES
+    style, priority = 'Competitivo', None
+    if mode == 'Planos distintos' and n_cards < 20:
+        with actions:
+            style = st.radio('Perfil do deck', BUILD_PROFILES, horizontal=True, key='builder_style')
+            if style == 'Contra-meta':
+                priority = st.selectbox('Qual deck você quer enfrentar?', eligible,
+                    index=eligible.index('hoopa_mega_absol') if 'hoopa_mega_absol' in eligible else 0,
+                    format_func=lambda k:presets[k]['name'], key='builder_target')
+                screen_rivals = [priority] if priority else []
+                st.caption('A busca testa as listas somente contra esse adversário.')
+            elif style == 'Alternativo':
+                st.caption('Testa outros parceiros até 10 pontos percentuais abaixo do líder de cada plano.')
+            else:
+                st.caption('Ordena as sugestões pelas vitórias contra três adversários.')
     current={'name':name or 'Meu rascunho','cards':dict(draft),'energy_types':list(energy)}
-    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,'discovery-v2')
+    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,'profiles-v1',style)
     from deck_checkpoint import export_checkpoint,restore_checkpoint
     with tools:
         with st.expander('Checkpoint portátil da busca',expanded=False):
@@ -422,12 +433,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 st.caption('Adicione um Pokémon para começar.')
             elif not energy:
                 st.caption('Escolha a energia do deck para continuar.')
-            if mode == 'Planos distintos' and not missing:
-                st.caption('A IA testa combinações das suas cartas e busca uma opção competitiva e até duas alternativas com Pokémon diferentes.')
             do_options = st.button(
                 'Continuar busca' if paused and mode == 'Planos distintos' else 'Completar deck',
                 key='deck_lab_suggest', type='primary', width='stretch',
-                disabled=missing or not energy)
+                disabled=missing or not energy or (style == 'Contra-meta' and not priority))
         elif not energy:
             st.caption('Escolha a energia do deck para continuar.')
         do_options = do_options or resume_search
@@ -481,7 +490,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 screen_opponents=tuple(get_preset(slug) for slug in picked),
                                 priority=presets[priority]['name'] if priority else None,
                                 trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
-                                search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,discover=True)
+                                search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,discover=True,style=style)
                             rows=[r for option in options for r in from_diagnostic(option)]
                             st.session_state['builder_memory']=merge_deck_memory(builder_memory,rows)
                             bar.progress(1.,text='Busca concluída · experiências incorporadas')
@@ -523,7 +532,15 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                            'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
             if mode=='Planos distintos' and options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
                 if options_state[1][0].get('screen'):
-                    st.caption('A competitiva teve mais vitórias entre as sugestões. Cada alternativa muda pelo menos um Pokémon e três cartas.')
+                    if style == 'Alternativo':
+                        if any(o.get('alternative_partner') for o in options_state[1]):
+                            st.caption('Outro parceiro indica uma troca de Pokémon e pelo menos três cartas em relação ao líder do plano.')
+                        else:
+                            st.caption('Nenhum parceiro diferente passou pelo limite de 10 pontos. Exibindo os líderes de cada plano.')
+                    elif style == 'Contra-meta':
+                        st.caption('Resultados contra ' + presets[priority]['name'] + '.')
+                    else:
+                        st.caption('A primeira opção teve mais vitórias entre as sugestões.')
                 if len(options_state[1]) < 3:
                     st.caption('A busca não encontrou três planos distintos que passassem nos testes.')
             for i, option in enumerate(options_state[1],1):
