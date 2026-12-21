@@ -94,7 +94,7 @@ def schedule(focus, rivals, base, games):
                     yield left, right, base + (i * len(rivals) + j) * games, offset
 
 
-def evaluate(cards):
+def evaluate(cards, *, runner=play, train_seed=TRAIN_SEED, check_seed=CHECK_SEED):
     line = evolution_line_map(cards)
     decks = {s: get_preset(s) for s in C2_SLUGS}
     compiled = {s: load_compiled_deck(d, cards) for s, d in decks.items()}
@@ -106,28 +106,28 @@ def evaluate(cards):
     examples = {}
     baseline = Counter()
     pool = [s for s in C2_SLUGS if s not in CHECK]
-    for a, b, seed, offset in schedule(TRAIN, pool, TRAIN_SEED, 4):
+    for a, b, seed, offset in schedule(TRAIN, pool, train_seed, 4):
         args = matchup(a, b)
-        original, events = play(args, seed, offset, 'collect')
+        original, events = runner(args, seed, offset, 'collect')
         baseline[original] += 1
         for name, saved in events.items():
-            other, _ = play(args, seed, offset, 'replay', saved, (name,))
+            other, _ = runner(args, seed, offset, 'replay', saved, (name,))
             cases[name][original + '/' + other] += 1
             if original == 'right' and other == 'left':
                 examples.setdefault(name, dict(deck=a, rival=b, seed=seed, offset=offset, turn=saved[0]))
     selected = fit(cases)
-    yield dict(stage='training', seed=TRAIN_SEED, baseline=baseline, cases=cases,
+    yield dict(stage='training', seed=train_seed, baseline=baseline, cases=cases,
                recovered_examples=examples, selected=selected)
     if not selected:
         return
     paired, changes = Counter(), Counter()
-    for a, b, seed, offset in schedule(CHECK, C2_SLUGS, CHECK_SEED, 8):
+    for a, b, seed, offset in schedule(CHECK, C2_SLUGS, check_seed, 8):
         args = matchup(a, b)
-        control, _ = play(args, seed, offset, 'control')
-        candidate, events = play(args, seed, offset, 'candidate', allowed=selected)
+        control, _ = runner(args, seed, offset, 'control')
+        candidate, events = runner(args, seed, offset, 'candidate', allowed=selected)
         paired[control + '/' + candidate] += 1
         changes.update(events.keys())
-    yield dict(stage='check', seed=CHECK_SEED, selected=selected, results=paired, changes=changes)
+    yield dict(stage='check', seed=check_seed, selected=selected, results=paired, changes=changes)
 
 
 if __name__ == '__main__':
