@@ -226,6 +226,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
     editor = st.container()
     actions = st.container()
     results = st.container()
+    memory_panel = st.expander('Memória do Montador', expanded=False)
     advanced = st.expander('Opções avançadas', expanded=False)
     with advanced:
         settings = st.container()
@@ -286,20 +287,20 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
         from deck_memory import empty as empty_deck_memory,read as read_deck_memory,merge as merge_deck_memory,from_diagnostic,digest as deck_digest,finalists as archived_finalists
         st.session_state.setdefault('builder_memory',empty_deck_memory())
-        with st.expander('Importar e exportar memória',expanded=False):
-            uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
-            if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
-                try:
-                    combined=st.session_state['builder_memory']
-                    for upload in uploads:combined=merge_deck_memory(combined,read_deck_memory(upload.getvalue())['records'])
-                    st.session_state['builder_memory']=combined
-                    st.session_state.pop('deck_lab_search_cache',None);st.session_state.pop('deck_lab_search_paused',None)
-                    st.success('Experiências incorporadas sem duplicar registros iguais.')
-                except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
-            builder_memory=st.session_state['builder_memory']
-            st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. A busca cria novas combinações a partir das cartas.")
-            st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_download',on_click='ignore')
-            st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
+    with memory_panel:
+        st.caption('A evolução usa o histórico desta sessão. Para continuar em outro dia, salve o arquivo e importe ao voltar.')
+        uploads=st.file_uploader('Importar memória do Montador ou diagnósticos anteriores',type=['json'],accept_multiple_files=True,key='builder_memory_upload')
+        if st.button('Incorporar experiências',disabled=not uploads,key='builder_memory_load'):
+            try:
+                combined=st.session_state['builder_memory']
+                for upload in uploads:combined=merge_deck_memory(combined,read_deck_memory(upload.getvalue())['records'])
+                st.session_state['builder_memory']=combined
+                st.session_state.pop('deck_lab_search_cache',None);st.session_state.pop('deck_lab_search_paused',None)
+                st.success('Experiências incorporadas sem duplicar registros iguais.')
+            except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
+        builder_memory=st.session_state['builder_memory']
+        memory_status = st.empty()
+        memory_download = st.empty()
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
     st.session_state.setdefault('deck_lab_name', active_payload['name'] or 'Meu rascunho')
     st.session_state.setdefault('deck_lab_energy', list(active_payload['energy_types']))
@@ -555,7 +556,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
                     if mode == 'Planos distintos' and screen:
                         key = f'quick_evolution_{i}'
-                        identity = ('loss-v1', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
+                        identity = ('memory-v1', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
                         if st.button('Evoluir esta opção', key=key+'_start',
                                      help='Testa Pokémon e Treinadores em até 3.000 partidas. Mantém suas cartas e as energias escolhidas.'):
                             from deck_evolution import optimize_deck
@@ -566,14 +567,21 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 bar.progress(min(1., done/total), text=f'{label} · {done} de até {total} partidas')
                             st.session_state.pop(key, None)
                             try:
+                                from deck_memory import next_evolution_seed
+                                history = st.session_state['builder_memory']
+                                fresh_seed = next_evolution_seed(history, seed)
                                 report = optimize_deck(
                                     [option] + [o for o in options_state[1] if o is not option],
                                     draft, core, get_gameplay(),
                                     opponents=[get_preset(x) for x in rivals],
                                     priority=presets[priority]['name'] if priority else None,
-                                    objective=objective, budget=3000, seed=seed,
+                                    objective=objective, budget=3000, seed=fresh_seed,
                                     progress=update, allow_indirect=allow_indirect,
-                                    pilot_entry=pilot_entry, evolve_team=True, memory=None)
+                                    pilot_entry=pilot_entry, evolve_team=True, memory=history)
+                                try:
+                                    st.session_state['builder_memory'] = merge_deck_memory(history, report['records'])
+                                except ValueError as exc:
+                                    st.warning(f'Teste concluído, mas a memória não foi atualizada. {exc}')
                                 original, *others = report['finalists']
                                 best = max(others, key=lambda x: (x['approved'], x['eligible'], x['delta']), default=None)
                                 if report['recommended']:
@@ -582,16 +590,18 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 explanation = describe_loss(report['loss_signal'], report['targeted_trainers'],
                                                             original['screen'], best['screen'] if best else None)
                                 st.session_state[key] = (identity, len(report['history']), report['candidates'],
-                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation)
+                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation, report['historical_seeds'])
                             except ValueError as exc:
                                 st.warning(f'Não foi possível comparar as trocas. {exc}')
                             finally:
                                 bar.empty()
                         saved = st.session_state.get(key)
                         if saved and saved[0] == identity:
-                            _, rounds, count, games, wins, best, variants, explanation = saved
+                            _, rounds, count, games, wins, best, variants, explanation, retested = saved
                             st.caption(f'{rounds} gerações · {count} listas · {games} partidas')
                             st.caption(f'Listas com mudanças nos Pokémon sugeridos · {variants}')
+                            if retested:
+                                st.caption(f'Listas do histórico testadas de novo · {retested}. O placar usa só as partidas novas.')
                             with st.expander('O que aconteceu nas derrotas?'):
                                 st.write(explanation)
                             if best:
@@ -826,8 +836,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             archive=st.session_state['builder_memory'],on_records=save_evolution_records)
 
         updated_memory=st.session_state['builder_memory']
-        st.download_button('Baixar memória ATUALIZADA do Montador',json.dumps(updated_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_latest_download',on_click='ignore')
-        st.caption(f"{len(updated_memory['records'])} registros disponíveis após as buscas e confirmações concluídas.")
+        memory_status.caption(f"{len(updated_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in updated_memory['records']})} listas distintas")
+        if updated_memory['records']:
+            memory_download.download_button('Salvar memória no aparelho', json.dumps(updated_memory,ensure_ascii=False),
+                'memoria_montador.json', 'application/json', key='builder_memory_download', on_click='ignore')
     if n_cards==20 and energy:
         with results.expander('Testar em partidas'):
             default_rivals=list(dict.fromkeys(([priority] if priority and mode=='Planos distintos' else [])+screen_rivals))[:5]

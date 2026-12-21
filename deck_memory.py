@@ -174,3 +174,21 @@ def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,ex
         k,r=max(legal.items(),key=rank)
         chosen.append(r);anchors.append(r['cards']);legal.pop(k)
     return chosen
+
+
+def next_evolution_seed(memory, seed):
+    """Keep all three quick-evolution phases clear of recorded simulation blocks."""
+    offsets = (40_000_000, 60_000_000, 80_000_000)
+    used = set()
+    for row in memory['records']:
+        stamp = row.get('seed')
+        if stamp is None:
+            continue
+        used.add(stamp)
+        if row.get('stage') == 'evolution_validation':
+            used.update(stamp - offsets[-1] + phase for phase in offsets)
+    # Convert forbidden intervals to starting seeds, then jump over conflicts.
+    for center in sorted(stamp - phase for stamp in used for phase in offsets):
+        if abs(seed - center) < 110_000:
+            seed = center + 110_000
+    return seed
