@@ -12,7 +12,7 @@ from matchup_compatibility import load_compiled_deck
 from meta_decks import C2_SLUGS, get_preset
 
 
-def benchmark(cards, games=8, seed=57180000):
+def benchmark(cards, games=8, seed=57180000, policy=KnockoutPreview):
     line = evolution_line_map(cards)
     decks = {s: get_preset(s) for s in C2_SLUGS}
     compiled = {s: load_compiled_deck(d, cards) for s, d in decks.items()}
@@ -27,8 +27,8 @@ def benchmark(cards, games=8, seed=57180000):
                     tuple(decks[right]['energy_types']), line, games=games,
                     seed=seed + (i * len(C2_SLUGS) + j) * games,
                     keep_replay=False, agent_modes=('strategic', 'strategic'),
-                    agent_factories=(KnockoutPreview if candidate else None, None),
-                    policy_ids=('ko_preview_v1' if candidate else 'strategic', 'strategic'),
+                    agent_factories=(policy if candidate else None, None),
+                    policy_ids=(policy.policy_name if candidate else 'strategic', 'strategic'),
                     collect_details=False, collect_outcomes=True)
                 if report['completed'] != games or len(report['round_outcomes']) != games:
                     raise RuntimeError((left, right, report['errors']))
