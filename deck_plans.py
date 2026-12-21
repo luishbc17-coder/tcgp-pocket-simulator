@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from battle_engine import RuleAgent
 import bench_strategy as bench
+import builder_links
 from gameplay_catalog import evolution_line_map
 from strategic_cards import profile
 from deck_objectives import energy_review, objective_bonus, OBJECTIVES, focus_summary, objective_eligible
@@ -282,6 +283,16 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             if donors:
                 raw_candidates = list(bench.partners(fixed, energy, get, donors, species,
                                                       line, basics, trainers, weights[key]))
+                if discover:
+                    for base, role in raw_candidates[:5]:
+                        team = [get(cid)[0] for cid in base if get(cid)[0].kind == 'pokemon']
+                        targeted = builder_links.weights_for(team, energy, weights[key])
+                        pins = {cid:n for cid,n in base.items() if get(cid)[0].kind == 'pokemon'}
+                        pins.update({cid:n for cid,n in fixed.items() if cid not in pins})
+                        pool = [c for c in trainers if c.effect not in ('misty','pokemon_communication')]
+                        variant = _fill(pins,energy,get,species,line,basics,pool,targeted,0)
+                        if variant:
+                            raw_candidates.append((variant,role))
             elif key=='consistency':
                 support=[({},())]
             elif key=='tempo':
@@ -320,6 +331,9 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                     w.pop('sightseer',None)
                 for i in range(6):
                     variant_weights=w.copy()
+                    if discover and i == 3:
+                        team = [get(cid)[0] for cid in pins if get(cid)[0].kind == 'pokemon']
+                        variant_weights = builder_links.weights_for(team, energy, w)
                     if i%3==1: variant_weights.update(copycat=10,iono=8,may=9,sightseer=8)
                     if i%3==2: variant_weights.update(elegant_cape=11,giant_cape=10,lucky_ice_pop=7)
                     cards=_fill(pins,energy,get,species,line,basics,trainers,variant_weights,i)
@@ -467,6 +481,10 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 title = title + ' · ' + names
                 rationale = bench.reason(donors, role, get)
                 rationale += f" Em {evidence['extra3']:.0%} das aberturas, a linha recebeu Água extra até o terceiro turno."
+            if discover:
+                link = builder_links.explain(cards, focus, role, energy, get)
+                if link:
+                    rationale += ' ' + link
             if screen:
                 row=next((r for r in screen['rivals'] if r['name']==priority),None)
                 if row and row['wins']/row['played']<.5:
