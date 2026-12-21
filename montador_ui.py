@@ -556,7 +556,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
                     if mode == 'Planos distintos' and screen:
                         key = f'quick_evolution_{i}'
-                        identity = ('memory-v2', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
+                        identity = ('memory-v3', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
                         if st.button('Evoluir esta opção', key=key+'_start',
                                      help='Testa Pokémon e Treinadores em até 3.000 partidas. Mantém suas cartas e as energias escolhidas.'):
                             from deck_evolution import optimize_deck
@@ -578,7 +578,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                     priority=presets[priority]['name'] if priority else None,
                                     objective=objective, budget=3000, seed=fresh_seed,
                                     progress=update, allow_indirect=allow_indirect,
-                                    pilot_entry=pilot_entry, evolve_team=True, memory=history)
+                                    pilot_entry=pilot_entry, evolve_team=True, package_search=True, memory=history)
                                 try:
                                     st.session_state['builder_memory'] = merge_deck_memory(history, report['records'])
                                 except ValueError as exc:
@@ -591,16 +591,18 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 explanation = describe_loss(report['loss_signal'], report['targeted_trainers'],
                                                             original['screen'], best['screen'] if best else None)
                                 st.session_state[key] = (identity, len(report['history']), report['candidates'],
-                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation, report['historical_seeds'], fresh_seed)
+                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation, report['historical_seeds'], fresh_seed, len(report['packages']))
                             except ValueError as exc:
                                 st.warning(f'Não foi possível comparar as trocas. {exc}')
                             finally:
                                 bar.empty()
                         saved = st.session_state.get(key)
                         if saved and saved[0] == identity:
-                            _, rounds, count, games, wins, best, variants, explanation, retested, tested_seed = saved
+                            _, rounds, count, games, wins, best, variants, explanation, retested, tested_seed, packages = saved
                             st.caption(f'{rounds} gerações · {count} listas · {games} partidas')
                             st.caption(f'Listas com mudanças nos Pokémon sugeridos · {variants}')
+                            if packages:
+                                st.caption(f'Combinações de duas trocas testadas · {packages}')
                             if retested:
                                 st.caption(f'Listas do histórico testadas de novo · {retested}. O placar usa só as partidas novas.')
                             with st.expander('O que aconteceu nas derrotas?'):

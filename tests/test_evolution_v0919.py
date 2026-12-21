@@ -62,6 +62,26 @@ class EvolutionTests(unittest.TestCase):
                 confirm_evolution(opt, candidate, {}, core, core,
                     opponents=rivals, objective='competitive', seed=12)
 
+    def test_package_ranking_combines_complementary_changes(self):
+        from deck_package_search import propose_packages, paired_changes
+        base = {'a': 1, 'b': 1, 'c': 1}
+        def row(cards, outcomes, seed=123):
+            return dict(cards=cards, score=.5, screen=dict(games=4, rivals=[
+                dict(name='rival', round_seed=seed, round_outcomes=outcomes)]))
+        parent = row(base, ['left','left','right','right'])
+        first = row({'x':1,'b':1,'c':1}, ['right','left','left','right'])
+        repeated = row({'a':1,'y':1,'c':1}, ['right','left','left','right'])
+        complementary = row({'a':1,'b':1,'z':1}, ['left','right','right','left'])
+        ranked = propose_packages(parent, [first, repeated, complementary],
+                                  lambda c: True, lambda s: False, limit=3)
+        self.assertIn('z', ranked[0][0])
+        self.assertNotIn('z', ranked[-1][0])
+        self.assertEqual(paired_changes(parent, dict(first, screen=dict(
+            games=4, rivals=first['screen']['rivals']*2))), (set(),set()))
+        blocked = propose_packages(parent, [first, complementary],
+                                   lambda c: 'a' in c, lambda s: False)
+        self.assertEqual(blocked, [])
+
     def test_evolve_team_preserves_pins_and_checks_parent(self):
         get, core, base, opt, rivals = self.setup_data()
         def swap(old, new):
@@ -73,9 +93,14 @@ class EvolutionTests(unittest.TestCase):
         with patch('deck_evolution._compiler', return_value=get):
             report = optimize_deck(candidates, {'focus':2, 'cape':2}, core, core,
                                    opponents=rivals, objective='competitive',
-                                   budget=800, seed=12, evolve_team=True)
+                                   budget=800, seed=12, evolve_team=True, package_search=True)
         self.assertEqual(report['initial_seeds'], 2)
         self.assertGreater(report['team_variants'], 0)
+        self.assertTrue(report['packages'])
+        for package in report['packages']:
+            self.assertGreater(package['games'], 0)
+            self.assertEqual(package['combined']['focus'], 2)
+            self.assertEqual(package['combined']['cape'], 2)
         self.assertEqual(report['finalists'][0]['cards'], base)
         self.assertLessEqual(report['charged_games'], 800)
         for row in report['search_results'] + report['finalists']:
