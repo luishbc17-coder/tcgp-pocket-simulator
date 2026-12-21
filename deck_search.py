@@ -17,6 +17,11 @@ class SearchRunner:
         self.allow_mirror=allow_mirror
         self.paired=paired;self.energy=energy;self.rivals=rivals;self.line=line;self.get=get;self.focus=focus;self.pilot=pilot
         self.workers=max(1,min(2,int(workers),resources()['worker_cap']))
+        # The pinned private factory lives only in this verified process.
+        # Never serialize private model bytes or spawn an uninitialized worker.
+        from champion_runtime import uses_champion
+        if uses_champion(pilot):
+            self.workers=1
         self.state=state if state is not None else {};self.cache=self.state.setdefault('screens',{})
         self.progress=progress;self.pool=[];self.games=0;self.reused=0;self.errors=[];self.started=monotonic();self.seconds=seconds;self.work_done=0
         self.context=dict(rivals=[dict(name=n,deck=[asdict(get(cid)[0]) for cid,q in sorted(c.items()) for _ in range(q)],energy=z) for n,c,z in rivals],line=line,focus=focus,pilot=pilot,paired=paired)

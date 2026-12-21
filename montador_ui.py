@@ -223,6 +223,7 @@ def _show_refinement(result, by_id, *, i, current, draft):
 def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load_payload,
                     go_to, presets, get_preset):
     st.subheader('Montador de deck')
+    pilot_status = st.empty()
     editor = st.container()
     actions = st.container()
     results = st.container()
@@ -239,6 +240,35 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
         from hashlib import sha256
         # Import directly here or reuse the session memory from the training tab.
         with st.expander('Configurar IA',expanded=False):
+            from champion_runtime import (activate as activate_champion,
+                available as champion_available, server_entry, uses_champion,
+                NAME as CHAMPION_NAME, ID as CHAMPION_ID)
+            try:
+                champion = server_entry()
+            except ValueError as exc:
+                champion = None
+                st.warning(str(exc))
+            if champion is None:
+                if (st.session_state.get('champion_session') == CHAMPION_ID
+                        and champion_available()):
+                    from champion_runtime import MARKER
+                    champion = dict(MARKER)
+                else:
+                    private_upload = st.file_uploader('Ativar IA v0.10.2 (pacote privado)',
+                        type=['zip'],key='montador_champion_bundle')
+                    st.caption('Use apenas uma instalação de confiança. O pacote não será publicado nem incluído nos relatórios.')
+                    if st.button('Ativar IA validada',disabled=private_upload is None,
+                                 key='montador_champion_activate'):
+                        try:
+                            with st.spinner('Verificando pacote e preparando a IA…'):
+                                champion = activate_champion(private_upload.getvalue())
+                            st.session_state['champion_session'] = CHAMPION_ID
+                        except (ValueError,OSError,ImportError,KeyError,TypeError) as exc:
+                            st.warning(f'Pacote não ativado: {type(exc).__name__}.')
+            if champion:
+                st.success('v0.10.2 disponível como padrão. A Estratégica original continua selecionável.')
+            else:
+                st.info('Modo de contingência: IA original disponível. Ative o pacote privado para usar a campeã.')
             f=st.file_uploader('Importar memória de IA para o Montador',type=['json','gz'],key='montador_memory_file')
             if st.button('Carregar e preparar pilotagem',disabled=f is None,key='montador_memory_load'):
                 try:st.session_state['action_memory']=read_memory(read_json(f.getvalue()))
@@ -275,6 +305,8 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     if experimental:policies.update(stored[1]['experimental'])
                     st.success('Pilotagens congeladas disponíveis para busca, evolução e confirmação. Sem reajuste da memória.')
                     if not stored[1]['development_enabled']:st.caption('Módulo de desenvolvimento não calibrado; permanece desligado.')
+            if champion:
+                policies={CHAMPION_NAME:champion,**policies}
             policy_key=sha256(json.dumps([(k,describe(v)['id']) for k,v in policies.items()]).encode()).hexdigest()[:12]
             choice=st.selectbox('IA congelada para as partidas completas dos candidatos e adversários',list(policies),key='montador_pilot_'+policy_key)
             from deck_pilot import versus
@@ -282,6 +314,10 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             rival_choice=st.selectbox('Pilotagem dos adversários',list(policies),index=list(policies).index('Estratégica original'),key='montador_rival_policy_'+policy_key) if separate else choice
             pilot_entry=versus(policies[choice],policies[rival_choice]) if separate else policies[choice]
             pilot_meta=describe(pilot_entry)
+            pilot_status.caption('Pilotagem ativa · '+pilot_meta['name']
+                + (' (contingência: pacote v0.10.2 não ativado)' if not champion and choice=='Estratégica original' else ''))
+            if uses_champion(pilot_entry):
+                st.caption('A pilotagem privada roda neste processo, sem enviar pesos a workers.')
             if pilot_meta.get('heads'):st.json(pilot_meta['heads'],expanded=False)
             st.caption('Planejadora experimental: busca limitada de energia, descontos, recuo e cura; usa a Adaptativa como referência. Não é busca exaustiva nem promoção automática.')
             st.caption('Políticas congeladas para cada lado, iguais entre listas comparadas. Aberturas rápidas ainda usam heurísticas; nenhuma promoção automática.')
@@ -399,7 +435,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             from deck_search import SearchPaused
             search_mode=st.radio('Velocidade da busca dos planos',('Rápido','Equilibrado','Completo'),horizontal=True,key='deck_lab_search_mode',disabled=mode!='Planos distintos')
             cap=min(2,resources()['worker_cap'])
-            workers=st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
+            workers=1 if uses_champion(pilot_entry) else st.selectbox('Processos para triagem dos planos',list(range(1,cap+1)),index=cap-1,key='deck_lab_search_workers',disabled=mode!='Planos distintos')
             stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
             st.caption('O modo Rápido compara até 2 finalistas por plano. O Equilibrado compara até 3. O Completo testa toda a seleção inicial.')
     from deck_plans import BUILD_PROFILES
@@ -815,7 +851,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 return f"{names or 'Lista'} · {r['plan']} · {r['wins']}/{r['games']} histórico · {k[:6]}"
             st.caption('Escolha listas antigas ou novas. Todas são simuladas com a mesma política, adversários e sementes por etapa. Resultados históricos não contam como vitórias novas.')
             selected=st.multiselect('Listas a confirmar (2–12)',list(labels),format_func=label_history,default=list(labels)[:min(6,len(labels))],max_selections=12,key='builder_confirm_lists_'+deck_digest(sorted(labels))[:12])
-            common_choice=st.selectbox('Pilotagem dos candidatos',list(policies),index=list(policies).index('Estratégica original'),key='builder_confirm_policy')
+            common_choice=st.selectbox('Pilotagem dos candidatos',list(policies),index=list(policies).index(choice),key='builder_confirm_policy_'+policy_key)
             common_rival=st.selectbox('Pilotagem fixa dos rivais',['Igual à dos candidatos']+list(policies),key='builder_confirm_rival')
             common_pilot=policies[common_choice] if common_rival=='Igual à dos candidatos' else versus(policies[common_choice],policies[common_rival])
             max_games=st.select_slider('Maior etapa: partidas por rival',options=list(STAGES),value=128,key='builder_confirm_max')
@@ -859,7 +895,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 st.caption(report['note']+' A seleção considera primeiro o objetivo estratégico, depois o confronto prioritário e a taxa geral.')
 
         from sequence_ui import render_sequence
-        render_sequence(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
+        render_sequence(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies={k:v for k,v in policies.items() if not uses_champion(v)},by_id=by_id,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
         from synergy_ui import render_synergy
         render_synergy(archive=st.session_state['builder_memory'],draft=draft,energy=energy,focus=analysis_focus,core=core,get_gameplay=get_gameplay,policies=policies,by_id=by_id,presets=presets,priority=priority,screen_rivals=screen_rivals,get_preset=get_preset,objective=objective,workers=workers,stage_seconds=stage_seconds)
         def save_evolution_records(records):

@@ -15,7 +15,7 @@
     "decision_pilot.py": "c382416afdcbf07254597ba2abee90c74d17dbe0d365173e341cd4c5d89bbb7a",
     "deck_identity.py": "9225c09dccc088256cb3f8428676ab78efa9c25086c16840ef459ac33db37d43",
     "development_model.py": "b9372836da0b84b1a8b68774b079625ca67d495f25c106a4384cb5966190e618",
-    "evolution_statistics.py": "c35f5ede15f3e2f8c40f0a885eff8573886dc597048541503c02c3f7f423bb60",
+    "evolution_statistics.py": "9ff5658147f5fb7b53f3a7a820b4e3af3d89a4791badd6513846ebc25d21a53e",
     "gameplay_catalog.py": "5951e3687b6304115cd795196a66c5dafef9b79a32d551b99b5789e8f292ebb9",
     "match_diagnostics.py": "14e8aab07666e72e0194590ce49ea2e30922121507d09c266e9eba8c74e37716",
     "matchup_compatibility.py": "199ce56aa82af2476db3e5599e9d12a87a08f43f3ed1fa3d205e51754e5b74c3",
@@ -69,5 +69,8 @@
     "meta_decks.py": "5573479a40294b68217778a3a5d2096f19c2b12cffc9daf10165c029db88ab3a",
     "planning_agent.py": "27b32154d96313ebcfeb1bd740e4ed205e50e83cdba6d2c89c99d8a213665dab",
     "tactical_agent.py": "3288d220a63f32305d74ff24379c0f3dd3a4bcb38c855530a21dc6bedba035f8"
+  },
+  "pre_pairing": {
+    "evolution_statistics.py": "c35f5ede15f3e2f8c40f0a885eff8573886dc597048541503c02c3f7f423bb60"
   }
 }

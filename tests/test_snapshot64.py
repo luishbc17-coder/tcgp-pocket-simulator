@@ -47,6 +47,17 @@ class SnapshotTests(TestCase):
             s.restore(self.archive,self.dest,self.spec)
         self.assertFalse(self.dest.exists())
 
+    def test_exact_pre_pairing_snapshot_still_valid(self):
+        new=dict(self.spec,sources={'evolution_statistics.py':'new'},
+                 pre_pairing={})
+        old=dict(self.spec,sources={'evolution_statistics.py':'old'})
+        archive=self.root/'old.zip'
+        s.create(archive,self.root,old)
+        with self.assertRaises(ValueError):
+            s.verify(archive,new)
+        new['pre_pairing']={'evolution_statistics.py':'old'}
+        self.assertEqual(len(s.verify(archive,new)),len(s.FILES))
+
     def test_changed_payload(self):
         other = self.root/'other.zip'
         with ZipFile(self.archive) as src, ZipFile(other,'x') as dest:

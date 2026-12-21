@@ -18,13 +18,16 @@ def versus(left,right):
     return {'versus':True,'left':left,'right':right}
 
 def factories(pilot_entry):
+    from champion_runtime import is_champion, factory
+    def one(e):
+        if is_champion(e):
+            return factory
+        return (lambda line:make_agent(line,e)) if e is not None else None
     if pilot_entry and pilot_entry.get('versus'):
-        def one(e):
-            return (lambda line:make_agent(line,e)) if e is not None else None
         return one(pilot_entry['left']),one(pilot_entry['right'])
     if pilot_entry is None:return None
-    def factory(line):return make_agent(line,pilot_entry)
-    return factory,factory
+    f=one(pilot_entry)
+    return f,f
 
 def describe(pilot_entry):
     if pilot_entry and pilot_entry.get('versus'):
@@ -32,6 +35,9 @@ def describe(pilot_entry):
         a,b=describe(pilot_entry['left']),describe(pilot_entry['right'])
         return dict(name=a['name']+' × '+b['name'],id=digest([a['id'],b['id']])[:24],left=a,right=b)
     if pilot_entry is None:return dict(name='Estratégica original',id='strategic')
+    from champion_runtime import is_champion, NAME, ID
+    if is_champion(pilot_entry):
+        return dict(name=NAME,id=ID,private=True)
     gate_ref={}
     if pilot_entry.get('win_proof'):gate_ref={'win_proof_reference':pilot_entry['win_proof']['reference_id']}
     if pilot_entry.get('opening'):gate_ref={'opening_reference':pilot_entry['opening']['reference_id']}

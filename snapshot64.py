@@ -58,6 +58,11 @@ def verify(path, spec):
         if 'previous_engine' in spec:
             previous = {**original, 'battle_engine.py': spec['previous_engine']}
             valid.append(metadata(dict(spec, sources=previous)))
+        # The pairing validation changed only report statistics. Admit exact
+        # historical metadata while still requiring current source verification.
+        if 'pre_pairing' in spec:
+            valid.extend(dict(m, sources={**m['sources'], **spec['pre_pairing']})
+                         for m in list(valid))
         if json.loads(archive.read('snapshot.json')) not in valid:
             raise ValueError('Incompatible snapshot')
         return {name: checked(archive.read(name), spec['inputs'][role])
