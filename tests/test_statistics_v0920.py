@@ -31,6 +31,22 @@ class StatisticsTests(unittest.TestCase):
     def test_different_seeds_and_legacy_are_not_paired(self):
         a=screen(['left']*50+['right']*50); b=screen(['left']*50+['right']*50,seed=101)
         self.assertFalse(compare(a,b)['paired']); del b['rivals'][0]['round_outcomes']; self.assertFalse(compare(a,b)['paired'])
+    def test_pairing_rejects_offset_and_opponent_mismatch(self):
+        a=screen(['left','right']*10); b=screen(['right','left']*10)
+        a['rivals'][0]['round_offset']=0
+        b['rivals'][0]['round_offset']=100
+        self.assertFalse(compare(a,b)['paired'])
+        b['rivals'][0]['round_offset']=0
+        for x,label in ((a,'candidate'),(b,'reference')):
+            x['rivals'][0].update(deck_signatures={'left':label,'right':'fixed'},
+                                  policy_ids=[label,'fixed_pilot'])
+        self.assertTrue(compare(a,b)['paired'])
+        b['rivals'][0]['policy_ids'][1]='other'
+        with self.assertRaises(ValueError): compare(a,b)
+        b['rivals'][0]['policy_ids'][1]='fixed_pilot'
+        b['rivals'][0]['deck_signatures']['right']='other'
+        with self.assertRaises(ValueError): compare(a,b)
+
     def test_observer_immediate_heal_and_mobility(self):
         a=[replace(c,retreat=2) if c.kind=='pokemon' else c for c in deck('a')]
         leaf=Card('leaf','Leaf','supporter',effect='leaf'); potion=Card('potion','Potion','item',effect='potion')

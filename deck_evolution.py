@@ -72,7 +72,8 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         if not ready or (ready==base and set(other)==set(zone)) or any(r[1]==ready and set(r[2])==set(other) for r in rivals):
             excluded.append(name); continue
         if len(rivals)<3: rivals.append((name,ready,other))
-    if not rivals: raise ValueError('Selecione adversários suportados e diferentes da lista original.')
+    if not rivals or len({r[0] for r in rivals}) != len(rivals):
+        raise ValueError('Selecione adversários suportados, distintos e com nomes únicos.')
     k=len(rivals); rng=random.Random(seed); search_seed=seed+40_000_000; intermediate_seed=seed+60_000_000; validation_seed=seed+80_000_000
     # 4 independent holdout screens, each at most 1000 games/rival (batch limit).
     final_n=min(1000, max(4,round(budget*.46/(8*k))*2))
@@ -398,7 +399,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         r['comparison']=compare(r['screen'],original['screen'],comparisons=3)
         r['priority_comparison']=compare(r['screen'],original['screen'],rival=priority,comparisons=3) if priority in [x[0] for x in rivals] else None
         # A positive point estimate is not a confirmed improvement. No holdout feedback.
-        r['approved']=r is not original and r['eligible'] and r['delta']>=.02 and r['comparison']['lower']>0 and (not priority or r['priority_delta']>=-.02)
+        r['approved']=r is not original and r['eligible'] and r['delta']>=.02 and r['comparison']['paired'] and r['comparison']['lower']>0 and (not priority or r['priority_delta']>=-.02)
         r['status']='reference' if r is original else 'approved' if r['approved'] else 'ineligible' if not r['eligible'] else 'promising_unconfirmed' if r['delta']>0 else 'not_improved'
         r['added']=dict(Counter(r['cards'])-Counter(base)); r['removed']=dict(Counter(base)-Counter(r['cards']))
         if r['approved']: approved.append(r)

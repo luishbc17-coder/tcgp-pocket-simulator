@@ -144,6 +144,12 @@ def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,ex
     def matched(r):
         return [x for x in r['rivals'] if x['name'] in targets]
 
+    def relevance(r):
+        names = {x['name'] for x in matched(r)}
+        # Rate estimates from unrelated opponents are exploration only.
+        return (priority in names if priority else bool(names), len(names),
+                r['policy'] == policy)
+
     def evidence_rank(r):
         """Choose evidence by relevance and reliability, never by its win rate."""
         names = {x['name'] for x in matched(r)}
@@ -177,7 +183,9 @@ def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,ex
     if not legal:return []
     # Only a selected representative is eligible for the historical champion slot.
     # A later unfavorable confirmation supersedes earlier lucky triage.
-    champions = [r for r in legal.values() if r['selected']] or list(legal.values())
+    best_context = max(relevance(r) for r in legal.values())
+    relevant = [r for r in legal.values() if relevance(r) == best_context]
+    champions = [r for r in relevant if r['selected']] or relevant
     champion=max(champions,key=lambda r:(context_score(r),r['games'],key(r['cards'])))
     chosen=[champion];legal.pop(key(champion['cards']))
     anchors=[dict(k) for k in excluded]+[champion['cards']]
@@ -189,7 +197,7 @@ def contextual_seeds(memory,fixed,energy,focus,*,rivals,priority,policy,seeds,ex
         def rank(item):
             k,r=item
             diversity=min(dist(r['cards'],a) for a in anchors)
-            return (context_score(r)+.015*min(4,diversity),r['games'],k)
+            return (relevance(r),context_score(r)+.015*min(4,diversity),r['games'],k)
         k,r=max(legal.items(),key=rank)
         chosen.append(r);anchors.append(r['cards']);legal.pop(k)
     return chosen

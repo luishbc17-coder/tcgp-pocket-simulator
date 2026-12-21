@@ -34,6 +34,14 @@ class ContextualSeedsTests(unittest.TestCase):
         result=select(rows,limit=2)
         self.assertEqual([r['cards'] for r in result],[cards('champ'),cards('relevant')])
 
+    def test_unrelated_champion_is_exploration_only(self):
+        rows=[row('unrelated',rival='Other',selected=True,wins=100),
+              row('relevant',wins=50),
+              row('other_relevant',wins=48)]
+        result=select(rows,limit=3)
+        self.assertEqual([r['cards'] for r in result],
+                         [cards('relevant'),cards('other_relevant'),cards('unrelated')])
+
     def test_pilot_and_deduplicated_legal_limit(self):
         rows=[row('champ',selected=True),row('old',policy='old'),
               row('matching'),row('matching',seed=2400000),
