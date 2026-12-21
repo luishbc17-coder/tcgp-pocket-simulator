@@ -538,7 +538,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
                     if mode == 'Planos distintos' and screen:
                         key = f'quick_evolution_{i}'
-                        identity = ('teams-v1', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
+                        identity = ('loss-v1', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
                         if st.button('Evoluir esta opção', key=key+'_start',
                                      help='Testa Pokémon e Treinadores em até 3.000 partidas. Mantém suas cartas e as energias escolhidas.'):
                             from deck_evolution import optimize_deck
@@ -561,17 +561,22 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 best = max(others, key=lambda x: (x['approved'], x['eligible'], x['delta']), default=None)
                                 if report['recommended']:
                                     best = next(x for x in others if x['cards'] == report['preferred_cards'])
+                                from loss_guidance import describe as describe_loss
+                                explanation = describe_loss(report['loss_signal'], report['targeted_trainers'],
+                                                            original['screen'], best['screen'] if best else None)
                                 st.session_state[key] = (identity, len(report['history']), report['candidates'],
-                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'])
+                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation)
                             except ValueError as exc:
                                 st.warning(f'Não foi possível comparar as trocas. {exc}')
                             finally:
                                 bar.empty()
                         saved = st.session_state.get(key)
                         if saved and saved[0] == identity:
-                            _, rounds, count, games, wins, best, variants = saved
+                            _, rounds, count, games, wins, best, variants, explanation = saved
                             st.caption(f'{rounds} gerações · {count} listas · {games} partidas')
                             st.caption(f'Listas com mudanças nos Pokémon sugeridos · {variants}')
+                            with st.expander('O que aconteceu nas derrotas?'):
+                                st.write(explanation)
                             if best:
                                 def describe_changes(changes):
                                     return ', '.join(f'{n}× {by_id.get(cid, {}).get("name", cid)}' for cid, n in changes.items())

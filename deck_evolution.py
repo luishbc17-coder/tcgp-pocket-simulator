@@ -221,9 +221,12 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
         c=Counter(cards); c.subtract(outgoing); c.update(incoming)
         result={cid:n for cid,n in c.items() if n>0}
         return (result,method) if valid(result) else None
+    import loss_guidance
+    issue = None
+    targeted = []
     local_queues={}
-    def local_swap(parent):
-        cards=parent['cards']; sig=signature(cards)
+    def local_swap(parent, target=False):
+        cards=parent['cards']; sig=(signature(cards), target)
         if sig not in local_queues:
             usage,pool,probs=context(parent)
             # Low observed usage is a test priority, not a deletion rule.
@@ -241,12 +244,22 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             for c,w in incoming:
                 if c.kind!='pokemon' and c.id not in choices and c.id not in outgoing: choices.append(c.id)
                 if len(choices)>=12: break
-            local_queues[sig]=[(old,new) for new in choices for old in outgoing if old!=new]
+            if target:
+                choices = loss_guidance.targeted_choices(issue, [
+                    (c, profile(c,zone,mons,focused)['roles']) for c,w in incoming
+                    if c.kind != 'pokemon' and c.name not in targeted])
+                local_queues[sig] = [(old,new) for old in outgoing for new in choices
+                                     if get(old)[0].name != get(new)[0].name]
+            else:
+                local_queues[sig]=[(old,new) for new in choices for old in outgoing if old!=new]
         queue=local_queues[sig]
         while queue:
             old,new=queue.pop(0); c=Counter(cards); c[old]-=1; c[new]+=1
+            if target and get(new)[0].name in targeted:
+                continue
             proposal={cid:n for cid,n in c.items() if n>0}
-            if valid(proposal) and ('search',signature(proposal)) not in cache: return proposal,'controlled_swap'
+            if valid(proposal) and ('search',signature(proposal)) not in cache:
+                return proposal, ('loss_swap' if target else 'controlled_swap')
         return None
     def learn(row,parent):
         method=row['method']; effect=compare(row['screen'],parent['screen'])
@@ -260,6 +273,8 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     base_row=evaluate(base,'search',0)
     if base_row is None: raise ValueError('Não foi possível simular a referência.')
     base_row['comparison_to_original']=compare(base_row['screen'],base_row['screen'])
+    if evolve_team:
+        issue = loss_guidance.signal(base_row['screen'], priority)
     archive.append(base_row)
     for opt in options[1:]:
         c=_shape(opt['cards'])
@@ -312,7 +327,8 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                 proposal=(bundle[0],'measured_package')
             elif new<6:
                 p=base_row if gen==1 else parents[new%min(3,len(parents))]
-                proposal=local_swap(p)
+                proposal = local_swap(p, target=True) if issue and gen == 1 and new < 3 else None
+                if not proposal: proposal=local_swap(p)
                 if not proposal: proposal=mutation(p,q)
             else: proposal=mutation(p,q)
             if not proposal: continue
@@ -320,6 +336,9 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
             if ('search',signature(cards)) in cache: continue
             r=evaluate(cards,'search',gen,[signature(p['cards']),signature(q['cards'])] if method=='crossover' else [signature(p['cards'])],method)
             if r:
+                if method == 'loss_swap':
+                    incoming = next(iter(Counter(cards) - Counter(p['cards'])))
+                    targeted.append(get(incoming)[0].name)
                 archive.append(r); new+=1; learn(r,p)
                 if bundle:
                     _,a,b=bundle
@@ -398,6 +417,7 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                 charged_games=charged,completed_games=completed,failed_screens=failures,search_seed=search_seed,
                 validation_seed=validation_seed,intermediate_seed=intermediate_seed,search_games_per_rival=search_n,validation_games_per_rival=final_n,
                 intermediate_games_per_rival=inter_n,intermediate_results=[{k:v for k,v in r.items() if k!='screen'} for r in intermediate],
+                loss_signal=issue, targeted_trainers=targeted,
                 team_variants=sum(team(r['cards']) != original_team for r in archive) if evolve_team else 0,
                 candidates=len(archive),initial_seeds=sum(r['generation']==0 for r in archive),history=history,finalists=final,preferred_cards=chosen['cards'],recommended=chosen is not original,
                 failure_log=failure_log,partial_games_in_failed_screens=sum(e.get('completed',0)+e.get('completed_previous',0) for f in failure_log for e in f['details']),interventions=interventions,learning={'cards':{cid:d for cid,d in learning.items() if d['tests']},'methods':{m:d for m,d in method_learning.items() if d['tests']}},
