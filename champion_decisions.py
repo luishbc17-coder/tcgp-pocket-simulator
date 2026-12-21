@@ -41,7 +41,7 @@ def _attack(a):
 
 
 def audit_match(left, right, zl, zr, line, seed, offset, *,
-                factory=None, policy_id=None):
+                factory=None, policy_id=None, families=FAMILIES, energy_features=None):
     """Audit actual ordinary attachments, retreats and final attack selections.
 
     Special actions outside these hooks are not covered. The RNG used to
@@ -51,6 +51,8 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
         factory, policy_id = champion.factory, champion.ID
     elif not policy_id:
         raise ValueError('Explicit test/reference policy identity required')
+    if not families or len(set(families)) != len(families) or any(k not in FAMILIES for k in families):
+        raise ValueError('Invalid decision families')
     base = type(factory(line))
     selected = {}
     counts = Counter()
@@ -63,7 +65,7 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
         class Probe(base):
             def _observe(self, b, kind, chosen, choices, features):
                 nonlocal reached
-                if branch is not None and kind != branch:
+                if kind not in families or reached or (branch is not None and kind != branch):
                     return chosen
                 # All candidates are distinct by identity and stable board order.
                 index = next((i for i, x in enumerate(choices) if x is chosen), None)
@@ -92,7 +94,7 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
             def _coordinate_action(self, b, kind, proposed):
                 chosen = super()._coordinate_action(b, kind, proposed)
                 p = b.players[b.current]
-                if kind not in ('energy', 'retreat') or not p.active or b.finished:
+                if kind not in families or kind not in ('energy', 'retreat') or not p.active or b.finished:
                     return chosen
                 if kind == 'energy':
                     if chosen is None:
@@ -104,12 +106,13 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
                     # can override a stay decision. Do not label that as stay.
                     if proposed is not None:
                         options.insert(0, None)
-                return self._observe(b, kind, chosen, options,
-                                     [_target(p, m) for m in options])
+                features = (energy_features(self, b, p, options)
+                            if kind == 'energy' and energy_features else [_target(p, m) for m in options])
+                return self._observe(b, kind, chosen, options, features)
 
             def _execute_selected(self, b, chosen):
                 p, foe = b.players[b.current], b.players[1-b.current]
-                if not p.active or not foe.active or b.finished:
+                if 'attack' not in families or not p.active or not foe.active or b.finished:
                     return super()._execute_selected(b, chosen)
                 options = [a for a in b.available_attacks(p.active, p.all_in_play())
                            if b.can_pay_energy(p.active, a, foe.active,
@@ -150,7 +153,7 @@ def audit_match(left, right, zl, zr, line, seed, offset, *,
             raise ValueError('Instrumentation changed original match trace')
     outcome = ref['round_outcomes'][0]
     branches = []
-    for kind in FAMILIES:
+    for kind in families:
         if kind not in selected:
             continue
         candidate = play(kind, instrument=True)['round_outcomes'][0]
