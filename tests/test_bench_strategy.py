@@ -55,3 +55,27 @@ class BenchTests(TestCase):
                 self.assertTrue(rows)
                 for row in rows:
                     self.assertTrue(all(row['cards'].get(k,0)>=n for k,n in near.items()))
+
+    def test_discovery_does_not_read_recipes_or_saved_lists(self):
+        from deck_plans import distinct_core
+        core = [dict(id=c.id, name=c.name) for c in self.catalog.values()]
+        with patch('deck_plans._compiler', return_value=self.get), \
+             patch('deck_memory.proposals', side_effect=AssertionError), \
+             patch('deck_plans._water_seeds', side_effect=AssertionError), \
+             patch('deck_lab._compatible_reference', side_effect=AssertionError):
+            rows = role_plan_options(self.fixed, self.zone, core, core, trials=64, seed=42,
+                                     discover=True, deck_memory={'records':[{}]})
+        self.assertTrue(rows)
+        self.assertTrue(all(o['cards']['opener'] == 2 for o in rows))
+        self.assertTrue(all('heavy' in o['cards'] and 'base' in o['cards'] for o in rows))
+        for i, row in enumerate(rows):
+            for earlier in rows[:i]:
+                self.assertTrue(distinct_core(row['cards'], earlier['cards'], self.get))
+
+    def test_different_trainers_or_art_do_not_make_an_alternative(self):
+        from deck_plans import distinct_core
+        self.catalog['alt'] = replace(self.catalog['heavy'], id='alt')
+        start = dict(opener=2,heavy=2,potion=2)
+        self.assertFalse(distinct_core(start,dict(opener=2,alt=2,leaf=2),self.get))
+        self.assertFalse(distinct_core(start,dict(opener=2,base=2,potion=2),self.get))
+        self.assertTrue(distinct_core(start,dict(opener=2,base=2,leaf=2),self.get))

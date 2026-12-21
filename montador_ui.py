@@ -12,7 +12,7 @@ from deck_objectives import OBJECTIVES, energy_review, focus_summary, objective_
 from evolution_ui import render_evolution
 from pilot_benchmark_ui import render_pilot_benchmark
 from pilot_ablation_ui import render_pilot_ablation
-from deck_plans import PLAN_NAMES, role_plan_options
+from deck_plans import role_plan_options
 from deck_refinement import LABELS as REFINEMENT_LABELS, refine_option
 from matchup_compatibility import inspect_deck
 from meta_gauntlet import run_meta_gauntlet
@@ -297,9 +297,8 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                     st.success('Experiências incorporadas sem duplicar registros iguais.')
                 except (ValueError,TypeError,KeyError,AttributeError) as exc:st.error(f'Memória não incorporada: {exc}')
             builder_memory=st.session_state['builder_memory']
-            st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. Resultados históricos propõem listas, não substituem simulações novas.")
+            st.caption(f"{len(builder_memory['records'])} registros · {len({deck_digest([r['cards'],r['energy_types']]) for r in builder_memory['records']})} listas distintas. A busca cria novas combinações a partir das cartas.")
             st.download_button('Exportar memória do Montador',json.dumps(builder_memory,ensure_ascii=False),'memoria_montador_v09243.json','application/json',key='builder_memory_download',on_click='ignore')
-            use_history=st.checkbox('Reaproveitar candidatos históricos compatíveis',value=True,key='builder_use_history')
             st.caption('A memória de construção é separada da memória de pilotagem. Exporte o JSON para conservar a experiência após reboot.')
     st.session_state.setdefault(DRAFT, dict(active_payload['cards']))
     st.session_state.setdefault('deck_lab_name', active_payload['name'] or 'Meu rascunho')
@@ -407,7 +406,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
             st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
     current={'name':name or 'Meu rascunho','cards':dict(draft),'energy_types':list(energy)}
-    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,use_history,'bench-v1')
+    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,'discovery-v1')
     from deck_checkpoint import export_checkpoint,restore_checkpoint
     with tools:
         with st.expander('Checkpoint portátil da busca',expanded=False):
@@ -423,6 +422,8 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 st.caption('Adicione um Pokémon para começar.')
             elif not energy:
                 st.caption('Escolha a energia do deck para continuar.')
+            if mode == 'Planos distintos' and not missing:
+                st.caption('A IA testa combinações das suas cartas e busca uma opção competitiva e até duas alternativas com Pokémon diferentes.')
             do_options = st.button(
                 'Continuar busca' if paused and mode == 'Planos distintos' else 'Completar deck',
                 key='deck_lab_suggest', type='primary', width='stretch',
@@ -460,7 +461,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 draft,energy,core,gameplay,trials=int(trials),seed=seed,focus_ids=analysis_focus))
                         if mode=='Planos distintos':
                             picked=tuple(dict.fromkeys(([priority] if priority else [])+screen_rivals))[:3]
-                            search_spec=(spec,deck_digest([core,gameplay,[get_preset(slug) for slug in picked],builder_memory if use_history else {}]))
+                            search_spec=(spec,deck_digest([core,gameplay,[get_preset(slug) for slug in picked]]))
                             cache=st.session_state.get('deck_lab_search_cache')
                             if resume_search:
                                 restored=restore_checkpoint(resume_file.getvalue(),'plans',search_spec)
@@ -480,14 +481,14 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 screen_opponents=tuple(get_preset(slug) for slug in picked),
                                 priority=presets[priority]['name'] if priority else None,
                                 trials=int(trials),seed=seed,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry,
-                                search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,deck_memory=builder_memory if use_history else None)
+                                search_mode=search_mode,workers=workers,search_state=cache[1],progress=progress,publish=publish,seconds=stage_seconds or None,discover=True)
                             rows=[r for option in options for r in from_diagnostic(option)]
                             st.session_state['builder_memory']=merge_deck_memory(builder_memory,rows)
                             bar.progress(1.,text='Busca concluída · experiências incorporadas')
                             st.session_state.pop('deck_lab_search_paused',None)
                         else:
                             options=completion_options(draft,energy,core,gameplay,
-                                candidate_decks=tuple(get_preset(slug) for slug in presets),
+                                candidate_decks=(),
                                 screen_opponents=tuple(get_preset(slug) for slug in screen_rivals),
                                 trials=int(trials),seed=seed,limit=3,focus_ids=effective_focus,objective=objective,allow_indirect=allow_indirect,pilot_entry=pilot_entry)
                         st.session_state['deck_lab_options']=(spec,options)
@@ -521,12 +522,12 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                 st.warning('Nenhuma opção compatível preservou todas as escolhas. '
                            'Revise cartas bloqueadas, Pokémon Básicos e tipos de Energia.')
             if mode=='Planos distintos' and options_state[1] and st.session_state.get('deck_lab_search_paused')!=spec:
-                offered={o.get('plan_key') for o in options_state[1]}
-                missing=[label for k,label in PLAN_NAMES.items() if k not in offered]
-                if missing:
-                    st.info('Sem proposta que demonstrasse o plano no teste de abertura: '+', '.join(missing)+'.')
+                if options_state[1][0].get('screen'):
+                    st.caption('A competitiva teve mais vitórias entre as sugestões. Cada alternativa muda pelo menos um Pokémon e três cartas.')
+                if len(options_state[1]) < 3:
+                    st.caption('A busca não encontrou três planos distintos que passassem nos testes.')
             for i, option in enumerate(options_state[1],1):
-                with st.expander(f'Opção {i}: {option["name"]}', expanded=False):
+                with st.expander(option['name'], expanded=False):
                     st.write(option['rationale'])
                     st.dataframe([{'Adicionar':by_id.get(cid,{}).get('name',cid),'ID':cid.upper(),'Cópias':q}
                                   for cid,q in option['added'].items()], width='stretch',hide_index=True)

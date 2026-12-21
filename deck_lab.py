@@ -710,7 +710,7 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
         if sig not in candidates:
             candidates[sig] = (cards,name,origin,reference)
     if donors:
-        for cards, role in bench.templates(fixed, energy, get, donors):
+        for cards, role in bench.partners(fixed, energy, get, donors, species, line, basics, trainers, _COMMON):
             add(cards, 'Ataque preparado no Banco', bench.reason(donors, role, get).rstrip('.'))
     refs = []
     for rec in _recipes(candidate_decks):

@@ -45,31 +45,49 @@ def valid(cards, fixed, energy, get, source_ids):
     return True
 
 
-def templates(fixed, energy, get, source_ids):
-    """Retain the reference's entire evolution line and the user's fixed cards."""
-    from meta_decks import DECKS
-    from deck_lab import _compatible_reference
-    for slug, deck in DECKS.items():
-        if not slug.startswith('c2_') or not any(s in deck['cards'] for s in source_ids):
-            continue
-        cards = _compatible_reference(deck, get, energy)
-        if not cards:
-            continue
-        cards = dict(cards)
-        for cid, n in fixed.items():
-            cards[cid] = max(n, cards.get(cid, 0))
-        while sum(cards.values()) > 20:
-            flex = [k for k in cards if cards[k] > fixed.get(k, 0)
-                    and get(k)[0].kind != 'pokemon'
-                    and get(k)[0].effect not in ('rare_candy', 'research', 'pokeball')]
-            if not flex:
-                break
-            drop = max(flex, key=lambda k: (cards[k], k))
-            cards[drop] -= 1
-            if not cards[drop]:
-                del cards[drop]
-        if sum(cards.values()) == 20 and valid(cards, fixed, energy, get, source_ids):
-            yield cards, receivers(cards, energy, get, source_ids)
+def partners(fixed, energy, get, source_ids, species, line, basics, trainers, weights):
+    """Enumerate compatible attackers and construct their evolution lines from cards."""
+    from deck_lab import _fill
+    pool = [c for c in trainers if c.effect not in ('misty','pokemon_communication')]
+    pinned = receivers(fixed, energy, get, source_ids)
+    if pinned:
+        cards = _fill(fixed, energy, get, species, line, basics, pool, weights, 0)
+        if cards:
+            yield cards, pinned
+    ids = [cid for prints in species.values() for cid in prints]
+    choices = receivers(ids, energy, get, source_ids)
+    # Interleave Basic, Stage 1 and Stage 2. Alternate artwork is not a new plan.
+    buckets = [[], [], []]
+    for cid in choices:
+        card = get(cid)[0]
+        if card.stage in (0, 1, 2):
+            buckets[card.stage].append(cid)
+    for bucket in buckets:
+        bucket.sort(key=lambda cid: (-get(cid)[0].hp, cid))
+    seen = set()
+    for i in range(max(map(len, buckets))):
+        for bucket in buckets:
+            if i >= len(bucket):
+                continue
+            cid = bucket[i]
+            c = get(cid)[0]
+            if c.name in seen or cid in fixed:
+                continue
+            pins = dict(fixed)
+            pins[cid] = min(2, 20 - sum(fixed.values()))
+            forms = [pins]
+            if c.stage == 2:
+                candy = next((t for t in pool if t.effect == 'rare_candy'), None)
+                if candy and sum(pins.values()) <= 16:
+                    forms.insert(0, {**pins, candy.id: 2})
+            for form in forms:
+                cards = _fill(form, energy, get, species, line, basics, pool, weights, 0)
+                if cards and valid(cards, fixed, energy, get, source_ids):
+                    seen.add(c.name)
+                    yield cards, receivers(cards, energy, get, source_ids)
+                    break
+            if len(seen) >= 18:
+                return
 
 
 def reason(source_ids, role, get):

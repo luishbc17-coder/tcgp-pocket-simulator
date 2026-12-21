@@ -184,9 +184,25 @@ def _water_seeds(fixed, key, get, energy, focus):
                 yield draft,role
 
 
+def distinct_core(left, right, get):
+    """Require a different Pokémon and at least three changed slots, ignoring artwork."""
+    from collections import Counter
+    def profile_of(cards):
+        counts, pokemon = Counter(), set()
+        for cid, n in cards.items():
+            card = get(cid)[0]
+            counts[card.name] += n
+            if card.kind == 'pokemon':
+                pokemon.add(card.name)
+        return counts, pokemon
+    a, first = profile_of(left)
+    b, second = profile_of(right)
+    return first != second and sum((a - b).values()) >= 3
+
+
 def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=(),
                       priority=None,trials=256,seed=42,focus_ids=None,objective="protagonist",allow_indirect=False,pilot_entry=None,
-                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None,deck_memory=None):
+                      search_mode="Completo",workers=1,search_state=None,progress=None,publish=None,seconds=None,deck_memory=None,discover=False):
     """Return at most one measured candidate per plan, never substitute a decoy."""
     from deck_search import MODES,SearchRunner,joint_packages
     opening_sample,first_games,finalists_n,final_games=MODES[search_mode]
@@ -239,7 +255,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
         'energy': {**common,'research':12,'pokeball':12,'rare_candy':12,'misty':11,'electric_generator':10},
     }
     donors = bench.sources(fixed, energy, get)
-    partners = list(bench.templates(fixed, energy, get, donors)) if donors else []
+
     used_roles = set()
     reserved=set()
     options=[]
@@ -260,28 +276,18 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
         for key,title in PLAN_NAMES.items():
             if progress:progress(title+" · aberturas",0,1,runner.games,runner.reused)
             raw_candidates=[]
-            themed=[] if donors else list(_water_seeds(fixed,key,get,energy,focus))
+            themed=[] if donors or discover else list(_water_seeds(fixed,key,get,energy,focus))
             raw_candidates.extend(themed)
             support = []
             if donors:
-                raw_candidates = list(partners)
-                # Search beyond known lists, keeping both copies of a compatible attacker.
-                choices = bench.receivers([c.id for c in basics], energy, get, donors)
-                pool = [c for c in trainers if c.effect not in ('misty','pokemon_communication')]
-                if bench.receivers(fixed, energy, get, donors):
-                    completed = _fill(fixed, energy, get, species, line, basics, pool, weights[key], 0)
-                    if completed:
-                        raw_candidates.append((completed, ()))
-                for cid in choices[:8]:
-                    pins = dict(fixed)
-                    pins[cid] = min(2, 20 - sum(fixed.values()) + fixed.get(cid, 0))
-                    cards = _fill(pins, energy, get, species, line, basics, pool, weights[key], 0)
-                    if cards:
-                        raw_candidates.append((cards, (cid,)))
+                raw_candidates = list(bench.partners(fixed, energy, get, donors, species,
+                                                      line, basics, trainers, weights[key]))
             elif key=='consistency':
                 support=[({},())]
             elif key=='tempo':
                 alts=[c for c in basics if c.name.casefold() not in linked and _ready_hit(c,energy)>=25]
+                if discover:
+                    alts = [c for c in alts if _ready_hit(c,energy)>=60 or c.ability]
                 support=[({c.id:1},(c.id,)) for c in alts[:12]]
             else:
                 gifts=[c for c in known if c.kind=='pokemon' and c.name.casefold() not in linked
@@ -296,6 +302,13 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                         if not any(c.id in p for p,_ in support): support.append(({c.id:2},(c.id,)))
                 intrinsic=tuple(c.id for c in focused if 'energy_self' in profile(c,energy,focused,focused)['roles'])
                 if intrinsic: support.append(({},intrinsic))
+            if discover and not donors and key=='tempo':
+                # Include evolved attackers rather than limiting the pool to Basics.
+                evolved = [c for c in known if c.kind=='pokemon' and c.stage==1
+                           and c.name.casefold() not in linked and _ready_hit(c,energy)>=60]
+                evolved.sort(key=lambda c:(-_ready_hit(c,energy),-c.hp,c.id))
+                for c in list({c.name:c for c in evolved}.values())[:8]:
+                    support.append(({c.id:2},(c.id,)))
             for package,role in support:
                 pins=_forced(fixed,package,get,energy)
                 if pins is None:
@@ -317,7 +330,8 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             from deck_memory import proposals
             from deck_pilot import describe
             history_sigs=set()
-            for rec in proposals(deck_memory or {},fixed,energy,focus,key,priority,policy=describe(pilot_entry)['id']):
+            imported = () if discover else proposals(deck_memory or {},fixed,energy,focus,key,priority,policy=describe(pilot_entry)['id'])
+            for rec in imported:
                 cards=rec['cards']
                 if not all(get(cid)[0] for cid in cards) or not _structure(cards,energy,get,line,fixed):continue
                 role=tuple(rec['role'])
@@ -335,7 +349,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                     if not bench.valid(cards, fixed, energy, get, donors):
                         continue
                     role = bench.receivers(cards, energy, get, donors)
-                    if role in used_roles:
+                    if not discover and role in used_roles:
                         continue
                 signatures.add(sig)
                 e=evidence_for(cards,role,key,min(trials,opening_sample))
@@ -346,6 +360,8 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 if (key=='tempo' and e['damage3']<.08) or (key=='energy' and e['extra3']<.08):
                     continue
                 ranked.append((_role_score(key,e),sig,cards,role,e))
+            if discover:
+                ranked = [r for r in ranked if all(distinct_core(r[2], o['cards'], get) for o in options)]
             ranked.sort(key=lambda r:(-r[0],r[1]))
             # Keep different attackers/energizers in the shortlist where possible.
             shortlist=[]
@@ -389,6 +405,8 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             shortlist=historical+[r for r in shortlist if r not in historical]
             shortlist=shortlist[:_MATCHUP_SHORTLIST]
             def rank_screen(score,screen):
+                if discover and screen:
+                    return screen['rate']
                 if screen and objective=='competitive':
                     row=next((r for r in screen['rivals'] if r['name']==priority),None)
                     return .6*row['wins']/row['played']+.4*screen['rate'] if row else screen['rate']
@@ -415,6 +433,9 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             if donors:
                 finals = [r for r in finals if (not rivals or r[6]) and
                           evidence_for(r[4],r[5],key,trials)['extra3'] >= .08]
+            if discover:
+                finals = [row for row in finals if (not rivals or row[6]) and
+                          all(distinct_core(row[4], o['cards'], get) for o in options)]
             if not finals:
                 continue
             _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(objective_eligible(objective,row[6],focus),row[0],row[1],row[2]))
@@ -454,5 +475,13 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                                 screen=screen,roles=_describe_additions(cards,added,focus,get),rationale=rationale,
                                 plan_key=key,plan_evidence=evidence,plan_cards=list(role),objective=objective,focus_summary=focus_summary(screen),
                                 search=dict(context=runner.namespace,historical_candidates=len(historical),selected_historical=sig in history_sigs,mode=search_mode,workers=runner.workers,opening_candidates=len(ranked),shortlisted=len(shortlist),joint_packages=len(package_sigs),selected_joint_package=sig in package_sigs,trace=trace,completed_games_this_run=runner.games,cached_screens=runner.reused,errors=list(runner.errors))))
-            if publish:publish(list(options))
+            if publish and not discover:publish(list(options))
+    if discover:
+        options.sort(key=lambda o: (o['screen'] or {}).get('rate',0),reverse=True)
+        for i, option in enumerate(options):
+            role = option['plan_cards']
+            names = ', '.join(dict.fromkeys(get(k)[0].name for k in role if get(k)[0].kind=='pokemon'))
+            label = ('Competitiva' if option['screen'] else 'Sugestão') if not i else f'Alternativa {i}'
+            option['name'] = label + ' · ' + (names or PLAN_NAMES[option['plan_key']])
+        if publish:publish(list(options))
     return options
