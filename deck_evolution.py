@@ -48,7 +48,8 @@ def pareto(rows, objective):
     return [r for r,v in zip(rows,vectors) if v in front]
 
 def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
-                  objective='protagonist', budget=5000, seed=42, progress=None, allow_indirect=False, pilot_entry=None, package_search=False, memory=None):
+                  objective='protagonist', budget=5000, seed=42, progress=None, allow_indirect=False, pilot_entry=None, package_search=False, memory=None,
+                  preserve_team=False):
     if objective not in OBJECTIVES or type(budget) is not int or not 100 <= budget <= 100000:
         raise ValueError('Objetivo ou orçamento inválido.')
     if type(seed) is not int or not 0<=seed<2**63: raise ValueError('Semente inválida.')
@@ -84,9 +85,18 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
     search_cap-=inter_count*inter_n*k
     charged=0; completed=0; failures=0; cache={}; archive=[]; history=[]; final=[]
     failure_log=[]; interventions=[]; packages=[]; neighbors=defaultdict(list); learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0}); method_learning=defaultdict(lambda: {"tests":0,"sum_delta":0.,"positive":0})
+    if preserve_team:
+        import bench_strategy
+        donors = bench_strategy.sources(fixed, zone, get)
+        def team(cards):
+            return {cid: n for cid, n in cards.items() if get(cid)[0].kind == 'pokemon'}
+        original_team = team(base)
+
     def valid(c):
         return (sum(c.values())==20 and all(0<n<=2 and get(cid)[0] for cid,n in c.items())
                 and not any(c==r[1] and set(zone)==set(r[2]) for r in rivals)
+                and (not preserve_team or (team(c) == original_team
+                     and bench_strategy.valid(c, fixed, zone, get, donors)))
                 and _structure(c,zone,get,line,fixed))
     def evaluate(cards,phase,gen,parents=(),method='seed'):
         nonlocal charged,completed,failures

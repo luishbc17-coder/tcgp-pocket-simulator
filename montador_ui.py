@@ -536,6 +536,56 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.warning('Alternativa exploratória: não demonstrou atender ao objetivo estratégico selecionado nesta triagem.')
                     if screen:
                         st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
+                    if mode == 'Planos distintos' and screen:
+                        key = f'quick_evolution_{i}'
+                        identity = (spec, tuple(sorted(option['cards'].items())))
+                        if st.button('Evoluir esta opção', key=key+'_start',
+                                     help='Testa trocas de Treinadores em até 3.000 partidas. Mantém seus Pokémon, energias e cartas escolhidas.'):
+                            from deck_evolution import optimize_deck
+                            rivals = list(dict.fromkeys(([priority] if priority else []) + screen_rivals))[:3]
+                            bar = st.progress(0, text='Preparando as trocas…')
+                            def update(done, total, generation, phase):
+                                label = {'search':f'Geração {generation}', 'intermediate':'Seleção', 'validation':'Validação'}[phase]
+                                bar.progress(min(1., done/total), text=f'{label} · {done} de até {total} partidas')
+                            st.session_state.pop(key, None)
+                            try:
+                                report = optimize_deck(
+                                    [option], draft, core, get_gameplay(),
+                                    opponents=[get_preset(x) for x in rivals],
+                                    priority=presets[priority]['name'] if priority else None,
+                                    objective=objective, budget=3000, seed=seed,
+                                    progress=update, allow_indirect=allow_indirect,
+                                    pilot_entry=pilot_entry, preserve_team=True, memory=None)
+                                original, *others = report['finalists']
+                                best = max(others, key=lambda x: (x['approved'], x['eligible'], x['delta']), default=None)
+                                if report['recommended']:
+                                    best = next(x for x in others if x['cards'] == report['preferred_cards'])
+                                st.session_state[key] = (identity, len(report['history']), report['candidates'],
+                                                         report['completed_games'], original['screen']['wins'], best)
+                            except ValueError as exc:
+                                st.warning(f'Não foi possível comparar as trocas. {exc}')
+                            finally:
+                                bar.empty()
+                        saved = st.session_state.get(key)
+                        if saved and saved[0] == identity:
+                            _, rounds, count, games, wins, best = saved
+                            st.caption(f'{rounds} gerações · {count} listas · {games} partidas')
+                            if best:
+                                def describe_changes(changes):
+                                    return ', '.join(f'{n}× {by_id.get(cid, {}).get("name", cid)}' for cid, n in changes.items())
+                                st.write('Sai · ' + describe_changes(best['removed']))
+                                st.write('Entra · ' + describe_changes(best['added']))
+                                st.caption(f"Validação separada · {wins} vitórias na original e {best['screen']['wins']} na variação, em {best['screen']['games']} partidas por lista.")
+                                if best['approved']:
+                                    st.success('Ganho confirmado nos confrontos testados.')
+                                    if st.button('Usar versão evoluída', key=key+'_apply'):
+                                        st.session_state['_deck_lab_next_focus'] = option['diagnosis']['focus_ids']
+                                        st.session_state[DRAFT] = dict(best['cards'])
+                                        st.rerun()
+                                else:
+                                    st.info('Sem ganho confirmado. A opção original foi mantida.')
+                            else:
+                                st.caption('Nenhuma troca válida chegou à validação.')
                     if st.button('Usar esta opção',key=f'deck_lab_apply_{i}'):
                         proposed=dict(option['cards'])
                         if sum(proposed.values())==20 and all(proposed.get(cid,0)>=qty for cid,qty in draft.items()):

@@ -22,6 +22,22 @@ class EvolutionTests(unittest.TestCase):
         opt={'cards':base,'energy_types':['water'],'diagnosis':{'focus_ids':['focus']}}
         rivals=[{'name':'rival','cards':other,'energy_types':['water']}]
         return get,core,base,opt,rivals
+    def test_preserve_team_only_swaps_unpinned_trainers(self):
+        get, core, base, opt, rivals = self.setup_data()
+        with patch('deck_evolution._compiler', return_value=get):
+            result = optimize_deck([opt], {'focus': 2, 'cape': 2}, core, core,
+                                   opponents=rivals, objective='competitive',
+                                   budget=800, seed=12, preserve_team=True)
+        def team(cards):
+            return {k: v for k, v in cards.items() if get(k)[0].kind == 'pokemon'}
+        self.assertGreater(result['candidates'], 1)
+        for row in result['search_results'] + result['finalists']:
+            self.assertEqual(team(base), team(row['cards']))
+            self.assertEqual(row['cards']['cape'], 2)
+            self.assertEqual(sum(row['cards'].values()), 20)
+        if not result['recommended']:
+            self.assertEqual(result['preferred_cards'], base)
+
     def test_real_engine_budget_pin_and_holdout(self):
         get,core,base,opt,rivals=self.setup_data()
         with patch('deck_evolution._compiler',return_value=get):
