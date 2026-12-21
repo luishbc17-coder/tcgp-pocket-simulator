@@ -5,6 +5,7 @@ from collections import defaultdict
 from dataclasses import replace
 
 from battle_engine import RuleAgent
+import bench_strategy as bench
 from gameplay_catalog import evolution_line_map
 from strategic_cards import profile
 from deck_objectives import energy_review, objective_bonus, OBJECTIVES, focus_summary, objective_eligible
@@ -24,7 +25,7 @@ _MATCHUP_SAMPLE = 48
 _MATCHUP_SHORTLIST = 12
 _ATTACK_GIFTS = {
     'zone_water_to_two_bench', 'zone_psychic_to_two_bench', 'psy_turbo_one_psychic',
-    'energizer_wheel', 'fantasia_force',
+    'energizer_wheel', 'fantasia_force', *bench.GIFTS,
 }
 _ENERGY_ABILITIES = {
     'ice_maker', 'electrocreation', 'aqua_charge', 'thunderclap_flash',
@@ -237,24 +238,47 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
         'tempo': {**common,'research':13,'pokeball':12,'rare_candy':12,'x_speed':7,'leaf':6,'lucky_ice_pop':8},
         'energy': {**common,'research':12,'pokeball':12,'rare_candy':12,'misty':11,'electric_generator':10},
     }
+    donors = bench.sources(fixed, energy, get)
+    partners = list(bench.templates(fixed, energy, get, donors)) if donors else []
+    used_roles = set()
     reserved=set()
     options=[]
     with SearchRunner(energy,rivals,line,get,focus,pilot_entry,workers=workers,state=search_state,progress=progress,seconds=seconds) as runner:
         opening_cache=runner.state.setdefault('opening',{})
         def evidence_for(cards,role,key,samples):
-            sig=(runner.namespace,key,tuple(sorted(cards.items())),tuple(role),seed,samples)
+            sig=(runner.namespace,('bench-v1',donors,key) if donors else key,tuple(sorted(cards.items())),tuple(role),seed,samples)
             if sig not in opening_cache:
                 runner.check()
-                opening_cache[sig]=_evidence(cards,energy,line,focus,role,key,get,seed,samples)
+                if donors:
+                    # Measure energy from the opener to the finisher or its pre-evolution.
+                    result = _evidence(cards,energy,line,role,donors,'energy',get,seed,samples)
+                    opening_cache[sig] = result
+                else:
+                    opening_cache[sig]=_evidence(cards,energy,line,focus,role,key,get,seed,samples)
                 runner.work_done+=1
             return opening_cache[sig]
         for key,title in PLAN_NAMES.items():
             if progress:progress(title+" · aberturas",0,1,runner.games,runner.reused)
             raw_candidates=[]
-            themed=list(_water_seeds(fixed,key,get,energy,focus))
+            themed=[] if donors else list(_water_seeds(fixed,key,get,energy,focus))
             raw_candidates.extend(themed)
             support = []
-            if key=='consistency':
+            if donors:
+                raw_candidates = list(partners)
+                # Search beyond known lists, keeping both copies of a compatible attacker.
+                choices = bench.receivers([c.id for c in basics], energy, get, donors)
+                pool = [c for c in trainers if c.effect not in ('misty','pokemon_communication')]
+                if bench.receivers(fixed, energy, get, donors):
+                    completed = _fill(fixed, energy, get, species, line, basics, pool, weights[key], 0)
+                    if completed:
+                        raw_candidates.append((completed, ()))
+                for cid in choices[:8]:
+                    pins = dict(fixed)
+                    pins[cid] = min(2, 20 - sum(fixed.values()) + fixed.get(cid, 0))
+                    cards = _fill(pins, energy, get, species, line, basics, pool, weights[key], 0)
+                    if cards:
+                        raw_candidates.append((cards, (cid,)))
+            elif key=='consistency':
                 support=[({},())]
             elif key=='tempo':
                 alts=[c for c in basics if c.name.casefold() not in linked and _ready_hit(c,energy)>=25]
@@ -307,9 +331,17 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 sig=tuple(sorted(cards.items()))
                 if sig in signatures or sig in reserved or not _structure(cards,energy,get,line,fixed):
                     continue
+                if donors:
+                    if not bench.valid(cards, fixed, energy, get, donors):
+                        continue
+                    role = bench.receivers(cards, energy, get, donors)
+                    if role in used_roles:
+                        continue
                 signatures.add(sig)
                 e=evidence_for(cards,role,key,min(trials,opening_sample))
                 if e['failed'] or not e['valid']:
+                    continue
+                if donors and e['extra3'] < .08:
                     continue
                 if (key=='tempo' and e['damage3']<.08) or (key=='energy' and e['extra3']<.08):
                     continue
@@ -338,7 +370,7 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
             # Test a bounded joint exchange in a real match, not a hand-written
             # synergy score. Keep the candidate count fixed and the role intact.
             package_sigs=set()
-            if search_mode!='Completo' and len(ranked)>=2:
+            if not donors and search_mode!='Completo' and len(ranked)>=2:
                 top=ranked[0]
                 for donor in ranked[1:5]:
                     for c in joint_packages(top[2],donor[2],fixed,get,lambda c:_structure(c,energy,get,line,fixed) and all(c.get(x,0)>0 for x in top[3])):
@@ -380,6 +412,9 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 finals=evaluate([lookup[r[3]] for r in winners],seed+1_000_000,final_games,'finalistas')
                 record(finals,'finalistas',seed+1_000_000,final_games)
             else:finals=preliminary
+            if donors:
+                finals = [r for r in finals if (not rivals or r[6]) and
+                          evidence_for(r[4],r[5],key,trials)['extra3'] >= .08]
             if not finals:
                 continue
             _,_,_,sig,cards,role,screen=max(finals,key=lambda row:(objective_eligible(objective,row[6],focus),row[0],row[1],row[2]))
@@ -406,6 +441,11 @@ def role_plan_options(counts, energy_types, core, gameplay, *, screen_opponents=
                 rationale += ' Vaporeon pode mover Água já anexada, mas essa movimentação não conta como aceleração.'
             if key=='energy' and any(get(cid)[0].effect=='misty' for cid in role):
                 rationale += ' Misty depende de moeda; não garante anexação.'
+            if donors:
+                used_roles.add(role)
+                title = title + ' · ' + names
+                rationale = bench.reason(donors, role, get)
+                rationale += f" Em {evidence['extra3']:.0%} das aberturas, a linha recebeu Água extra até o terceiro turno."
             if screen:
                 row=next((r for r in screen['rivals'] if r['name']==priority),None)
                 if row and row['wins']/row['played']<.5:

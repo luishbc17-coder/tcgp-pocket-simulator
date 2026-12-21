@@ -407,7 +407,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
             stage_seconds=st.selectbox('Duração aproximada por etapa',[90,180,0],format_func=lambda n:f'{n} segundos' if n else 'Contínuo',key='deck_lab_search_seconds',disabled=mode!='Planos distintos')
             st.caption('Rápido: 8 partidas por rival na triagem, até 2 finalistas com 24 partidas por rival em nova semente. Equilibrado: 16 / 3 / 48. Completo: triagem anterior de 48. Nenhuma taxa é estimada sem simular.')
     current={'name':name or 'Meu rascunho','cards':dict(draft),'energy_types':list(energy)}
-    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,use_history)
+    spec=(current,int(trials),seed,effective_focus,mode,priority,objective,allow_indirect,battle_games,pilot_meta["id"],search_mode,use_history,'bench-v1')
     from deck_checkpoint import export_checkpoint,restore_checkpoint
     with tools:
         with st.expander('Checkpoint portátil da busca',expanded=False):

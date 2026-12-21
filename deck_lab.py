@@ -698,13 +698,20 @@ def completion_options(counts, energy_types, core, gameplay, *, candidate_decks=
     basics.sort(key=lambda c:(-( _quality(c,energy)+ c.hp/30 + (1 if c.points==1 else 0)
                  + (3 if c.ability in ('legendary_pulse','space_rift','wash_out') else 0)
                  - (5 if c.hp<=40 else 0) ),c.id))
+    import bench_strategy as bench
+    donors = bench.sources(fixed, energy, get)
     candidates = {}
     def add(cards, name, origin, reference=False):
         if not cards or not _structure(cards,energy,get,line,fixed):
             return
+        if not bench.valid(cards, fixed, energy, get, donors):
+            return
         sig = tuple(sorted(cards.items()))
         if sig not in candidates:
             candidates[sig] = (cards,name,origin,reference)
+    if donors:
+        for cards, role in bench.templates(fixed, energy, get, donors):
+            add(cards, 'Ataque preparado no Banco', bench.reason(donors, role, get).rstrip('.'))
     refs = []
     for rec in _recipes(candidate_decks):
         template = _compatible_reference(rec,get,energy)
