@@ -556,7 +556,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                         st.caption(f"Teste inicial · {screen['wins']} vitórias em {screen['games']} partidas")
                     if mode == 'Planos distintos' and screen:
                         key = f'quick_evolution_{i}'
-                        identity = ('memory-v1', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
+                        identity = ('memory-v2', spec, i, tuple(tuple(sorted(o['cards'].items())) for o in options_state[1]))
                         if st.button('Evoluir esta opção', key=key+'_start',
                                      help='Testa Pokémon e Treinadores em até 3.000 partidas. Mantém suas cartas e as energias escolhidas.'):
                             from deck_evolution import optimize_deck
@@ -566,6 +566,7 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 label = {'search':f'Geração {generation}', 'intermediate':'Seleção', 'validation':'Validação'}[phase]
                                 bar.progress(min(1., done/total), text=f'{label} · {done} de até {total} partidas')
                             st.session_state.pop(key, None)
+                            st.session_state.pop(key+'_confirmation', None)
                             try:
                                 from deck_memory import next_evolution_seed
                                 history = st.session_state['builder_memory']
@@ -590,14 +591,14 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 explanation = describe_loss(report['loss_signal'], report['targeted_trainers'],
                                                             original['screen'], best['screen'] if best else None)
                                 st.session_state[key] = (identity, len(report['history']), report['candidates'],
-                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation, report['historical_seeds'])
+                                                         report['completed_games'], original['screen']['wins'], best, report['team_variants'], explanation, report['historical_seeds'], fresh_seed)
                             except ValueError as exc:
                                 st.warning(f'Não foi possível comparar as trocas. {exc}')
                             finally:
                                 bar.empty()
                         saved = st.session_state.get(key)
                         if saved and saved[0] == identity:
-                            _, rounds, count, games, wins, best, variants, explanation, retested = saved
+                            _, rounds, count, games, wins, best, variants, explanation, retested, tested_seed = saved
                             st.caption(f'{rounds} gerações · {count} listas · {games} partidas')
                             st.caption(f'Listas com mudanças nos Pokémon sugeridos · {variants}')
                             if retested:
@@ -610,7 +611,39 @@ def render_montador(*, core, by_id, energies, get_gameplay, active_payload, load
                                 st.write('Sai · ' + describe_changes(best['removed']))
                                 st.write('Entra · ' + describe_changes(best['added']))
                                 st.caption(f"Validação separada · {wins} vitórias na original e {best['screen']['wins']} na variação, em {best['screen']['games']} partidas por lista.")
-                                if best['approved']:
+                                confirm_key = key+'_confirmation'
+                                if (best['eligible'] and best['delta'] > 0
+                                        and st.button('Confirmar com mais partidas', key=key+'_confirm',
+                                                      disabled=bool(st.session_state.get(confirm_key, (None, None))[:2] == (identity, tested_seed)),
+                                                      help='1.000 partidas por rival para cada lista, sem novas trocas.')):
+                                    from deck_evolution import confirm_evolution
+                                    from deck_memory import next_evolution_seed
+                                    history = st.session_state['builder_memory']
+                                    confirmation_seed = next_evolution_seed(history, tested_seed+110_000)+80_000_000
+                                    rivals = list(dict.fromkeys(([priority] if priority else []) + screen_rivals))[:3]
+                                    bar = st.progress(0., text='Comparando em novas sementes…')
+                                    try:
+                                        confirmation = confirm_evolution(
+                                            option, best['cards'], draft, core, get_gameplay(),
+                                            opponents=[get_preset(x) for x in rivals],
+                                            objective=objective, seed=confirmation_seed,
+                                            priority=presets[priority]['name'] if priority else None,
+                                            pilot_entry=pilot_entry,
+                                            progress=lambda done, total: bar.progress(done/total))
+                                        st.session_state[confirm_key] = (saved[0], tested_seed, confirmation)
+                                        st.session_state['builder_memory'] = merge_deck_memory(history, confirmation['records'])
+                                    except ValueError as exc:
+                                        st.warning(f'Confirmação: {exc}')
+                                    finally:
+                                        bar.empty()
+                                checked = st.session_state.get(confirm_key)
+                                confirmed = checked[2] if checked and checked[:2] == (identity, tested_seed) else None
+                                approved = best['approved'] if confirmed is None else confirmed['approved']
+                                if confirmed:
+                                    effect = confirmed['comparison']
+                                    st.caption(f"Novo teste · {confirmed['original']['wins']} vs {confirmed['candidate']['wins']} vitórias em {effect['games']} partidas por lista.")
+                                    st.caption(f"Variação: {100*effect['delta']:+.1f} p.p. · Intervalo aproximado: {100*effect['lower']:+.1f} a {100*effect['upper']:+.1f} p.p.")
+                                if approved:
                                     st.success('Ganho confirmado nos confrontos testados.')
                                     if st.button('Usar versão evoluída', key=key+'_apply'):
                                         st.session_state['_deck_lab_next_focus'] = option['diagnosis']['focus_ids']

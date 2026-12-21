@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 from battle_engine import Card, Attack
-from deck_evolution import optimize_deck, pareto, distance
+from deck_evolution import optimize_deck, pareto, distance, confirm_evolution
 from deck_objectives import objective_eligible
 from deck_lab import _structure
 
@@ -22,6 +22,46 @@ class EvolutionTests(unittest.TestCase):
         opt={'cards':base,'energy_types':['water'],'diagnosis':{'focus_ids':['focus']}}
         rivals=[{'name':'rival','cards':other,'energy_types':['water']}]
         return get,core,base,opt,rivals
+    def test_confirmation_uses_fresh_paired_games_and_preserves_pins(self):
+        get, core, base, opt, rivals = self.setup_data()
+        candidate = dict(base)
+        candidate['g'] = candidate.pop('f')
+        with patch('deck_evolution._compiler', return_value=get):
+            result = confirm_evolution(
+                opt, candidate, {'focus': 2}, core, core, opponents=rivals,
+                objective='competitive', seed=99_000_000, games_per_rival=20)
+            with self.assertRaises(ValueError):
+                confirm_evolution(opt, candidate, {'f': 2}, core, core,
+                    opponents=rivals, objective='competitive', seed=99_000_000,
+                    games_per_rival=20)
+        self.assertTrue(result['comparison']['paired'])
+        self.assertEqual(result['comparison']['games'], 20)
+        self.assertEqual([r['games'] for r in result['records']], [20, 20])
+        self.assertTrue(all(r['seed'] == 99_000_000 for r in result['records']))
+
+    def test_confirmation_approves_only_measured_gain(self):
+        get, core, base, opt, rivals = self.setup_data()
+        candidate = dict(base)
+        candidate['g'] = candidate.pop('f')
+        def screen(cards, zone, rivals, line, get, seed, **kwargs):
+            n = kwargs['games_per_rival']
+            wins = 900 if cards == candidate else 100
+            return dict(wins=wins, games=n, rate=wins/n, rivals=[
+                dict(name='rival', played=n, wins=wins, round_seed=seed,
+                     round_outcomes=['left']*wins+['right']*(n-wins))])
+        with patch('deck_evolution._compiler', return_value=get), patch(
+                'deck_evolution._screen', side_effect=screen):
+            result = confirm_evolution(opt, candidate, {}, core, core,
+                opponents=rivals, objective='competitive', seed=12)
+        self.assertTrue(result['approved'])
+        self.assertGreater(result['comparison']['lower'], 0)
+        self.assertEqual([r['selected'] for r in result['records']], [False, True])
+        with patch('deck_evolution._compiler', return_value=get), patch(
+                'deck_evolution._screen', return_value=None):
+            with self.assertRaises(ValueError):
+                confirm_evolution(opt, candidate, {}, core, core,
+                    opponents=rivals, objective='competitive', seed=12)
+
     def test_evolve_team_preserves_pins_and_checks_parent(self):
         get, core, base, opt, rivals = self.setup_data()
         def swap(old, new):

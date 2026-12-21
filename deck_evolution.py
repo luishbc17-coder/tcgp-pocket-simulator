@@ -425,3 +425,76 @@ def optimize_deck(options, fixed, core, gameplay, *, opponents, priority=None,
                 original_meets_objective=original['eligible'],preferred_meets_objective=chosen['eligible'],excluded_rivals=excluded,
                 rivals=[r[0] for r in rivals],stop_reason=stop_reason,
                 search_results=[{k:v for k,v in r.items() if k!='screen'} for r in archive])
+
+
+def confirm_evolution(option, candidate, fixed, core, gameplay, *, opponents,
+                      objective, seed, priority=None, pilot_entry=None,
+                      games_per_rival=1000, progress=None):
+    """Evaluate one already selected candidate, without further search."""
+    if (objective not in OBJECTIVES or type(games_per_rival) is not int
+            or not 2 <= games_per_rival <= 1000 or games_per_rival % 2
+            or type(seed) is not int or not 0 <= seed < 2**63 - 110_000):
+        raise ValueError('Configuração de confirmação inválida.')
+    from deck_memory import clean, digest
+    from deck_pilot import describe
+
+    catalog, raw = _indexes(core, gameplay)
+    get = _compiler(catalog, raw)
+    line = evolution_line_map(list(raw.values()))
+    zone = _energy_tuple(option['energy_types'])
+    base, variant = _shape(option['cards']), _shape(candidate)
+    focus = tuple(option.get('diagnosis', {}).get('focus_ids', ()))
+    fixed = _shape(fixed)
+    for cid in focus:
+        fixed[cid] = max(fixed.get(cid, 0), base.get(cid, 0))
+    if base == variant or not _energy_valid(zone) or any(
+        not all(get(cid)[0] for cid in cards)
+        or not _structure(cards, zone, get, line, fixed)
+        for cards in (base, variant)
+    ):
+        raise ValueError('Listas incompatíveis para confirmação.')
+    rivals = []
+    for entry in opponents:
+        ready = _compatible_reference(entry, get)
+        other = _energy_tuple(entry.get('energy_types'))
+        name = str(entry.get('name', 'Rival'))
+        if (not ready or (ready == base and set(other) == set(zone))
+                or any(r[1] == ready and set(r[2]) == set(other) for r in rivals)):
+            continue
+        if len(rivals) < 3:
+            rivals.append((name, ready, other))
+    if (not rivals or len({r[0] for r in rivals}) != len(rivals)
+            or any(variant == cards and set(zone) == set(energy)
+                   for _, cards, energy in rivals)
+            or (priority and priority not in {r[0] for r in rivals})):
+        raise ValueError('Rivais incompatíveis para confirmação.')
+    screens = []
+    for cards in (base, variant):
+        try:
+            result = _screen(cards, zone, rivals, line, get, seed,
+                             games_per_rival=games_per_rival, focus_ids=focus,
+                             paired=True, pilot_entry=pilot_entry)
+        except _HANDLERS + (AssertionError,) as exc:
+            raise ValueError('Teste incompleto; nenhuma confirmação emitida.') from exc
+        if not result or result['games'] != games_per_rival * len(rivals):
+            raise ValueError('Teste incompleto; nenhuma confirmação emitida.')
+        screens.append(result)
+        if progress:
+            progress(len(screens), 2)
+    before, after = screens
+    effect = compare(after, before)
+    priority_effect = compare(after, before, rival=priority) if priority else None
+    approved = bool(effect['paired'] and effect['delta'] >= .02 and effect['lower'] > 0
+                    and objective_eligible(objective, after, focus)
+                    and (not priority_effect or priority_effect['delta'] >= -.02))
+    policy = describe(pilot_entry)
+    context = digest(['evolution_confirmation_v1', rivals, zone, focus,
+                      policy['id'], digest(gameplay)])
+    records = [clean(dict(cards=cards, energy_types=list(zone), focus_ids=list(focus),
+                          plan='comparison', stage='evolution_confirmation',
+                          seed=seed, policy=policy['id'], context=context,
+                          wins=screen['wins'], games=screen['games'],
+                          rivals=screen['rivals'], selected=approved and cards == variant))
+               for cards, screen in zip((base, variant), screens)]
+    return dict(approved=approved, comparison=effect, priority_comparison=priority_effect,
+                original=before, candidate=after, records=records)
