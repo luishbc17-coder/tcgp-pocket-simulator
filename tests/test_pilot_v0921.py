@@ -39,6 +39,25 @@ class PilotTests(unittest.TestCase):
         before=(p.active,p.active.energy[:],p.bench[:],p.hand[:],p.retreat_discount,list(b.log))
         ai._routes(b,p,b.players[1]); self.assertEqual(rng,b.rng.getstate())
         self.assertEqual(before,(p.active,p.active.energy[:],p.bench[:],p.hand[:],p.retreat_discount,list(b.log)))
+    def test_threat_does_not_double_spend_one_manual_energy(self):
+        b,p,ai=self.fixture()
+        foe=b.players[1]
+        # The opposing Active has one Energy, but needs two to retreat.
+        # A single next-turn Energy must fund retreat, leaving the benched
+        # attacker with only its already attached Energy.
+        foe.active.card=Card('blocker','Blocker','pokemon',hp=100,element='water',retreat=2,
+                             attacks=(Attack('Tap',('water',),10),))
+        foe.active.energy=['water']
+        foe.bench=[InPlay(Card('bench','Bench','pokemon',hp=100,element='water',
+                              attacks=(Attack('Heavy',('water','water'),90),)),
+                          energy=['water'])]
+        foe.energy_types=('water',)
+        self.assertEqual(ai._threat(b,p.active,foe),10)
+        # With enough Active Energy to retreat already, the next manual
+        # Energy can instead enable the benched attack.
+        foe.active.energy=['water','water']
+        self.assertEqual(ai._threat(b,p.active,foe),90)
+
     def test_real_four_way_benchmark(self):
         a,b=deck('a'),deck('b'); left={'name':'A','cards':{'a':20},'energy_types':['water']}; right={'name':'B','cards':{'b':20},'energy_types':['water']}
         with patch('pilot_benchmark.load_compiled_deck',side_effect=lambda payload,raw:a if payload['name']=='A' else b):

@@ -64,12 +64,18 @@ class DecisionPilot(StrategicAgentV097):
         damage=0.
         for m in attackers:
             if m is None: continue
+            bench_energy_allowed=True
             if not ko and m is not foe.active:
-                # A bench response only if a normal retreat is publicly affordable.
-                if (not foe.active.can_retreat or len(foe.active.energy)+1 <
-                    b.retreat_cost(foe.active,foe.bench,0,b.stadium)): continue
+                # Retreat discards Energy from the *current Active*, not the
+                # promoted bench attacker. The single projected manual Energy
+                # cannot both fund the retreat and charge the promoted attacker.
+                if not foe.active.can_retreat: continue
+                retreat_cost=b.retreat_cost(foe.active,foe.bench,0,b.stadium)
+                available=len(foe.active.energy)
+                if available+1<retreat_cost: continue
+                bench_energy_allowed=available>=retreat_cost
             bench=[x for x in foe.all_in_play() if x is not m and (not ko or x is not foe.active)]
-            for e in (None,*foe.energy_types):
+            for e in ((None,*foe.energy_types) if bench_energy_allowed else (None,)):
                 projected=replace(m,energy=[*m.energy]+([e] if e else []))
                 # Sleep/paralysis might clear by next turn; conservative response.
                 if projected.status in ('asleep','paralyzed'): projected.status=''
