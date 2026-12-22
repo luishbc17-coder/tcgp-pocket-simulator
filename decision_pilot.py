@@ -47,8 +47,10 @@ class DecisionPilot(StrategicAgentV097):
                 value+=22
             if a.effect in ('growth_spurt','synthesis','amass_metal_1','amass_fighting_2','zone_water_to_two_bench','zone_psychic_to_two_bench','fantasia_force'):
                 value+=25
-            if a.effect in ('discard_all_self_energy','discard_2_self_random'):
+            if a.effect=='discard_all_self_energy':
                 value-=12*len(attacker.energy)
+            elif a.effect=='discard_2_self_random':
+                value-=12*min(2,len(attacker.energy))
             if a.effect in ('recoil_10','recoil_20','recoil_50'):
                 recoil=int(a.effect.rsplit('_',1)[1]); value-=recoil*.6
                 if recoil>=attacker.max_hp-attacker.damage: value-=180
