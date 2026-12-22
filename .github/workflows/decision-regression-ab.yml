@@ -1,5 +1,9 @@
 name: DecisionPilot regression A/B
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/decision-regression-ab.yml'
   workflow_dispatch:
     inputs:
       games:
