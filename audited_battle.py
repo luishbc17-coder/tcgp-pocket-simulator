@@ -3,11 +3,11 @@
 Use AuditedBattle in place of Battle for benchmark runs. Gameplay decisions
 are unchanged; audit data is kept outside the event log.
 """
-from battle_engine import Battle
+from battle_audit import AuditedBattle as InvariantAuditedBattle
 from tactical_audit_recorder import TacticalAuditRecorder
 
 
-class AuditedBattle(Battle):
+class AuditedBattle(InvariantAuditedBattle):
     def __init__(self, *args, tactical_recorder=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.tactical_recorder = tactical_recorder or TacticalAuditRecorder()
