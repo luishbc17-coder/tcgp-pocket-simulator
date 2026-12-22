@@ -89,13 +89,12 @@ class DecisionPilot(StrategicAgentV097):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
-        if not zone: return best
         for m in [active,*bench]:
             cards=[m.card]+[c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1
                              and c.evolves_from.casefold()==m.card.name.casefold()]
             rest=[x for x in [active,*bench] if x is not m]
             for c in cards:
-                future=replace(m,card=c,energy=[*m.energy,zone])
+                future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
                 if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
                 best=max(best,min(105.,max(0.,f['value']))*(1 if m is active else .68))
