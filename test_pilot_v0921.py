@@ -39,6 +39,15 @@ class PilotTests(unittest.TestCase):
         before=(p.active,p.active.energy[:],p.bench[:],p.hand[:],p.retreat_discount,list(b.log))
         ai._routes(b,p,b.players[1]); self.assertEqual(rng,b.rng.getstate())
         self.assertEqual(before,(p.active,p.active.energy[:],p.bench[:],p.hand[:],p.retreat_discount,list(b.log)))
+    def test_discard_two_cost_is_not_all_attached_energy(self):
+        b,p,ai=self.fixture()
+        p.active=InPlay(Card('energy','Energy','pokemon',hp=140,points=1,element='water',attacks=(
+            Attack('Discard two',('water',),60,effect='discard_2_self_random'),
+            Attack('Discard all',('water',),70,effect='discard_all_self_energy'),
+        )),energy=['water']*4)
+        hit=ai._forecast(b,p.active,b.players[1].active,p.bench,owner=p)
+        self.assertEqual(hit['attack'],'Discard two')
+
     def test_real_four_way_benchmark(self):
         a,b=deck('a'),deck('b'); left={'name':'A','cards':{'a':20},'energy_types':['water']}; right={'name':'B','cards':{'b':20},'energy_types':['water']}
         with patch('pilot_benchmark.load_compiled_deck',side_effect=lambda payload,raw:a if payload['name']=='A' else b):
