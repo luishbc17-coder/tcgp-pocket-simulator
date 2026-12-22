@@ -24,8 +24,8 @@ class PolicyComparisonTests(unittest.TestCase):
                                    'proven_missed_immediate_wins': 0}}
         batch.side_effect = fake
         report = run_comparison(4)
-        self.assertEqual(report['total_games'], 24)
-        self.assertEqual(len(report['pairs']), 3)
+        self.assertEqual(report['total_games'], 48)
+        self.assertEqual(len(report['pairs']), 6)
         for pair in report['pairs']:
             a, b = pair['policies']
             self.assertEqual(pair['wins'], {a: 4, b: 4})
@@ -33,7 +33,7 @@ class PolicyComparisonTests(unittest.TestCase):
             self.assertEqual(pair['decisive_win_rate'][b], 0.5)
             self.assertEqual(pair['assignments'][0]['left_policy'], a)
             self.assertEqual(pair['assignments'][1]['left_policy'], b)
-        self.assertEqual(batch.call_count, 6)
+        self.assertEqual(batch.call_count, 12)
 
 
 if __name__ == '__main__':
