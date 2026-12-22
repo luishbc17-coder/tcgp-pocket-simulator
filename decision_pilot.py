@@ -85,7 +85,7 @@ class DecisionPilot(StrategicAgentV097):
                 damage=max(damage,hit['damage']+(20 if projected.ability=='snowy_terrain' else 0))
         return damage
 
-    def _next_value(self,b,active,bench,p,foe):
+    def _next_value(self,b,active,bench,p,foe,*,active_doomed=False):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
@@ -97,7 +97,7 @@ class DecisionPilot(StrategicAgentV097):
                 future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
                 if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
-                best=max(best,min(105.,max(0.,f['value']))*(1 if m is active else .68))
+                best=max(best,min(105.,max(0.,f['value']))*(.35 if active_doomed and m is active else 1 if m is active else .68))
         return best
 
     def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False):
@@ -108,8 +108,7 @@ class DecisionPilot(StrategicAgentV097):
         finish=hit['ko'] and (p.points+foe.active.card.points>=3 or not foe.bench)
         danger=risk+10*active.poisoned+20*active.burned>=hp
         penalty=(55+35*active.card.points+(100 if foe.points+active.card.points>=3 else 0)) if danger else 0
-        future=self._next_value(b,active,bench,p,foe)
-        if danger: future*=.35
+        future=self._next_value(b,active,bench,p,foe,active_doomed=danger)
         score=hit['value']-.14*min(hp,risk)-penalty+.28*future-17*cost-8*items-24*supporter
         if finish: score+=1000
         return dict(name=active.card.name,score=round(score,4),attack=hit['attack'],damage=hit['damage'],
