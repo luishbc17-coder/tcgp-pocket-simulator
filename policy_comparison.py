@@ -7,6 +7,7 @@ No claims about competitive metagame performance.
 import argparse
 import itertools
 import json
+import math
 from pathlib import Path
 
 from batch_runner import run_technical_batch
@@ -14,6 +15,27 @@ from test_ablation_v09211 import varied
 from test_match_diagnostics import deck
 
 POLICIES = ('tactical', 'planning', 'planning_v0915', 'decision_v0921')
+
+
+def _wilson_interval(wins, total, z=1.96):
+    """Approximate 95% binomial interval; draws excluded."""
+    if not total:
+        return None
+    p = wins / total
+    denom = 1 + z*z/total
+    center = (p + z*z/(2*total)) / denom
+    radius = z*math.sqrt(p*(1-p)/total + z*z/(4*total*total))/denom
+    return [max(0., center-radius), min(1., center+radius)]
+
+
+def _summarize_assignment(assignment):
+    a, b = assignment['left_policy'], assignment['right_policy']
+    decisive = assignment['wins'][a] + assignment['wins'][b]
+    assignment['decisive_win_rate'] = {
+        a: assignment['wins'][a]/decisive if decisive else None,
+        b: assignment['wins'][b]/decisive if decisive else None,
+    }
+    return assignment
 
 
 def run_comparison(games=1000, seed=930000, policies=POLICIES):
@@ -56,15 +78,18 @@ def run_comparison(games=1000, seed=930000, policies=POLICIES):
                 pair['wins'][policy] += wins[policy]
             pair['draws'] += draws
             pair['completed'] += completed
-            pair['assignments'].append({
+            pair['assignments'].append(_summarize_assignment({
                 'left_policy': left_policy, 'right_policy': right_policy,
                 'completed': completed, 'wins': wins, 'draws': draws,
-                'audited_attacks': observed, 'missed_immediate_wins': missed})
+                'audited_attacks': observed, 'missed_immediate_wins': missed}))
         pair['decisive_win_rate'] = {
             policy: (pair['wins'][policy] /
                      (pair['wins'][a] + pair['wins'][b])
                      if pair['wins'][a] + pair['wins'][b] else None)
             for policy in (a, b)}
+        decisive = pair['wins'][a] + pair['wins'][b]
+        pair['win_rate_95pct_interval'] = {policy: _wilson_interval(pair['wins'][policy], decisive) for policy in (a, b)}
+        pair['wins_both_deck_assignments'] = {policy: all(row['wins'][policy] > row['wins'][other] for row in pair['assignments'] for other in (a, b) if other != policy) for policy in (a, b)}
         results.append(pair)
     return {'kind': 'synthetic_policy_crossover', 'competitive_validity': False,
             'seed': seed, 'games_per_assignment': games,
@@ -88,7 +113,7 @@ def main():
     args.output.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps({'total_games': report['total_games'],
                       'pairs': [{k: p[k] for k in ('policies', 'wins', 'draws',
-                                                  'decisive_win_rate')}
+                                                  'decisive_win_rate', 'win_rate_95pct_interval', 'wins_both_deck_assignments')}
                                 for p in report['pairs']]}, indent=2))
 
 
