@@ -31,6 +31,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_tactical_audit_recorder.py' -v
           python -m unittest discover -s tests -p 'test_audited_battle.py' -v
           python -m unittest discover -s tests -p 'test_tactical_batch_audit.py' -v
+          python -m unittest discover -s tests -p 'test_tactical_sensitivity.py' -v
           python -m unittest discover -s tests -p 'test_opening_finish.py' -v
   full_suite:
     if: github.event_name != 'pull_request'
