@@ -14,7 +14,7 @@ from batch_runner import run_technical_batch
 from test_ablation_v09211 import varied
 from test_match_diagnostics import deck
 
-POLICIES = ('tactical', 'planning', 'planning_v0915', 'decision_v0921', 'decision_before_retreat_fix')
+POLICIES = ('tactical', 'planning', 'planning_v0915', 'decision_v0921')
 
 
 def _wilson_interval(wins, total, z=1.96):
