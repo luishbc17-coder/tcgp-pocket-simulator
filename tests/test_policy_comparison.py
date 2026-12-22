@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from policy_comparison import run_comparison
+from policy_comparison import run_comparison, _wilson_interval
 
 
 class PolicyComparisonTests(unittest.TestCase):
@@ -10,6 +10,14 @@ class PolicyComparisonTests(unittest.TestCase):
             run_comparison(0)
         with self.assertRaises(ValueError):
             run_comparison(100001)
+
+    def test_confidence_interval_handles_edges(self):
+        self.assertIsNone(_wilson_interval(0, 0))
+        low, high = _wilson_interval(50, 100)
+        self.assertLess(low, 0.5)
+        self.assertGreater(high, 0.5)
+        self.assertGreaterEqual(_wilson_interval(0, 100)[0], 0)
+        self.assertLessEqual(_wilson_interval(100, 100)[1], 1)
 
     @patch('policy_comparison.run_technical_batch')
     def test_crossover_assignments_and_winner_mapping(self, batch):
@@ -31,6 +39,12 @@ class PolicyComparisonTests(unittest.TestCase):
             self.assertEqual(pair['wins'], {a: 4, b: 4})
             self.assertEqual(pair['decisive_win_rate'][a], 0.5)
             self.assertEqual(pair['decisive_win_rate'][b], 0.5)
+            self.assertFalse(pair['wins_both_deck_assignments'][a])
+            self.assertFalse(pair['wins_both_deck_assignments'][b])
+            self.assertLess(pair['win_rate_95pct_interval'][a][0], 0.5)
+            self.assertGreater(pair['win_rate_95pct_interval'][a][1], 0.5)
+            self.assertEqual(pair['assignments'][0]['decisive_win_rate'][a], 0.75)
+            self.assertEqual(pair['assignments'][1]['decisive_win_rate'][a], 0.25)
             self.assertEqual(pair['assignments'][0]['left_policy'], a)
             self.assertEqual(pair['assignments'][1]['left_policy'], b)
         self.assertEqual(batch.call_count, 12)
