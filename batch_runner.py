@@ -164,13 +164,16 @@ def run_technical_batch(left: list[Card], right: list[Card],
                         round_offset: int = 0, collect_details: bool = True,
                         agent_modes: tuple[str,str] | None = None,
                         diagnose: bool = False, focus_ids=(), collect_outcomes: bool = False,
-                        agent_factories=None, experience_sink=None, policy_ids=None) -> dict:
+                        agent_factories=None, experience_sink=None, policy_ids=None,
+                        tactical_audit: bool = False) -> dict:
     """Fair, deterministic experiment: two seating orders and first-player balance.
 
     The unaltered original decks are always 'left' and 'right'; if a round
     reverses seating, winners are mapped back to original deck names.
     Each round is independently seeded; invalid rounds are reported separately.
     """
+    if type(tactical_audit) is not bool:
+        raise ValueError('tactical_audit must be boolean')
     if type(games) is not int or not 1 <= games <= MAX_BATCH_GAMES:
         raise ValueError(f'games must be 1..{MAX_BATCH_GAMES}')
     if type(seed) is not int or seed < 0:
@@ -203,6 +206,10 @@ def run_technical_batch(left: list[Card], right: list[Card],
     round_outcomes = []
     total_actions = 0
     total_turns = 0
+    tactical_observed = 0
+    tactical_missed = 0
+    tactical_by_attack = Counter()
+    tactical_examples = []
     replay = None
     agent_types = tuple(MODE_AGENTS[mode] for mode in modes)
     # Explicit local factories, never loaded from uploaded data. Defaults unchanged.
@@ -237,7 +244,11 @@ def run_technical_batch(left: list[Card], right: list[Card],
                     agents[seat].configure_own_deck(roster)
             openings=tuple(getattr(agent,'select_opening',None) for agent in agents)
             extra={'opening_selectors':openings} if any(openings) else {}
-            battle = AuditedBattle(a, b, ea, eb, seed=round_seed,
+            battle_type = AuditedBattle
+            if tactical_audit:
+                from audited_battle import AuditedBattle as TacticalAuditedBattle
+                battle_type = TacticalAuditedBattle
+            battle = battle_type(a, b, ea, eb, seed=round_seed,
                                    force_first=first_side,
                                    collect_trace=keep_replay and idx == 0,**extra)
             if diagnostics is not None:
@@ -273,6 +284,12 @@ def run_technical_batch(left: list[Card], right: list[Card],
                 })
                 merge_telemetry(telemetry, count_logged_actions(battle.log), reverse)
             comparison.record(battle.log, battle.turn, reverse)
+            if tactical_audit:
+                report = battle.tactical_recorder.summary()
+                tactical_observed += report['observed_attack_decisions']
+                tactical_missed += report['proven_missed_immediate_wins']
+                tactical_by_attack.update(report['by_chosen_attack'])
+                tactical_examples.extend(report['examples'][:max(0, 20 - len(tactical_examples))])
             total_actions += battle.checked_actions
             total_turns += battle.turn
             if keep_replay and idx == 0:
@@ -334,6 +351,16 @@ def run_technical_batch(left: list[Card], right: list[Card],
         'match_diagnostics': diagnostics.report() if diagnostics is not None else None,
         'pilot_counts': {k:dict(v) for k,v in pilot_counts.items()},
         'pilot_examples': decision_examples,
+        'tactical_audit': ({
+            'schema': 1,
+            'observed_attack_decisions': tactical_observed,
+            'proven_missed_immediate_wins': tactical_missed,
+            'missed_wins_per_1000_observations': (
+                1000 * tactical_missed / tactical_observed if tactical_observed else None),
+            'by_chosen_attack': dict(sorted(tactical_by_attack.items())),
+            'examples': tactical_examples,
+            'scope': 'deterministic immediate wins on public board only',
+        } if tactical_audit else None),
         'seed': seed, 'errors': errors, 'sample_replay': replay,
         'elapsed_seconds': round(monotonic()-start_time, 3),
     }
