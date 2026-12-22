@@ -15,6 +15,7 @@ from test_ablation_v09211 import varied
 from test_match_diagnostics import deck
 
 POLICIES = ('tactical', 'planning', 'planning_v0915', 'decision_v0921')
+SUPPORTED_POLICIES = (*POLICIES, 'decision_before_retreat_fix')
 
 
 def _wilson_interval(wins, total, z=1.96):
@@ -39,7 +40,7 @@ def _summarize_assignment(assignment):
 
 
 def run_comparison(games=1000, seed=930000, policies=POLICIES):
-    if len(policies) < 2 or len(set(policies)) != len(policies) or any(p not in POLICIES for p in policies):
+    if len(policies) < 2 or len(set(policies)) != len(policies) or any(p not in SUPPORTED_POLICIES for p in policies):
         raise ValueError('policies must be distinct supported modes')
     if type(games) is not int or not 1 <= games <= 100000:
         raise ValueError('games must be 1..100000 per pair and deck assignment')
@@ -102,7 +103,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--games', type=int, default=1000)
     parser.add_argument('--seed', type=int, default=930000)
-    parser.add_argument('--policies', nargs='+', default=list(POLICIES), choices=POLICIES)
+    parser.add_argument('--policies', nargs='+', default=list(POLICIES), choices=SUPPORTED_POLICIES)
     parser.add_argument('--output', type=Path, default=Path('policy-comparison.json'))
     args = parser.parse_args()
     try:
