@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       games:
-        description: 'Games per policy pair and deck assignment (1..100000; 6x total)'
+        description: 'Games per policy pair and deck assignment (1..100000; 12x total for four policies)'
         required: true
         default: '1000'
       seed:
@@ -29,7 +29,7 @@ jobs:
       - name: Validate comparison accounting
         run: python -m unittest discover -s tests -p 'test_policy_comparison.py' -v
       - name: Run policy crossover
-        run: python policy_comparison.py --games "${{ inputs.games }}" --seed "${{ inputs.seed }}" --output policy-comparison.json
+        run: python policy_comparison.py --policies tactical planning planning_v0915 decision_v0921 --games "${{ inputs.games }}" --seed "${{ inputs.seed }}" --output policy-comparison.json
       - uses: actions/upload-artifact@v4
         if: success()
         with:
