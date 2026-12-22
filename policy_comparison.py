@@ -13,16 +13,18 @@ from batch_runner import run_technical_batch
 from test_ablation_v09211 import varied
 from test_match_diagnostics import deck
 
-POLICIES = ('baseline', 'tactical', 'strategic')
+POLICIES = ('tactical', 'planning', 'planning_v0915', 'decision_v0921')
 
 
-def run_comparison(games=1000, seed=930000):
+def run_comparison(games=1000, seed=930000, policies=POLICIES):
+    if len(policies) < 2 or len(set(policies)) != len(policies) or any(p not in POLICIES for p in policies):
+        raise ValueError('policies must be distinct supported modes')
     if type(games) is not int or not 1 <= games <= 100000:
         raise ValueError('games must be 1..100000 per pair and deck assignment')
     if type(seed) is not int or seed < 0:
         raise ValueError('seed must be nonnegative')
     results = []
-    for a, b in itertools.combinations(POLICIES, 2):
+    for a, b in itertools.combinations(policies, 2):
         pair = {'policies': [a, b], 'games_per_assignment': games,
                 'completed': 0, 'failed': 0, 'wins': {a: 0, b: 0},
                 'draws': 0, 'assignments': []}
@@ -75,10 +77,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--games', type=int, default=1000)
     parser.add_argument('--seed', type=int, default=930000)
+    parser.add_argument('--policies', nargs='+', default=list(POLICIES), choices=POLICIES)
     parser.add_argument('--output', type=Path, default=Path('policy-comparison.json'))
     args = parser.parse_args()
     try:
-        report = run_comparison(args.games, args.seed)
+        report = run_comparison(args.games, args.seed, args.policies)
     except ValueError as exc:
         parser.error(str(exc))
     args.output.parent.mkdir(parents=True, exist_ok=True)
