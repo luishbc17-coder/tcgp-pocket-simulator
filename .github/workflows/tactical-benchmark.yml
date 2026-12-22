@@ -1,0 +1,42 @@
+name: Tactical benchmark
+on:
+  workflow_dispatch:
+    inputs:
+      games:
+        description: 'Number of synthetic-fixture games (1..100000)'
+        required: true
+        default: '1000'
+      mode:
+        description: 'AI policy'
+        type: choice
+        options: [baseline, tactical, strategic]
+        default: strategic
+      seed:
+        description: 'Reproducible base seed'
+        required: true
+        default: '920000'
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run reproducible tactical audit
+        run: |
+          python tactical_benchmark.py --games "${{ inputs.games }}" --mode "${{ inputs.mode }}" --seed "${{ inputs.seed }}" --output tactical-benchmark.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: tactical-benchmark-${{ github.run_id }}
+          path: tactical-benchmark.json
+          retention-days: 30
