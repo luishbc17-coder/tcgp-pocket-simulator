@@ -48,6 +48,12 @@ class PilotTests(unittest.TestCase):
         hit=ai._forecast(b,p.active,b.players[1].active,p.bench,owner=p)
         self.assertEqual(hit['attack'],'Discard two')
 
+    def test_next_turn_values_ready_attacker_without_energy_zone(self):
+        b,p,ai=self.fixture('x_speed',1,('water',))
+        p.zone_next=None
+        p.selected_energy=None
+        self.assertGreater(ai._next_value(b,p.active,p.bench,p,b.players[1]),0)
+
     def test_real_four_way_benchmark(self):
         a,b=deck('a'),deck('b'); left={'name':'A','cards':{'a':20},'energy_types':['water']}; right={'name':'B','cards':{'b':20},'energy_types':['water']}
         with patch('pilot_benchmark.load_compiled_deck',side_effect=lambda payload,raw:a if payload['name']=='A' else b):
