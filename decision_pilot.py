@@ -97,7 +97,17 @@ class DecisionPilot(StrategicAgentV097):
                 future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
                 if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
-                best=max(best,min(105.,max(0.,f['value']))*(.35 if active_doomed and m is active else 1 if m is active else .68))
+                # A benched attacker cannot simply become Active next turn: unless
+                # the current Active is knocked out, a legal retreat is needed.
+                # Keep a small setup value when switching is not yet feasible.
+                if m is active:
+                    access=.35 if active_doomed else 1.
+                elif active_doomed:
+                    access=.68  # forced promotion after a KO
+                else:
+                    retreat=b.retreat_cost(active,bench,p.retreat_discount,b.stadium)
+                    access=.68 if active.can_retreat and len(active.energy)>=retreat else .20
+                best=max(best,min(105.,max(0.,f['value']))*access)
         return best
 
     def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False):
