@@ -36,7 +36,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_opening_finish.py' -v
   full_suite:
     # Run the full suite for this CI-repair PR, while preserving the normal PR fast path.
-    if: github.event_name != 'pull_request' || github.head_ref == 'fix/ci-historical-integrity-and-ui-timeout'
+    if: github.event_name != 'pull_request' || github.head_ref == 'feat/board-reading-bench-access' || github.head_ref == 'fix/ci-historical-integrity-and-ui-timeout'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
