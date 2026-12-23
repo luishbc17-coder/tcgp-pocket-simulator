@@ -91,6 +91,24 @@ def run_comparison(games=1000, seed=930000, policies=POLICIES):
         decisive = pair['wins'][a] + pair['wins'][b]
         pair['win_rate_95pct_interval'] = {policy: _wilson_interval(pair['wins'][policy], decisive) for policy in (a, b)}
         pair['wins_both_deck_assignments'] = {policy: all(row['wins'][policy] > row['wins'][other] for row in pair['assignments'] for other in (a, b) if other != policy) for policy in (a, b)}
+        # Explicit decision gate: avoid treating a small positive fluctuation as progress.
+        # This is a screening rule, not a substitute for an independent validation set.
+        candidate = b
+        candidate_rate = pair['decisive_win_rate'][candidate]
+        candidate_ci = pair['win_rate_95pct_interval'][candidate]
+        pair['candidate_evaluation'] = {
+            'baseline': a,
+            'candidate': candidate,
+            'gain_percentage_points': round(100 * (candidate_rate - 0.5), 3) if candidate_rate is not None else None,
+            'threshold_percentage_points': 3.0,
+            'passes_screen': bool(
+                candidate_rate is not None
+                and candidate_rate >= 0.53
+                and candidate_ci[0] > 0.5
+                and pair['wins_both_deck_assignments'][candidate]
+            ),
+            'requires_independent_confirmation': True,
+        }
         results.append(pair)
     return {'kind': 'synthetic_policy_crossover', 'competitive_validity': False,
             'seed': seed, 'games_per_assignment': games,
@@ -114,7 +132,7 @@ def main():
     args.output.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps({'total_games': report['total_games'],
                       'pairs': [{k: p[k] for k in ('policies', 'wins', 'draws',
-                                                  'decisive_win_rate', 'win_rate_95pct_interval', 'wins_both_deck_assignments')}
+                                                  'decisive_win_rate', 'win_rate_95pct_interval', 'wins_both_deck_assignments', 'candidate_evaluation')}
                                 for p in report['pairs']]}, indent=2))
 
 
