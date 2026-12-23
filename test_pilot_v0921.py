@@ -51,16 +51,16 @@ class PilotTests(unittest.TestCase):
     def test_next_turn_values_ready_attacker_without_energy_zone(self):
         b,p,ai=self.fixture('x_speed',1,('water',))
         p.zone_next=None
-        p.selected_energy=None
-        self.assertGreater(ai._next_value(b,p.active,p.bench,p,b.players[1]),0)
+        with patch.object(type(p), 'selected_energy', property(lambda self: None)):
+            self.assertGreater(ai._next_value(b,p.active,p.bench,p,b.players[1]),0)
 
     def test_doomed_active_does_not_discount_ready_bench_attacker(self):
         b,p,ai=self.fixture('x_speed',1,('water',))
         p.zone_next=None
-        p.selected_energy=None
         p.active.energy=[]
-        safe=ai._next_value(b,p.active,p.bench,p,b.players[1],active_doomed=False)
-        doomed=ai._next_value(b,p.active,p.bench,p,b.players[1],active_doomed=True)
+        with patch.object(type(p), 'selected_energy', property(lambda self: None)):
+            safe=ai._next_value(b,p.active,p.bench,p,b.players[1],active_doomed=False)
+            doomed=ai._next_value(b,p.active,p.bench,p,b.players[1],active_doomed=True)
         self.assertGreater(safe,0)
         self.assertEqual(safe,doomed)
 
