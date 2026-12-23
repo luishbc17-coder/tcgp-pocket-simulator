@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/decision-regression-ab.yml'
+      - 'decision_pilot.py'
+      - 'policy_comparison.py'
   workflow_dispatch:
     inputs:
       games:
