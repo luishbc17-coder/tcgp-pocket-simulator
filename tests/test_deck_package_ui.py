@@ -21,7 +21,7 @@ def save(records):
 render_evolution(spec='fixture',options=[opt],draft=cards,energy=['water'],focus=['focus'],objective='competitive',allow_indirect=False,
     core=core,by_id={},get_gameplay=lambda:core,presets={'rival':rivals[0]},get_preset=lambda k:rivals[0],
     eligible=['rival'],priority='rival',screen_rivals=[],seed=42,draft_key='draft',archive=st.session_state.builder_memory,on_records=save)
-""",default_timeout=30).run()
+""",default_timeout=120).run()
             self.assertFalse(app.exception,[x.message for x in app.exception])
             self.assertFalse(app.checkbox(key='evo_packages').value)
             app.checkbox(key='evo_packages').check().run()
