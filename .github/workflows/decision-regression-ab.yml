@@ -6,6 +6,8 @@ on:
       - '.github/workflows/decision-regression-ab.yml'
       - 'decision_pilot.py'
       - 'policy_comparison.py'
+      - 'test_pilot_v0921.py'
+      - 'tests/test_policy_comparison.py'
   workflow_dispatch:
     inputs:
       games:
