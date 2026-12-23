@@ -37,6 +37,9 @@ class PolicyComparisonTests(unittest.TestCase):
         for pair in report['pairs']:
             a, b = pair['policies']
             self.assertEqual(pair['wins'], {a: 4, b: 4})
+            self.assertFalse(pair['candidate_evaluation']['passes_screen'])
+            self.assertEqual(pair['candidate_evaluation']['gain_percentage_points'], 0.0)
+            self.assertTrue(pair['candidate_evaluation']['requires_independent_confirmation'])
             self.assertEqual(pair['decisive_win_rate'][a], 0.5)
             self.assertEqual(pair['decisive_win_rate'][b], 0.5)
             self.assertFalse(pair['wins_both_deck_assignments'][a])
