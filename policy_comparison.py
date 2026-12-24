@@ -9,6 +9,7 @@ import itertools
 import json
 import math
 from pathlib import Path
+from time import perf_counter
 
 from batch_runner import run_technical_batch
 from test_ablation_v09211 import varied
@@ -46,12 +47,14 @@ def run_comparison(games=1000, seed=930000, policies=POLICIES):
         raise ValueError('games must be 1..100000 per pair and deck assignment')
     if type(seed) is not int or seed < 0:
         raise ValueError('seed must be nonnegative')
+    started = perf_counter()
     results = []
     for a, b in itertools.combinations(policies, 2):
         pair = {'policies': [a, b], 'games_per_assignment': games,
                 'completed': 0, 'failed': 0, 'wins': {a: 0, b: 0},
                 'draws': 0, 'assignments': []}
         for left_policy, right_policy in ((a, b), (b, a)):
+            assignment_started = perf_counter()
             wins = {a: 0, b: 0}
             draws = 0
             completed = 0
@@ -82,7 +85,9 @@ def run_comparison(games=1000, seed=930000, policies=POLICIES):
             pair['assignments'].append(_summarize_assignment({
                 'left_policy': left_policy, 'right_policy': right_policy,
                 'completed': completed, 'wins': wins, 'draws': draws,
-                'audited_attacks': observed, 'missed_immediate_wins': missed}))
+                'audited_attacks': observed, 'missed_immediate_wins': missed,
+                'elapsed_seconds': round(perf_counter() - assignment_started, 3),
+                'games_per_second': round(completed / max(perf_counter() - assignment_started, 1e-9), 3)}))
         pair['decisive_win_rate'] = {
             policy: (pair['wins'][policy] /
                      (pair['wins'][a] + pair['wins'][b])
@@ -110,9 +115,13 @@ def run_comparison(games=1000, seed=930000, policies=POLICIES):
             'requires_independent_confirmation': True,
         }
         results.append(pair)
+    elapsed = max(perf_counter() - started, 1e-9)
+    total_games = sum(x['completed'] for x in results)
     return {'kind': 'synthetic_policy_crossover', 'competitive_validity': False,
+            'elapsed_seconds': round(elapsed, 3),
+            'games_per_second': round(total_games / elapsed, 3),
             'seed': seed, 'games_per_assignment': games,
-            'total_games': sum(x['completed'] for x in results),
+            'total_games': total_games,
             'pairs': results,
             'caveat': 'Synthetic fixture decks. Policies compete directly; deck assignment is crossed over. These are not competitive metagame win rates.'}
 
@@ -131,6 +140,8 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2), encoding='utf-8')
     print(json.dumps({'total_games': report['total_games'],
+                      'elapsed_seconds': report['elapsed_seconds'],
+                      'games_per_second': report['games_per_second'],
                       'pairs': [{k: p[k] for k in ('policies', 'wins', 'draws',
                                                   'decisive_win_rate', 'win_rate_95pct_interval', 'wins_both_deck_assignments', 'candidate_evaluation')}
                                 for p in report['pairs']]}, indent=2))
