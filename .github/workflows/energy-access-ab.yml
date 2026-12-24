@@ -1,0 +1,36 @@
+name: Energy access candidate A/B
+on:
+  pull_request:
+    paths:
+      - 'decision_pilot_energy_access.py'
+      - 'batch_runner.py'
+      - 'policy_comparison.py'
+      - '.github/workflows/energy-access-ab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Candidate vs frozen default, 5000 synthetic crossover matches
+        run: |
+          python policy_comparison.py --games 2500 --seed 941007 \
+            --policies decision_v0921 decision_energy_access \
+            --output energy-access-ab.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: energy-access-ab-${{ github.run_id }}
+          path: energy-access-ab.json
+          retention-days: 14

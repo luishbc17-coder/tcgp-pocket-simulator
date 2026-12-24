@@ -17,6 +17,7 @@ from tactical_agent import TacticalAgent
 from strategic_agent import StrategicAgentV097
 from pilot_agent import TempoPilot
 from decision_pilot import DecisionPilot
+from decision_pilot_energy_access import DecisionPilotEnergyAccess
 from decision_pilot_pre_bench_access import DecisionPilotBeforeBenchAccess
 from decision_pilot_legacy import DecisionPilotBeforeRetreatFix
 from pilot_ablation_agents import ABLATION_AGENTS
@@ -28,7 +29,7 @@ from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry
 MAX_BATCH_GAMES = 1_000
 MODE_AGENTS = {'baseline': RuleAgent, 'tactical': TacticalAgent,
                'strategic': StrategicAgentV097, 'planning': PlanningAgentV0914,
-               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot, 'decision_v0921': DecisionPilot, 'decision_before_bench_access': DecisionPilotBeforeBenchAccess, 'decision_before_retreat_fix': DecisionPilotBeforeRetreatFix, **ABLATION_AGENTS}
+               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot, 'decision_v0921': DecisionPilot, 'decision_energy_access': DecisionPilotEnergyAccess, 'decision_before_bench_access': DecisionPilotBeforeBenchAccess, 'decision_before_retreat_fix': DecisionPilotBeforeRetreatFix, **ABLATION_AGENTS}
 
 
 COMPARISON_SIDES = ('left', 'right')
