@@ -101,10 +101,21 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
-        for m in [active,*bench]:
-            cards=[m.card]+[c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1
-                             and c.evolves_from.casefold()==m.card.name.casefold()]
-            rest=[x for x in [active,*bench] if x is not m]
+        board=[active,*bench]
+        # Build the known evolution lookup once for all possible attackers.
+        evolutions={}
+        for card in p.hand:
+            if card.kind=='pokemon':
+                evolutions.setdefault((card.stage,card.evolves_from.casefold()),[]).append(card)
+        if active_doomed:
+            bench_access=.68
+        else:
+            retreat=b.retreat_cost(active,bench,p.retreat_discount,b.stadium)
+            bench_access=.68 if active.can_retreat and len(active.energy)>=retreat else .20
+        for m in board:
+            cards=[m.card,*evolutions.get((m.card.stage+1,m.card.name.casefold()),())]
+            rest=[x for x in board if x is not m]
+            access=(.35 if active_doomed else 1.) if m is active else bench_access
             for c in cards:
                 if c is m.card and zone is None:
                     future=m
@@ -114,16 +125,6 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                     future.energy=[*m.energy]+([zone] if zone else [])
                     if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
-                # A benched attacker cannot simply become Active next turn: unless
-                # the current Active is knocked out, a legal retreat is needed.
-                # Keep a small setup value when switching is not yet feasible.
-                if m is active:
-                    access=.35 if active_doomed else 1.
-                elif active_doomed:
-                    access=.68  # forced promotion after a KO
-                else:
-                    retreat=b.retreat_cost(active,bench,p.retreat_discount,b.stadium)
-                    access=.68 if active.can_retreat and len(active.energy)>=retreat else .20
                 best=max(best,min(105.,max(0.,f['value']))*access)
         return best
 
