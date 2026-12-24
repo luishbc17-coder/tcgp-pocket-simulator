@@ -10,6 +10,7 @@ on:
       - 'tests/test_stage32_tactical_activation.py'
       - 'tools/benchmark_stage22_phase4_cumulative.py'
       - 'tools/benchmark_stage23_competitive.py'
+      - 'tools/benchmark_stage33_varied_mobility.py'
       - '.github/workflows/stage22-phase4-cumulative.yml'
       - '.github/workflows/stage23-competitive-control.yml'
       - '.github/workflows/stage26-mobility-scenarios.yml'
@@ -39,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      PYTHONPATH: .:tests
+      PYTHONPATH: .:tests:tools
       OPENBLAS_NUM_THREADS: '1'
     steps:
       - uses: actions/checkout@v4
@@ -58,3 +59,7 @@ jobs:
             unit|speed|competitive-control) python tools/run_quality_gate.py --checks "$CHECKS" ;;
             *) echo "Invalid check selection"; exit 2 ;;
           esac
+
+      - name: Varied mobility diagnostic (720 games)
+        if: ${{ github.event_name == 'pull_request' }}
+        run: python tools/benchmark_stage33_varied_mobility.py
