@@ -17,6 +17,8 @@ on:
       - '.github/workflows/stage10-energy-route-profile.yml'
       - '.github/workflows/stage12-cache-hit-diagnostics.yml'
       - '.github/workflows/stage14-forecast-callsites.yml'
+      - '.github/workflows/stage18-cumulative-performance.yml'
+      - '.github/workflows/stage25-mobility-activation.yml'
   workflow_dispatch:
     inputs:
       checks:
