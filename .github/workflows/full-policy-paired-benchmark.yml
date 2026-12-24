@@ -4,6 +4,8 @@ on:
     paths:
       - 'full_policy_paired_rollout.py'
       - 'legal_mobility_actions.py'
+      - 'experimental_mobility_policy.py'
+      - 'tests/test_experimental_mobility_policy.py'
       - 'tests/test_legal_mobility_actions.py'
       - 'tools/full_policy_paired_benchmark.py'
       - '.github/workflows/full-policy-paired-benchmark.yml'
@@ -30,6 +32,7 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_legal_mobility_actions.py' -v
+      - run: python -m unittest discover -s tests -p 'test_experimental_mobility_policy.py' -v
       - run: python tools/full_policy_paired_benchmark.py
       - uses: actions/upload-artifact@v4
         if: always()
