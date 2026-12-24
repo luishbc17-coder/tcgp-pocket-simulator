@@ -84,4 +84,9 @@ if __name__ == "__main__":
     print(json.dumps({"completed": sum(m["status"] == "completed_policy_comparison"
                                        for m in result["matchups"]),
                       "planned": len(result["matchups"]),
+                      "matchup_deltas": [{
+                          "left": m["left"], "right": m["right"],
+                          "development": m.get("development", {}).get("win_rate_delta_left"),
+                          "reserved": m.get("reserved", {}).get("win_rate_delta_left"),
+                          "status": m["status"]} for m in result["matchups"]],
                       "promote_to_default_ai": False}))
