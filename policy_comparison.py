@@ -67,7 +67,12 @@ def run_comparison(games=1000, seed=930000, policies=POLICIES):
                     tactical_audit=True, keep_replay=False,
                     collect_details=False, collect_outcomes=False)
                 if result['failed'] or result['completed'] != count:
-                    raise RuntimeError('Batch failed: '+repr(result['errors'][:3]))
+                    raise RuntimeError('Batch failed: '+repr(result.get('errors', [])[:3]))
+                outcomes = result['outcomes']
+                if (any(type(outcomes.get(key)) is not int or outcomes[key] < 0
+                        for key in ('left', 'right', 'draw'))
+                        or sum(outcomes[key] for key in ('left', 'right', 'draw')) != count):
+                    raise RuntimeError('Invalid outcome accounting: '+repr(outcomes))
                 completed += result['completed']
                 wins[left_policy] += result['outcomes']['left']
                 wins[right_policy] += result['outcomes']['right']

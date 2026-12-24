@@ -20,6 +20,28 @@ class PolicyComparisonTests(unittest.TestCase):
         self.assertLessEqual(_wilson_interval(100, 100)[1], 1)
 
     @patch('policy_comparison.run_technical_batch')
+    def test_rejects_inconsistent_outcome_accounting(self, batch):
+        batch.return_value = {
+            'completed': 4, 'failed': 0,
+            'outcomes': {'left': 3, 'right': 2, 'draw': 0},
+            'tactical_audit': {'observed_attack_decisions': 0,
+                              'proven_missed_immediate_wins': 0},
+        }
+        with self.assertRaisesRegex(RuntimeError, 'Invalid outcome accounting'):
+            run_comparison(4, policies=('decision_before_bench_access', 'decision_v0921'))
+
+    @patch('policy_comparison.run_technical_batch')
+    def test_rejects_negative_outcomes(self, batch):
+        batch.return_value = {
+            'completed': 4, 'failed': 0,
+            'outcomes': {'left': 5, 'right': -1, 'draw': 0},
+            'tactical_audit': {'observed_attack_decisions': 0,
+                              'proven_missed_immediate_wins': 0},
+        }
+        with self.assertRaisesRegex(RuntimeError, 'Invalid outcome accounting'):
+            run_comparison(4, policies=('decision_before_bench_access', 'decision_v0921'))
+
+    @patch('policy_comparison.run_technical_batch')
     def test_crossover_assignments_and_winner_mapping(self, batch):
         def fake(*args, **kwargs):
             self.assertEqual(kwargs['round_offset'], 0)
