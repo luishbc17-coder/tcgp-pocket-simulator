@@ -1,0 +1,27 @@
+name: Stage 6 route threat cache equivalence
+on:
+  pull_request:
+    paths:
+      - 'decision_pilot_fast_projection.py'
+      - 'tools/stage5_frozen_projection.py'
+      - 'tools/verify_stage6_threat_cache.py'
+      - '.github/workflows/stage6-threat-cache.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  equivalence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest test_pilot_v0921 -v
+      - run: python tools/verify_stage6_threat_cache.py
