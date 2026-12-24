@@ -94,6 +94,13 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
+        # The current Active and retreat cost do not change while comparing
+        # candidate future attacks. Compute bench accessibility once per call.
+        bench_access = .68 if active_doomed else .20
+        if bench and not active_doomed and active.can_retreat:
+            retreat = b.retreat_cost(active, bench, p.retreat_discount, b.stadium)
+            if len(active.energy) >= retreat:
+                bench_access = .68
         for m in [active,*bench]:
             cards=[m.card]+[c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1
                              and c.evolves_from.casefold()==m.card.name.casefold()]
@@ -113,8 +120,7 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 elif active_doomed:
                     access=.68  # forced promotion after a KO
                 else:
-                    retreat=b.retreat_cost(active,bench,p.retreat_discount,b.stadium)
-                    access=.68 if active.can_retreat and len(active.energy)>=retreat else .20
+                    access=bench_access
                 best=max(best,min(105.,max(0.,f['value']))*access)
         return best
 
