@@ -13,7 +13,7 @@ from experimental_mobility_policy import choose_experimental_mobility, mobility_
 from legal_mobility_actions import enumerate_direct_mobility, apply_direct_mobility
 
 
-def run(target=320, start=134000, scan=10000, cohort='development'):
+def run(target=320, start=134000, scan=10000, cohort='development', include_stay=False):
     records = []
     scanned = 0
     for seed in range(start, start + scan):
@@ -29,18 +29,21 @@ def run(target=320, start=134000, scan=10000, cohort='development'):
             continue
         battle, _ = found
         decision = choose_experimental_mobility(battle)
-        if decision.action_id == "stay":
+        if decision.action_id == "stay" and not include_stay:
             continue
         actor = battle.current
         player = battle.players[actor]
         opponent = battle.players[1 - actor]
         active = player.active
-        replacement = player.bench[int(decision.action_id.split(':')[1])]
+        replacement = (player.bench[int(decision.action_id.split(':')[1])]
+                       if decision.action_id != "stay" else active)
         legal = next(a for a in enumerate_direct_mobility(battle)
                      if a.action_id == decision.action_id)
         features = {
             "active_card": active.card.id,
             "replacement_card": replacement.card.id,
+            "selected_stay": decision.action_id == "stay",
+            "legal_retreat_count": len(enumerate_direct_mobility(battle)) - 1,
             "active_remaining_hp": active.max_hp - active.damage,
             "replacement_remaining_hp": replacement.max_hp - replacement.damage,
             "opponent_remaining_hp": (
@@ -92,7 +95,9 @@ def run(target=320, start=134000, scan=10000, cohort='development'):
         by_scenario[scenario] = {
             "pairs": len(subset), "improved": sum(r["improved"] for r in subset),
             "worsened": sum(r["worsened"] for r in subset)}
-    result = {"cohort": cohort, "target": target, "pairs": len(records), "scanned": scanned,
+    result = {"cohort": cohort, "target": target,
+              "stay_decisions": sum(r["action"] == "stay" for r in records),
+              "retreat_decisions": sum(r["action"] != "stay" for r in records), "pairs": len(records), "scanned": scanned,
               "changed_decisions": [r for r in records if r["improved"] or r["worsened"]],
               "mean_point_margin_delta": (sum(r["point_margin_delta"] for r in records) / len(records)
                                           if records else None),
@@ -104,7 +109,9 @@ def run(target=320, start=134000, scan=10000, cohort='development'):
               "worsened": sum(r["worsened"] for r in records),
               "by_scenario": by_scenario, "records": records,
               "policy_improvement_proven": False,
-              "limitations": ["synthetic decks", "only checkpoints where policy chooses retreat",
+              "limitations": ["synthetic decks",
+                              "selection restricted to retreat checkpoints" if not include_stay
+                              else "all sampled checkpoints including stay",
                               "full remaining turn uses RuleAgent", "not tournament holdout",
                               "not a full-turn production policy comparison"]}
     path = Path("reports/experimental_mobility_" + cohort + ".json")
@@ -119,3 +126,4 @@ def run(target=320, start=134000, scan=10000, cohort='development'):
 if __name__ == "__main__":
     run()
     run(target=160, start=190000, scan=10000, cohort="reserved_seeds")
+    run(target=320, start=240000, scan=10000, cohort="all_decisions", include_stay=True)
