@@ -69,7 +69,7 @@ def run(games=120):
                 raise RuntimeError(f"Incomplete varied matchup {i}/{j}: {result['errors'][:2]}")
             side="left" if j==0 else "right"
             counters=result["pilot_counts"][side]
-            for note in result.get("decision_examples",{}).get(side,[]):
+            for note in result.get("pilot_examples",{}).get(side,[]):
                 if note.get("decision") in ("mobility","retreat"):
                     examples.append(dict(matchup=i,side=side,**note))
             outcomes=result["round_outcomes"]
@@ -87,7 +87,11 @@ def run(games=120):
         "discounted_retreats","leaf_used","x_speed_used")}
     print(json.dumps(dict(summary=totals,matchups=rows,
         decision_examples=examples[:40],
+        trace_count=len(examples),
+        trace_status="available" if examples else "not_instrumented",
         note="Stage 35 failure diagnostic: decision examples are descriptive, not causal evidence"),indent=2))
+    if not examples:
+        print("WARNING: agent does not emit decision_records; this diagnostic cannot establish decision-level causes.")
     return totals
 
 if __name__=="__main__":
