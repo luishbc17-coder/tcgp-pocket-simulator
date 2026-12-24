@@ -12,6 +12,11 @@ on:
       - '.github/workflows/stage22-phase4-cumulative.yml'
       - '.github/workflows/stage23-competitive-control.yml'
       - '.github/workflows/stage26-mobility-scenarios.yml'
+      - '.github/workflows/stage2-profiling.yml'
+      - '.github/workflows/stage5-evaluation-profile.yml'
+      - '.github/workflows/stage10-energy-route-profile.yml'
+      - '.github/workflows/stage12-cache-hit-diagnostics.yml'
+      - '.github/workflows/stage14-forecast-callsites.yml'
   workflow_dispatch:
     inputs:
       checks:
