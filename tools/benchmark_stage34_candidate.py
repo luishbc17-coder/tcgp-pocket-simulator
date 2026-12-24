@@ -1,0 +1,88 @@
+"""Stage 34: candidate versus frozen policy on diverse mobility matchups.
+
+The frozen Stage 23 and current policies are intentionally equivalent here.
+Measure whether deck diversity exposes actual mobility choices before claiming
+competitive gains from any candidate. Run with PYTHONPATH=.:tests:tools.
+"""
+import importlib.util
+import json
+from pathlib import Path
+from battle_engine import Card, Attack
+from batch_runner import MODE_AGENTS, run_technical_batch\nfrom stage34_mobility_candidate import Stage34MobilityCandidate
+
+path=Path(__file__).with_name("stage23_frozen_competitive.py")
+spec=importlib.util.spec_from_file_location("stage23_frozen_competitive",path)
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+MODE_AGENTS["stage23_frozen_competitive"]=module.DecisionPilotFastProjection\nMODE_AGENTS["stage34_mobility_candidate"]=Stage34MobilityCandidate
+
+def deck(prefix,style):
+    if style=="mobility":
+        pokemon=[
+            Card(prefix+"tank","Tank","pokemon",hp=150,points=1,element="water",retreat=3,
+                 attacks=(Attack("Heavy",("water","water","water"),100),)),
+            Card(prefix+"finisher","Finisher","pokemon",hp=90,points=1,element="water",retreat=1,
+                 attacks=(Attack("Fast",("water",),70),)),
+            Card(prefix+"pivot","Pivot","pokemon",hp=100,points=1,element="water",retreat=0,
+                 attacks=(Attack("Pivot Hit",("water",),40),)),
+        ]
+        cards=[pokemon[0]]*5+[pokemon[1]]*5+[pokemon[2]]*4
+        cards += [Card(prefix+"leaf","Leaf","supporter",effect="leaf")]*2
+        cards += [Card(prefix+"speed","X Speed","item",effect="x_speed")]*2
+        cards += [Card(prefix+"ball","Ball","item",effect="pokeball")]*2
+    else:
+        cards=[
+            Card(prefix+"heavy","Heavy","pokemon",hp=130,points=1,element="water",retreat=2,
+                 attacks=(Attack("Heavy Hit",("water","water"),90),))]*8
+        cards += [
+            Card(prefix+"quick","Quick","pokemon",hp=80,points=1,element="water",retreat=1,
+                 attacks=(Attack("Quick Hit",("water",),50),))]*8
+        cards += [Card(prefix+"leaf","Leaf","supporter",effect="leaf")]*2
+        cards += [Card(prefix+"ball","Ball","item",effect="pokeball")]*2
+    # Synthetic cards retain their tactical profiles, but each name/id must
+    # appear at most twice under the actual deck validator.
+    from dataclasses import replace
+    occurrences={}
+    normalized=[]
+    for card in cards:
+        n=occurrences.get(card.id,0)
+        occurrences[card.id]=n+1
+        variant=n//2
+        normalized.append(replace(card,id=f"{card.id}_{variant}",name=f"{card.name} {variant}"))
+    cards=normalized
+    assert len(cards)==20
+    return cards
+
+def run(games=120):
+    rows=[]
+    for i,(left,right) in enumerate((("mobility","pressure"),("pressure","mobility"),
+                                      ("mobility","mobility"))):
+        for j,modes in enumerate((("stage34_mobility_candidate","stage23_frozen_competitive"),
+                                  ("stage23_frozen_competitive","stage34_mobility_candidate"))):
+            result=run_technical_batch(deck("a",left),deck("b",right),
+                energy_left=("water",),energy_right=("water",),games=games,
+                seed=133000+i*1000,agent_modes=modes,
+                keep_replay=False,collect_details=False,collect_outcomes=True)
+            if result["failed"] or result["completed"]!=games:
+                raise RuntimeError(f"Incomplete varied matchup {i}/{j}: {result['errors'][:2]}")
+            side="left" if j==0 else "right"
+            counters=result["pilot_counts"][side]
+            outcomes=result["round_outcomes"]
+            wins=sum(x==("left" if j==0 else "right") for x in outcomes)
+            losses=sum(x==("right" if j==0 else "left") for x in outcomes)
+            rows.append(dict(left=left,right=right,candidate_side=side,
+                games=games,candidate_wins=wins,baseline_wins=losses,
+                draws=outcomes.count("draw"),
+                mobility_evaluations=counters.get("mobility_evaluations",0),
+                discounted_retreats=counters.get("discounted_retreats",0),
+                leaf_used=counters.get("leaf_used_for_retreat",0),
+                x_speed_used=counters.get("x_speed_used_for_retreat",0)))
+    totals={k:sum(row[k] for row in rows) for k in (
+        "games","candidate_wins","baseline_wins","draws","mobility_evaluations",
+        "discounted_retreats","leaf_used","x_speed_used")}
+    print(json.dumps(dict(summary=totals,matchups=rows,
+        note="Experimental lower retreat threshold vs frozen Stage 23; only measured wins support a gain"),indent=2))
+    return totals
+
+if __name__=="__main__":
+    run()
