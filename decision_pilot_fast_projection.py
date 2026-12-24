@@ -97,7 +97,13 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 damage=max(damage,hit['damage']+(20 if projected.ability=='snowy_terrain' else 0))
         return damage
 
-    def _next_value(self,b,active,bench,p,foe,*,active_doomed=False):
+    @staticmethod
+    def _evolution_index(p):
+        if evolutions is None:
+            evolutions=self._evolution_index(p)
+        return evolutions
+
+    def _next_value(self,b,active,bench,p,foe,*,active_doomed=False,evolutions=None):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
@@ -128,7 +134,7 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 best=max(best,min(105.,max(0.,f['value']))*access)
         return best
 
-    def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False):
+    def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False,evolutions=None):
         hit=self._forecast(b,active,foe.active,bench,promoted=promoted,owner=p)
         risk=self._threat(b,active,foe,ko=hit['ko'])
         hp=active.max_hp-active.damage
@@ -136,15 +142,15 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         finish=hit['ko'] and (p.points+foe.active.card.points>=3 or not foe.bench)
         danger=risk+10*active.poisoned+20*active.burned>=hp
         penalty=(55+35*active.card.points+(100 if foe.points+active.card.points>=3 else 0)) if danger else 0
-        future=self._next_value(b,active,bench,p,foe,active_doomed=danger)
+        future=self._next_value(b,active,bench,p,foe,active_doomed=danger,evolutions=evolutions)
         score=hit['value']-.14*min(hp,risk)-penalty+.28*future-17*cost-8*items-24*supporter
         if finish: score+=1000
         return dict(name=active.card.name,score=round(score,4),attack=hit['attack'],damage=hit['damage'],
                     threat=risk,hp=hp,ko=hit['ko'],danger=danger,finish=finish,next_turn=round(future,2),cost=cost)
 
-    def _routes(self,b,p,foe,board=None,*,cards=True):
+    def _routes(self,b,p,foe,board=None,*,cards=True,evolutions=None):
         board=board or p.all_in_play(); active,*bench=board
-        rows=[dict(self._evaluate(b,p,foe,active,bench),index=0,leaf=False,speeds=0)]
+        rows=[dict(self._evaluate(b,p,foe,active,bench,evolutions=evolutions),index=0,leaf=False,speeds=0)]
         if p.retreated or not active.can_retreat or not bench: return rows
         hand=p.playable_hand() if cards else []
         leaf=not p.supporter_used and any(c.effect=='leaf' and c.kind=='supporter' for c in hand)
@@ -159,7 +165,7 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 old=replace(active,energy=list(active.energy[need:])); old.clear_active_effects()
                 for i,m in enumerate(bench,1):
                     rest=[x for j,x in enumerate(bench,1) if j!=i]+[old]
-                    row=self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True)
+                    row=self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True,evolutions=evolutions)
                     rows.append(dict(row,index=i,leaf=bool(l),speeds=s))
         return rows
 
@@ -206,9 +212,10 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         if not foe.active: return super().select_energy_target(p)
         legacy=super().select_energy_target(p)
         board=p.all_in_play(); options=[]
+        evolutions=self._evolution_index(p)
         for i,m in enumerate(board):
             projected=list(board); projected[i]=replace(m,energy=[*m.energy,p.selected_energy])
-            route=self._best_route(self._routes(b,p,foe,projected))
+            route=self._best_route(self._routes(b,p,foe,projected,evolutions=evolutions))
             # Reward typed energy progress, but not energy on a doomed Active.
             score=route['score']+(7 if m is legacy else 0)
             options.append(dict(route,name=m.card.name,index=i,score=score,route=route['name']))
@@ -216,7 +223,7 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         prior=next((x for x in options if board[x['index']] is legacy),None)
         if prior and best['score']<prior['score']+12: best=prior
         if legacy is None:
-            stay=self._best_route(self._routes(b,p,foe))
+            stay=self._best_route(self._routes(b,p,foe,evolutions=evolutions))
             if best['score']<stay['score']+12: return None
         self.pilot_counts['energy_evaluations']+=1
         if board[best['index']] is not legacy: self.pilot_counts['energy_changed_from_legacy']+=1
