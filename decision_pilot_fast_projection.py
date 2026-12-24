@@ -158,12 +158,12 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                     rest=[x for j,x in enumerate(bench,1) if j!=i]+[old]
                     key=(need,i)
                     if key not in evaluated:
-                        evaluated[key]=dict(self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True),_supporter=int(l))
+                        evaluated[key]=dict(self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True),_supporter=int(l),_items=s)
                     original=evaluated[key]
                     row=dict(original)
-                    row['score']=round(original['score']+8*(original['items']-s)+24*(int(original['_supporter'])-l),4)
-                    row['items']=s
+                    row['score']=round(original['score']+8*(original['_items']-s)+24*(int(original['_supporter'])-l),4)
                     row.pop('_supporter',None)
+                    row.pop('_items',None)
                     rows.append(dict(row,index=i,leaf=bool(l),speeds=s))
         return rows
 
