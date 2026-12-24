@@ -1,0 +1,48 @@
+name: Profile simulation hotspots
+on:
+  pull_request:
+    paths:
+      - 'policy_comparison.py'
+      - 'batch_runner.py'
+      - 'decision_pilot.py'
+      - '.github/workflows/profile-simulation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Profile 100 synthetic games (50 per assignment)
+        run: |
+          python -m cProfile -o simulation-profile.pstats policy_comparison.py \
+            --games 50 --seed 930000 \
+            --policies decision_before_bench_access decision_v0921 \
+            --output simulation-profile-report.json
+          python - <<'PY'
+          import pstats
+          with open('simulation-profile-top.txt', 'w', encoding='utf-8') as out:
+              stats = pstats.Stats('simulation-profile.pstats', stream=out)
+              stats.strip_dirs().sort_stats('cumulative').print_stats(60)
+              stats.sort_stats('tottime').print_stats(60)
+          PY
+          cat simulation-profile-top.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulation-profile-${{ github.run_id }}
+          path: |
+            simulation-profile.pstats
+            simulation-profile-top.txt
+            simulation-profile-report.json
+          retention-days: 14
