@@ -63,30 +63,35 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         """Maximum visible response with zero or one additional zone energy.
         A KO may expose a new Active. Ignore future draws and hidden hand entirely.
         """
+        # Compute invariant board and retreat feasibility once, rather than
+        # for every potential bench promotion and projected energy.
+        board=foe.all_in_play()
         attackers=foe.bench if ko else [foe.active,*foe.bench]
         damage=0.
-        for m in attackers:
-            if m is None: continue
-            bench_energy_allowed=True
-            if not ko and m is not foe.active:
-                # Retreat discards Energy from the *current Active*, not the
-                # promoted bench attacker. The single projected manual Energy
-                # cannot both fund the retreat and charge the promoted attacker.
-                if not foe.active.can_retreat: continue
+        bench_energy_allowed=True
+        bench_can_promote=True
+        if not ko and foe.bench:
+            if not foe.active.can_retreat:
+                bench_can_promote=False
+            else:
                 retreat_cost=b.retreat_cost(foe.active,foe.bench,0,b.stadium)
                 available=len(foe.active.energy)
-                if available+1<retreat_cost: continue
+                bench_can_promote=available+1>=retreat_cost
                 bench_energy_allowed=available>=retreat_cost
-            bench=[x for x in foe.all_in_play() if x is not m and (not ko or x is not foe.active)]
-            for e in ((None,*foe.energy_types) if bench_energy_allowed else (None,)):
-                # No copy needed for a no-energy projection with no status
-                # change: _forecast only reads the projected attacker.
+        # Identical energy types produce identical projected attackers.
+        energy_options=(None,*dict.fromkeys(foe.energy_types))
+        for m in attackers:
+            if m is None: continue
+            on_bench=not ko and m is not foe.active
+            if on_bench and not bench_can_promote: continue
+            bench=[x for x in board if x is not m and (not ko or x is not foe.active)]
+            options=(None,) if on_bench and not bench_energy_allowed else energy_options
+            for e in options:
                 if e is None and m.status not in ('asleep','paralyzed'):
                     projected=m
                 else:
                     projected=copy(m)
                     projected.energy=[*m.energy]+([e] if e else [])
-                    # Sleep/paralysis might clear by next turn; conservative response.
                     if projected.status in ('asleep','paralyzed'): projected.status=''
                 hit=self._forecast(b,projected,active,bench,promoted=m is not foe.active,future=True)
                 damage=max(damage,hit['damage']+(20 if projected.ability=='snowy_terrain' else 0))
