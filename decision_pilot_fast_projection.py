@@ -23,6 +23,16 @@ class DecisionPilotFastProjection(StrategicAgentV097):
 
     def _forecast(self, b, attacker, defender, bench, *, promoted=False, future=False, owner=None):
         """No RNG, no hidden rival hand/deck. Damage is an estimate, not engine replay."""
+        # Strict identity cache only inside one non-mutating energy decision.
+        # Hold strong references so Python cannot recycle object IDs.
+        cache=getattr(self,'_energy_forecast_cache',None)
+        if cache is not None:
+            refs=(attacker,defender,*bench)
+            key=(tuple(map(id,refs)),promoted,future,id(owner) if owner is not None else None)
+            cached=cache.get(key)
+            if cached is not None:
+                self.pilot_counts['forecast_cache_hits']+=1
+                return cached[1].copy()
         best={'value':0.,'damage':0.,'ko':False,'attack':None}
         if not attacker or not defender or not attacker.can_attack:
             return best
@@ -57,6 +67,8 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 if recoil>=attacker.max_hp-attacker.damage: value-=180
             if best['attack'] is None or value>best['value']:
                 best=dict(value=value,damage=dmg,ko=ko,attack=a.name)
+        if cache is not None:
+            cache[key]=(refs,best.copy())
         return best
 
     def _threat(self,b,active,foe,*,ko=False):
@@ -194,6 +206,14 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         return p.bench[best['index']-1] if best['index'] else None
 
     def select_energy_target(self,p):
+        # Cache lifetime is exactly one decision: no battle state mutations here.
+        self._energy_forecast_cache={}
+        try:
+            return self._select_energy_target_uncached(p)
+        finally:
+            self._energy_forecast_cache=None
+
+    def _select_energy_target_uncached(self,p):
         b=self._context_battle
         if b is None or not p.active or not p.selected_energy: return super().select_energy_target(p)
         foe=b.players[1-b.current]
