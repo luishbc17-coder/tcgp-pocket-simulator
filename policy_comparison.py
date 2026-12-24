@@ -15,7 +15,7 @@ from test_ablation_v09211 import varied
 from test_match_diagnostics import deck
 
 POLICIES = ('tactical', 'planning', 'planning_v0915', 'decision_v0921')
-SUPPORTED_POLICIES = (*POLICIES, 'decision_before_retreat_fix', 'decision_before_bench_access')
+SUPPORTED_POLICIES = (*POLICIES, 'decision_before_retreat_fix', 'decision_before_bench_access', 'decision_energy_access')
 
 
 def _wilson_interval(wins, total, z=1.96):
