@@ -5,6 +5,7 @@ on:
       - 'decision_pilot_fast_projection.py'
       - 'tools/verify_fast_projection.py'
       - 'tools/verify_stage4_incremental.py'
+      - 'tools/stage3_frozen_projection.py'
       - '.github/workflows/stage4-retreat-access.yml'
   workflow_dispatch:
 permissions:
@@ -24,8 +25,6 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest test_pilot_v0921 -v
-      - name: Retrieve frozen Stage 3 baseline
-        run: git show 8d5e99d09569db57a2b916441b3425b1e53e6c47:decision_pilot_fast_projection.py > /tmp/stage3_decision_pilot_fast_projection.py
       - name: Verify incremental Stage 4 speed and outcomes
         run: python tools/verify_stage4_incremental.py
       - name: Compare outcomes and throughput against historical reference
