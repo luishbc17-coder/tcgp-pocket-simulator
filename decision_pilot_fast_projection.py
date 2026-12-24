@@ -4,6 +4,7 @@ Uses bounded deterministic projections, not full two-turn rollouts. All actual
 moves go through the audited engine. The historical strategic policy is unchanged.
 """
 from collections import Counter
+from copy import copy
 from dataclasses import replace
 from strategic_agent import StrategicAgentV097
 from battle_engine import Battle
@@ -83,7 +84,8 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 if e is None and m.status not in ('asleep','paralyzed'):
                     projected=m
                 else:
-                    projected=replace(m,energy=[*m.energy]+([e] if e else []))
+                    projected=copy(m)
+                    projected.energy=[*m.energy]+([e] if e else [])
                     # Sleep/paralysis might clear by next turn; conservative response.
                     if projected.status in ('asleep','paralyzed'): projected.status=''
                 hit=self._forecast(b,projected,active,bench,promoted=m is not foe.active,future=True)
@@ -102,7 +104,9 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 if c is m.card and zone is None:
                     future=m
                 else:
-                    future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
+                    future=copy(m)
+                    future.card=c
+                    future.energy=[*m.energy]+([zone] if zone else [])
                     if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
                 # A benched attacker cannot simply become Active next turn: unless
