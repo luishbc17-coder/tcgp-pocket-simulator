@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import Mock
 from full_policy_paired_rollout import paired_full_policy_rollout, paired_within_turn_rollout
 
 
@@ -9,6 +10,23 @@ class FullPolicyHarnessTests(unittest.TestCase):
             _in_turn = False
         with self.assertRaises(ValueError):
             paired_full_policy_rollout(NotInTurn(), lambda b: None, lambda: None)
+
+    def test_within_turn_rejects_non_callable_resume(self):
+        from tools.stages45_48_counterfactual_batch import checkpoint
+        battle = next((x[0] for seed in range(133000, 133200)
+                       if (x := checkpoint(seed, 6, "mobility", "pressure")) is not None), None)
+        self.assertIsNotNone(battle)
+        with self.assertRaises(TypeError):
+            paired_within_turn_rollout(battle, lambda b: None, None, lambda: None)
+
+    def test_within_turn_rejects_unfinished_resume(self):
+        from tools.stages45_48_counterfactual_batch import checkpoint
+        from battle_engine import RuleAgent
+        battle = next((x[0] for seed in range(133000, 133200)
+                       if (x := checkpoint(seed, 6, "mobility", "pressure")) is not None), None)
+        self.assertIsNotNone(battle)
+        with self.assertRaisesRegex(RuntimeError, "must finish"):
+            paired_within_turn_rollout(battle, lambda b: None, lambda b: None, RuleAgent)
 
     def test_within_turn_requires_real_resume_callback(self):
         class NotInTurn:
