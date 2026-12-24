@@ -5,6 +5,12 @@ on:
       - 'tools/stages49_53_counterfactual_evidence.py'
       - '.github/workflows/stages49-53-counterfactual.yml'
   workflow_dispatch:
+  push:
+    branches:
+      - 'experiments/stages49-53-counterfactual-evidence'
+    paths:
+      - 'tools/stages49_53_counterfactual_evidence.py'
+      - '.github/workflows/stages49-53-counterfactual.yml'
 permissions:
   contents: read
 jobs:
