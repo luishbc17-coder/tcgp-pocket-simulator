@@ -12,6 +12,8 @@ class ExperimentalMobilityAgentTests(unittest.TestCase):
         agent = ExperimentalMobilityAgent()
         self.assertEqual(agent.mobility_decisions, 0)
         self.assertEqual(agent.mobility_retreats, 0)
+        self.assertEqual(dict(agent.pilot_counts), {})
+        self.assertEqual(agent.decision_records, [])
 
 
 if __name__ == "__main__":
