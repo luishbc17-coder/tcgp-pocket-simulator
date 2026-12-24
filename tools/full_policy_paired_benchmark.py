@@ -15,7 +15,10 @@ def measure(start=133000, scan=240, target=24):
     for seed in range(start, start + scan):
         if len(records) >= target:
             break
-        found = checkpoint(seed, 6, "mobility", "pressure")
+        scenario = (("mobility", "pressure", 4), ("pressure", "mobility", 6),
+                    ("mobility", "mobility", 8))[len(records) % 3]
+        left_style, right_style, turn = scenario
+        found = checkpoint(seed, turn, left_style, right_style)
         if found is None:
             continue
         battle, cost = found
@@ -29,6 +32,7 @@ def measure(start=133000, scan=240, target=24):
         a, b = result["baseline"], result["experimental"]
         records.append({
             "seed": seed, "actor": actor, "retreat_cost": cost,
+            "scenario": f"{left_style}_vs_{right_style}_turn_{turn}",
             "incoming": incoming, "baseline_winner": a["winner"],
             "candidate_winner": b["winner"],
             "baseline_points": a["points"], "candidate_points": b["points"],
@@ -44,7 +48,14 @@ def measure(start=133000, scan=240, target=24):
     improved = sum(x["retreat_improved"] for x in records)
     worsened = sum(x["retreat_worsened"] for x in records)
     unchanged = len(records) - improved - worsened
-    return {"pairs": len(records), "retreat_improved": improved,
+    by_scenario = {}
+    for scenario in sorted({r["scenario"] for r in records}):
+        group = [r for r in records if r["scenario"] == scenario]
+        by_scenario[scenario] = {"pairs": len(group),
+            "improved": sum(r["retreat_improved"] for r in group),
+            "worsened": sum(r["retreat_worsened"] for r in group)}
+    return {"pairs": len(records), "by_scenario": by_scenario,
+            "retreat_improved": improved,
             "retreat_worsened": worsened, "same_winner": unchanged,
             "net_win_changes": improved - worsened,
             "records": records,
@@ -64,6 +75,7 @@ def main():
                       "retreat_worsened": first["retreat_worsened"],
                       "same_winner": first["same_winner"],
                       "net_win_changes": first["net_win_changes"],
+                      "by_scenario": first["by_scenario"],
                       "report": str(path), "deterministic": True}))
 
 
