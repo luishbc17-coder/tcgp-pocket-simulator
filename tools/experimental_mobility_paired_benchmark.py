@@ -89,13 +89,29 @@ def run(target=320, start=134000, scan=10000, cohort='development', include_stay
                         "turn_delta": (
                             result["experimental"]["turns"]
                             - result["baseline"]["turns"])})
+    by_action = {}
+    for kind in ("stay", "retreat"):
+        subset = [r for r in records if (r["action"] == "stay") == (kind == "stay")]
+        by_action[kind] = {
+            "pairs": len(subset),
+            "improved": sum(r["improved"] for r in subset),
+            "worsened": sum(r["worsened"] for r in subset),
+            "mean_point_margin_delta": (
+                sum(r["point_margin_delta"] for r in subset) / len(subset)
+                if subset else None),
+        }
+    # A no-op stay intervention must exactly reproduce the baseline.
+    if any(r["improved"] or r["worsened"] or r["point_margin_delta"]
+           or r["energy_delta"] or r["turn_delta"]
+           for r in records if r["action"] == "stay"):
+        raise AssertionError("Stay/no-op branches diverged under paired replay")
     by_scenario = {}
     for scenario in sorted({r["scenario"] for r in records}):
         subset = [r for r in records if r["scenario"] == scenario]
         by_scenario[scenario] = {
             "pairs": len(subset), "improved": sum(r["improved"] for r in subset),
             "worsened": sum(r["worsened"] for r in subset)}
-    result = {"cohort": cohort, "target": target,
+    result = {"cohort": cohort, "target": target, "by_action": by_action,
               "stay_decisions": sum(r["action"] == "stay" for r in records),
               "retreat_decisions": sum(r["action"] != "stay" for r in records), "pairs": len(records), "scanned": scanned,
               "changed_decisions": [r for r in records if r["improved"] or r["worsened"]],
