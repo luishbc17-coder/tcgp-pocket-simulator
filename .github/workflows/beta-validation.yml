@@ -25,6 +25,8 @@ jobs:
       - run: python -m pip install -r requirements.txt ruff 'coverage>=7.6,<8'
       - run: python -m compileall -q .
       - run: ruff check --select E9,F63,F7,F82 .
+      - name: Testes de continuações pareadas com política completa
+        run: python -m unittest discover -s tests -p 'test_full_policy_paired_rollout.py' -v
       - name: Testes da mobilidade experimental
         run: python -m unittest discover -s tests -p 'test_tactical_mobility_experiment.py' -v
       - name: Testes rápidos de regressão tática
