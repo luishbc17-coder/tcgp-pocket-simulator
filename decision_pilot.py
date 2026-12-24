@@ -100,8 +100,13 @@ class DecisionPilot(StrategicAgentV097):
                              and c.evolves_from.casefold()==m.card.name.casefold()]
             rest=[x for x in [active,*bench] if x is not m]
             for c in cards:
-                future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
-                if c is not m.card: future.clear_active_effects()
+                # An unchanged card with no projected attachment can be read
+                # directly: _forecast only inspects the attacker and board.
+                if c is m.card and not zone:
+                    future=m
+                else:
+                    future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
+                    if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
                 # A benched attacker cannot simply become Active next turn: unless
                 # the current Active is knocked out, a legal retreat is needed.
