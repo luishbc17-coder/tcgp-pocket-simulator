@@ -87,5 +87,35 @@ class MobilityScenarios(unittest.TestCase):
         self.assertFalse(own.supporter_used)
 
 
+    def test_route_selection_prioritizes_existing_immediate_win(self):
+        agent=DecisionPilotFastProjection()
+        routes=[{"index":0,"score":100,"finish":True},
+                {"index":1,"score":250,"finish":False}]
+        self.assertEqual(agent._best_route(routes)["index"],0)
+
+    def test_route_selection_accepts_decisive_promotion(self):
+        agent=DecisionPilotFastProjection()
+        routes=[{"index":0,"score":100,"finish":False},
+                {"index":1,"score":116,"finish":True}]
+        self.assertEqual(agent._best_route(routes)["index"],1)
+
+    def test_no_retreat_if_mobility_already_spent(self):
+        battle,own,agent=self.fixture()
+        own.retreated=True
+        before=(own.active,own.bench[:],own.hand[:])
+        agent._leaf_retreat_when_useful(battle)
+        self.assertEqual((own.active,own.bench[:],own.hand[:]),before)
+
+    def test_pre_energy_gate_allows_sufficient_advantage(self):
+        battle,own,agent=self.fixture()
+        own.energy_used=False
+        battle.turn=2
+        rows=[{"index":0,"score":100,"finish":False},
+              {"index":1,"score":155,"finish":False,"leaf":True,"speeds":0}]
+        with patch.object(agent,"_routes",return_value=rows):
+            agent._leaf_retreat_when_useful(battle)
+        self.assertEqual(own.active.card.id,"strong")
+        self.assertTrue(own.supporter_used)
+
 if __name__=="__main__":
     unittest.main()
