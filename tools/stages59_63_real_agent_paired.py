@@ -20,6 +20,8 @@ load("stage59_candidate", "stage25_mobility_instrumented.py")
 
 def measure():
     rows=[]
+    route_checks=0
+    route_changes=0
     totals={"candidate_wins":0,"baseline_wins":0,"draws":0,"games":0}
     for matchup,(a,b) in enumerate((("a","b"),("b","a"))):
         for orientation in range(2):
@@ -31,6 +33,9 @@ def measure():
             if result["failed"] or result["completed"]!=40:
                 raise RuntimeError(f"Incomplete games: {matchup}/{orientation}")
             outcomes=result["round_outcomes"]
+            counts=result["pilot_counts"]["left" if orientation==0 else "right"]
+            route_checks+=counts.get("stage25_route_checks",0)
+            route_changes+=counts.get("stage25_route_threshold_changes",0)
             side="left" if orientation==0 else "right"
             opponent="right" if orientation==0 else "left"
             row={"matchup":f"{a}_vs_{b}","candidate_side":side,"games":len(outcomes),
@@ -46,6 +51,8 @@ def measure():
             "candidate":"stage25_mobility_instrumented",
             "engine":"run_technical_batch","seed_base":159000,
             "summary":totals,"rows":rows,
+            "route_checks":route_checks,"route_threshold_changes":route_changes,
+            "candidate_activated":route_changes>0,
             "promotion_allowed":False,
             "limitations":["small exploratory sample","two synthetic diagnostic decks",
                            "not a broad meta validation","no production policy modification"]}
@@ -57,5 +64,7 @@ def main():
     path.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(result,indent=2))
     print("REAL_ENGINE_GAMES_COMPLETE")
+    if not result["candidate_activated"]:
+        print("WARNING: candidate threshold never changed a route; win-rate parity is not evidence of policy quality")
 
 if __name__=="__main__": main()
