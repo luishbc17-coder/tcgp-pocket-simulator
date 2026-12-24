@@ -55,6 +55,9 @@ jobs:
                   'pairs': data['pairs'],
               })
           speeds = [sample['games_per_second'] for sample in samples]
+          # Deterministic seeds must yield identical outcomes in every repeat.
+          if any(sample['pairs'] != samples[0]['pairs'] for sample in samples[1:]):
+              raise SystemExit('ERROR: identical-seed trials produced different outcomes')
           report = {
               'trials': samples,
               'median_games_per_second': statistics.median(speeds),
@@ -66,6 +69,9 @@ jobs:
           Path('bench-repeat-summary.json').write_text(
               json.dumps(report, indent=2), encoding='utf-8')
           print(json.dumps(report, indent=2))
+          if report['relative_range_pct'] > 15:
+              print('WARNING: runner throughput varied by more than 15%; '
+                    'do not attribute small differences to code changes.')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
