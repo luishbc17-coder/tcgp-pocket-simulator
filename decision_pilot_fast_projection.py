@@ -118,9 +118,18 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 best=max(best,min(105.,max(0.,f['value']))*access)
         return best
 
-    def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False):
+    def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False,threat_cache=None):
         hit=self._forecast(b,active,foe.active,bench,promoted=promoted,owner=p)
-        risk=self._threat(b,active,foe,ko=hit['ko'])
+        # Route candidates may revisit the same promoted Active with different
+        # retreat discounts. Threat depends on defender, foe and KO, not on
+        # our bench or the cost of reaching this Active.
+        key=(id(active), hit['ko'])
+        if threat_cache is not None and key in threat_cache:
+            risk=threat_cache[key]
+        else:
+            risk=self._threat(b,active,foe,ko=hit['ko'])
+            if threat_cache is not None:
+                threat_cache[key]=risk
         hp=active.max_hp-active.damage
         # A known KO that finishes the game dominates resource savings.
         finish=hit['ko'] and (p.points+foe.active.card.points>=3 or not foe.bench)
@@ -134,7 +143,8 @@ class DecisionPilotFastProjection(StrategicAgentV097):
 
     def _routes(self,b,p,foe,board=None,*,cards=True):
         board=board or p.all_in_play(); active,*bench=board
-        rows=[dict(self._evaluate(b,p,foe,active,bench),index=0,leaf=False,speeds=0)]
+        threat_cache={}
+        rows=[dict(self._evaluate(b,p,foe,active,bench,threat_cache=threat_cache),index=0,leaf=False,speeds=0)]
         if p.retreated or not active.can_retreat or not bench: return rows
         hand=p.playable_hand() if cards else []
         leaf=not p.supporter_used and any(c.effect=='leaf' and c.kind=='supporter' for c in hand)
@@ -149,7 +159,7 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 old=replace(active,energy=list(active.energy[need:])); old.clear_active_effects()
                 for i,m in enumerate(bench,1):
                     rest=[x for j,x in enumerate(bench,1) if j!=i]+[old]
-                    row=self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True)
+                    row=self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True,threat_cache=threat_cache)
                     rows.append(dict(row,index=i,leaf=bool(l),speeds=s))
         return rows
 
