@@ -132,6 +132,10 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                     if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
                 best=max(best,min(105.,max(0.,f['value']))*access)
+                # The active route is capped at 105; bench routes are capped
+                # at 105 * .68, so no later candidate can improve this value.
+                if best>=105.:
+                    return best
         return best
 
     def _evaluate(self,b,p,foe,active,bench,*,cost=0,items=0,supporter=False,promoted=False,evolutions=None):
