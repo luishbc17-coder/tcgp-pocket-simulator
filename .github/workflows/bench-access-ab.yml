@@ -29,9 +29,49 @@ jobs:
           python policy_comparison.py --games 2500 --seed 930000 \
             --policies decision_before_bench_access decision_v0921 \
             --output bench-access-ab.json
+      - name: Repeated same-run throughput probes (three identical 200-game trials)
+        run: |
+          python - <<'PY'
+          import json
+          import subprocess
+          import statistics
+          from pathlib import Path
+
+          samples = []
+          for trial in range(3):
+              output = f'bench-repeat-{trial + 1}.json'
+              subprocess.run([
+                  'python', 'policy_comparison.py', '--games', '100',
+                  '--seed', '930000', '--policies',
+                  'decision_before_bench_access', 'decision_v0921',
+                  '--output', output,
+              ], check=True)
+              data = json.loads(Path(output).read_text(encoding='utf-8'))
+              samples.append({
+                  'trial': trial + 1,
+                  'games_per_second': data['games_per_second'],
+                  'elapsed_seconds': data['elapsed_seconds'],
+                  'total_games': data['total_games'],
+                  'pairs': data['pairs'],
+              })
+          speeds = [sample['games_per_second'] for sample in samples]
+          report = {
+              'trials': samples,
+              'median_games_per_second': statistics.median(speeds),
+              'min_games_per_second': min(speeds),
+              'max_games_per_second': max(speeds),
+              'relative_range_pct': 100 * (max(speeds) - min(speeds)) / statistics.median(speeds),
+              'note': 'Same-run stability probe; not a causal before/after speedup test.',
+          }
+          Path('bench-repeat-summary.json').write_text(
+              json.dumps(report, indent=2), encoding='utf-8')
+          print(json.dumps(report, indent=2))
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: bench-access-ab-${{ github.run_id }}
-          path: bench-access-ab.json
+          path: |
+            bench-access-ab.json
+            bench-repeat-*.json
           retention-days: 14
