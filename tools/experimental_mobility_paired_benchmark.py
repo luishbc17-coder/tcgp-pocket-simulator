@@ -105,6 +105,17 @@ def run(target=320, start=134000, scan=10000, cohort='development', include_stay
            or r["energy_delta"] or r["turn_delta"]
            for r in records if r["action"] == "stay"):
         raise AssertionError("Stay/no-op branches diverged under paired replay")
+    by_scenario_action = {}
+    for scenario in sorted({r["scenario"] for r in records}):
+        by_scenario_action[scenario] = {}
+        for kind in ("stay", "retreat"):
+            subset = [r for r in records if r["scenario"] == scenario
+                      and (r["action"] == "stay") == (kind == "stay")]
+            by_scenario_action[scenario][kind] = {
+                "pairs": len(subset),
+                "improved": sum(r["improved"] for r in subset),
+                "worsened": sum(r["worsened"] for r in subset),
+            }
     by_scenario = {}
     for scenario in sorted({r["scenario"] for r in records}):
         subset = [r for r in records if r["scenario"] == scenario]
@@ -123,7 +134,8 @@ def run(target=320, start=134000, scan=10000, cohort='development', include_stay
                                   if records else None),
               "improved": sum(r["improved"] for r in records),
               "worsened": sum(r["worsened"] for r in records),
-              "by_scenario": by_scenario, "records": records,
+              "by_scenario": by_scenario, "by_scenario_action": by_scenario_action,
+              "records": records,
               "policy_improvement_proven": False,
               "limitations": ["synthetic decks",
                               "selection restricted to retreat checkpoints" if not include_stay
