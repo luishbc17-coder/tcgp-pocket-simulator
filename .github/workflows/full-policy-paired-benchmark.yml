@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'full_policy_paired_rollout.py'
+      - 'legal_mobility_actions.py'
+      - 'tests/test_legal_mobility_actions.py'
       - 'tools/full_policy_paired_benchmark.py'
       - '.github/workflows/full-policy-paired-benchmark.yml'
   push:
@@ -27,6 +29,7 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_legal_mobility_actions.py' -v
       - run: python tools/full_policy_paired_benchmark.py
       - uses: actions/upload-artifact@v4
         if: always()
