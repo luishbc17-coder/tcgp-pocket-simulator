@@ -87,6 +87,14 @@ def run(games=120):
             side="left" if j==0 else "right"
             counters=result["pilot_counts"][side]
             outcome_by_seed={r["seed"]:r["outcome"] for r in result.get("rounds",[])}
+            for trace_side in ("left","right"):
+                for trace in result.get("pilot_examples",{}).get(trace_side,[]):
+                    if trace.get("decision") not in ("mobility","retreat"):
+                        continue
+                    options=trace.get("alternatives",[])
+                    signature=tuple(sorted((str(x.get("name")),x.get("index"),x.get("cost"),x.get("leaf"),x.get("speeds")) for x in options))
+                    key=(i,trace.get("seed"),trace.get("turn"),trace.get("player"),trace_side)
+                    paired.setdefault(key,[]).append((trace.get("chosen"),signature,"candidate" if trace_side==side else "baseline"))
             for note in result.get("pilot_examples",{}).get(side,[]):
                 if note.get("decision") in ("mobility","retreat"):
                     outcome=outcome_by_seed.get(note["seed"])
@@ -103,11 +111,6 @@ def run(games=120):
                     else:
                         category="insufficient_alternatives"
                     if lost: categories[category]+=1
-                    key=(i, note.get("seed"), note.get("turn"), note.get("player"), side)
-                    # Match identical public-board options across policies only when
-                    # seed/turn/player/side and route signatures agree.
-                    signature=tuple(sorted((x.get("name"),x.get("index"),x.get("cost"),x.get("leaf"),x.get("speeds")) for x in alternatives))
-                    paired.setdefault(key,[]).append((note.get("chosen"),signature,category,lost))
                     if len(alternatives)<2:
                         quality["single_route"]+=1
                     elif not any(x.get("index",0)>0 for x in alternatives):
@@ -128,7 +131,7 @@ def run(games=120):
                 leaf_used=counters.get("leaf_used_for_retreat",0),
                 x_speed_used=counters.get("x_speed_used_for_retreat",0)))
     for key,records in paired.items():
-        if len(records)<2:
+        if len(records)<2 or len({r[2] for r in records})<2:
             pair_counts["unpaired"]+=1
             continue
         first=records[0]
