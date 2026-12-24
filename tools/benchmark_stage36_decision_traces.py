@@ -9,13 +9,23 @@ from pathlib import Path
 from battle_engine import Card, Attack
 from batch_runner import MODE_AGENTS, run_technical_batch
 from stage35_risk_candidate import Stage35RiskCandidate
+from strategic_agent import StrategicAgentV097
 
 path=Path(__file__).with_name("stage23_frozen_competitive.py")
 spec=importlib.util.spec_from_file_location("stage23_frozen_competitive",path)
 module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 MODE_AGENTS["stage23_frozen_competitive"]=module.DecisionPilotFastProjection
-MODE_AGENTS["stage35_risk_candidate"]=Stage35RiskCandidate
+class TraceCandidate(Stage35RiskCandidate):
+    def _note(self, decision, chosen, alternatives, reason):
+        StrategicAgentV097._note(self, decision, chosen, alternatives, reason)
+
+class TraceFrozen(module.DecisionPilotFastProjection):
+    def _note(self, decision, chosen, alternatives, reason):
+        StrategicAgentV097._note(self, decision, chosen, alternatives, reason)
+
+MODE_AGENTS["stage35_risk_candidate"]=TraceCandidate
+MODE_AGENTS["stage23_frozen_competitive"]=TraceFrozen
 
 def deck(prefix,style):
     if style=="mobility":
