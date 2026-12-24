@@ -86,15 +86,20 @@ class DecisionPilotFastProjection(StrategicAgentV097):
             if on_bench and not bench_can_promote: continue
             bench=[x for x in board if x is not m and (not ko or x is not foe.active)]
             options=(None,) if on_bench and not bench_energy_allowed else energy_options
+            asleep=m.status in ('asleep','paralyzed')
+            bonus=20 if m.ability=='snowy_terrain' else 0
+            promoted=m is not foe.active
             for e in options:
-                if e is None and m.status not in ('asleep','paralyzed'):
+                if e is None and not asleep:
                     projected=m
                 else:
                     projected=copy(m)
                     projected.energy=[*m.energy]+([e] if e else [])
-                    if projected.status in ('asleep','paralyzed'): projected.status=''
-                hit=self._forecast(b,projected,active,bench,promoted=m is not foe.active,future=True)
-                damage=max(damage,hit['damage']+(20 if projected.ability=='snowy_terrain' else 0))
+                    if asleep: projected.status=''
+                hit=self._forecast(b,projected,active,bench,promoted=promoted,future=True)
+                candidate=hit['damage']+bonus
+                if candidate>damage:
+                    damage=candidate
         return damage
 
     @staticmethod
