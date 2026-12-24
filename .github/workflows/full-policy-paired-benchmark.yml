@@ -68,7 +68,7 @@ jobs:
           python tools/registered_deck_compilation.py /tmp/pocket-gameplay.json --limit 12
           python tools/registered_deck_matchups.py /tmp/pocket-gameplay.json --limit 12 --games 32
           python tools/registered_deck_regression.py reports/registered_deck_technical_matchups.json
-          python tools/registered_deck_policy_comparison.py /tmp/pocket-gameplay.json --limit 12 --games 64
+          python tools/registered_deck_policy_comparison.py /tmp/pocket-gameplay.json --limit 12 --games 64 --diverse
       - run: python tools/full_policy_paired_benchmark.py
       - run: python tools/experimental_mobility_paired_benchmark.py
       - uses: actions/upload-artifact@v4
