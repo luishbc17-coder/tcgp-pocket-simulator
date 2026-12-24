@@ -56,7 +56,18 @@ jobs:
               })
           speeds = [sample['games_per_second'] for sample in samples]
           # Deterministic seeds must yield identical outcomes in every repeat.
-          if any(sample['pairs'] != samples[0]['pairs'] for sample in samples[1:]):
+          # Pair reports contain elapsed_seconds and games_per_second:
+          # compare only game outcomes, never timing metadata.
+          def outcome_signature(sample):
+              return [
+                  (pair['completed'], pair['failed'], pair['wins'], pair['draws'],
+                   [(row['completed'], row['wins'], row['draws'],
+                     row['audited_attacks'], row['missed_immediate_wins'])
+                    for row in pair['assignments']])
+                  for pair in sample['pairs']
+              ]
+          if any(outcome_signature(sample) != outcome_signature(samples[0])
+                 for sample in samples[1:]):
               raise SystemExit('ERROR: identical-seed trials produced different outcomes')
           report = {
               'trials': samples,
