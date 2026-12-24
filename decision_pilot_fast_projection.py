@@ -99,8 +99,10 @@ class DecisionPilotFastProjection(StrategicAgentV097):
 
     @staticmethod
     def _evolution_index(p):
-        if evolutions is None:
-            evolutions=self._evolution_index(p)
+        evolutions={}
+        for card in p.hand:
+            if card.kind=='pokemon':
+                evolutions.setdefault((card.stage,card.evolves_from.casefold()),[]).append(card)
         return evolutions
 
     def _next_value(self,b,active,bench,p,foe,*,active_doomed=False,evolutions=None):
@@ -108,11 +110,9 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         best=0.
         zone=p.zone_next or p.selected_energy
         board=[active,*bench]
-        # Build the known evolution lookup once for all possible attackers.
-        evolutions={}
-        for card in p.hand:
-            if card.kind=='pokemon':
-                evolutions.setdefault((card.stage,card.evolves_from.casefold()),[]).append(card)
+        # Reuse the caller's ordered lookup across projected energy targets.
+        if evolutions is None:
+            evolutions=self._evolution_index(p)
         if active_doomed:
             bench_access=.68
         else:
