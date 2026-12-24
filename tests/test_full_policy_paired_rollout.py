@@ -1,5 +1,6 @@
 import unittest
-from unittest.mock import Mock
+import sys
+from pathlib import Path
 from full_policy_paired_rollout import paired_full_policy_rollout, paired_within_turn_rollout
 
 
@@ -12,6 +13,7 @@ class FullPolicyHarnessTests(unittest.TestCase):
             paired_full_policy_rollout(NotInTurn(), lambda b: None, lambda: None)
 
     def test_within_turn_rejects_non_callable_resume(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
         from tools.stages45_48_counterfactual_batch import checkpoint
         battle = next((x[0] for seed in range(133000, 133200)
                        if (x := checkpoint(seed, 6, "mobility", "pressure")) is not None), None)
