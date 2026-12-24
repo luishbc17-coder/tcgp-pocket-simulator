@@ -9,11 +9,11 @@ from pathlib import Path
 from battle_engine import RuleAgent
 from tools.stages45_48_counterfactual_batch import checkpoint
 from full_policy_paired_rollout import paired_within_turn_rollout
-from experimental_mobility_policy import choose_experimental_mobility
+from experimental_mobility_policy import choose_experimental_mobility, mobility_candidates
 from legal_mobility_actions import enumerate_direct_mobility, apply_direct_mobility
 
 
-def run(target=320, start=134000, scan=10000):
+def run(target=320, start=134000, scan=10000, cohort='development'):
     records = []
     scanned = 0
     for seed in range(start, start + scan):
@@ -32,6 +32,30 @@ def run(target=320, start=134000, scan=10000):
         if decision.action_id == "stay":
             continue
         actor = battle.current
+        player = battle.players[actor]
+        opponent = battle.players[1 - actor]
+        active = player.active
+        replacement = player.bench[int(decision.action_id.split(':')[1])]
+        legal = next(a for a in enumerate_direct_mobility(battle)
+                     if a.action_id == decision.action_id)
+        features = {
+            "active_card": active.card.id,
+            "replacement_card": replacement.card.id,
+            "active_remaining_hp": active.max_hp - active.damage,
+            "replacement_remaining_hp": replacement.max_hp - replacement.damage,
+            "opponent_remaining_hp": (
+                opponent.active.max_hp - opponent.active.damage if opponent.active else None),
+            "active_energy": len(active.energy),
+            "replacement_energy": len(replacement.energy),
+            "retreat_energy_cost": legal.energy_cost,
+            "points_before": [p.points for p in battle.players],
+            "turn_at_checkpoint": battle.turn,
+            "scores": {c.action_id: {
+                "knockout_risk": c.knockout_risk,
+                "offensive_readiness": c.offensive_readiness,
+                "energy_cost": c.energy_cost}
+                for c in mobility_candidates(battle)},
+        }
         def intervention(candidate):
             action = next(a for a in enumerate_direct_mobility(candidate)
                           if a.action_id == decision.action_id)
@@ -44,18 +68,38 @@ def run(target=320, start=134000, scan=10000):
             continue
         base = result["baseline"]["winner"]
         experiment = result["experimental"]["winner"]
-        records.append({"seed": seed, "scenario": f"{left}_vs_{right}_turn_{turn}",
+        records.append({"cohort": cohort, "features": features, "seed": seed, "scenario": f"{left}_vs_{right}_turn_{turn}",
                         "action": decision.action_id, "actor": actor,
                         "baseline_winner": base, "experimental_winner": experiment,
                         "improved": base != actor and experiment == actor,
-                        "worsened": base == actor and experiment != actor})
+                        "worsened": base == actor and experiment != actor,
+                        "baseline_points": result["baseline"]["points"],
+                        "experimental_points": result["experimental"]["points"],
+                        "point_margin_delta": (
+                            result["experimental"]["points"][actor]
+                            - result["experimental"]["points"][1 - actor]
+                            - result["baseline"]["points"][actor]
+                            + result["baseline"]["points"][1 - actor]),
+                        "energy_delta": (
+                            result["experimental"]["remaining_energy"][actor]
+                            - result["baseline"]["remaining_energy"][actor]),
+                        "turn_delta": (
+                            result["experimental"]["turns"]
+                            - result["baseline"]["turns"])})
     by_scenario = {}
     for scenario in sorted({r["scenario"] for r in records}):
         subset = [r for r in records if r["scenario"] == scenario]
         by_scenario[scenario] = {
             "pairs": len(subset), "improved": sum(r["improved"] for r in subset),
             "worsened": sum(r["worsened"] for r in subset)}
-    result = {"target": target, "pairs": len(records), "scanned": scanned,
+    result = {"cohort": cohort, "target": target, "pairs": len(records), "scanned": scanned,
+              "changed_decisions": [r for r in records if r["improved"] or r["worsened"]],
+              "mean_point_margin_delta": (sum(r["point_margin_delta"] for r in records) / len(records)
+                                          if records else None),
+              "mean_energy_delta": (sum(r["energy_delta"] for r in records) / len(records)
+                                    if records else None),
+              "mean_turn_delta": (sum(r["turn_delta"] for r in records) / len(records)
+                                  if records else None),
               "improved": sum(r["improved"] for r in records),
               "worsened": sum(r["worsened"] for r in records),
               "by_scenario": by_scenario, "records": records,
@@ -63,10 +107,10 @@ def run(target=320, start=134000, scan=10000):
               "limitations": ["synthetic decks", "only checkpoints where policy chooses retreat",
                               "full remaining turn uses RuleAgent", "not tournament holdout",
                               "not a full-turn production policy comparison"]}
-    path = Path("reports/experimental_mobility_paired.json")
+    path = Path("reports/experimental_mobility_" + cohort + ".json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(result, indent=2) + chr(10), encoding="utf-8")
-    print(json.dumps({k: v for k, v in result.items() if k != "records"}))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("records", "changed_decisions")}))
     if len(records) < target:
         raise AssertionError(f"Insufficient retreat-decision pairs: {len(records)}/{target}")
     return result
@@ -74,3 +118,4 @@ def run(target=320, start=134000, scan=10000):
 
 if __name__ == "__main__":
     run()
+    run(target=160, start=190000, scan=10000, cohort="reserved_seeds")
