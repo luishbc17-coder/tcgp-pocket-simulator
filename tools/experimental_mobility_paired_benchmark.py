@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from battle_engine import RuleAgent
 from tools.stages45_48_counterfactual_batch import checkpoint
-from full_policy_paired_rollout import paired_full_policy_rollout
+from full_policy_paired_rollout import paired_within_turn_rollout
 from experimental_mobility_policy import choose_experimental_mobility
 from legal_mobility_actions import enumerate_direct_mobility, apply_direct_mobility
 
@@ -36,7 +36,7 @@ def run(target=320, start=134000, scan=10000):
             action = next(a for a in enumerate_direct_mobility(candidate)
                           if a.action_id == decision.action_id)
             apply_direct_mobility(candidate, action)
-        result = paired_full_policy_rollout(battle, intervention, RuleAgent)
+        result = paired_within_turn_rollout(\n            battle, intervention,\n            lambda active: RuleAgent().play_turn(active, already_started=True),\n            RuleAgent)
         if not result["complete"]:
             continue
         base = result["baseline"]["winner"]
@@ -58,7 +58,7 @@ def run(target=320, start=134000, scan=10000):
               "by_scenario": by_scenario, "records": records,
               "policy_improvement_proven": False,
               "limitations": ["synthetic decks", "only checkpoints where policy chooses retreat",
-                              "forced end of intervention turn", "not tournament holdout",
+                              "full remaining turn uses RuleAgent", "not tournament holdout",
                               "not a full-turn production policy comparison"]}
     path = Path("reports/experimental_mobility_paired.json")
     path.parent.mkdir(parents=True, exist_ok=True)
