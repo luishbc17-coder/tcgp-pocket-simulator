@@ -26,22 +26,32 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         best={'value':0.,'damage':0.,'ko':False,'attack':None}
         if not attacker or not defender or not attacker.can_attack:
             return best
+        # Values invariant across attack candidates; this hot path executes
+        # hundreds of thousands of times in the fixed-seed CPU profile.
+        remaining=max(0,defender.max_hp-defender.damage)
+        ko_reward=115+40*defender.card.points
+        supporter=owner.active_damage_supporter if owner is not None and not future else ''
+        can_pay=b.can_pay_energy
+        forecast_damage=self.predicted_damage
+        resource_check=b.has_attack_resources
+        confused=attacker.status=='confused'
+        mirror_pending=attacker.mirror_shot_pending
+        disguise_ready=defender.disguise_ready
         for a in Battle.available_attacks(attacker,[attacker,*bench]):
             if a.effect=='hexing_flight' and not promoted and attacker.entered_active_at!=b.turn:
                 continue
-            if not b.can_pay_energy(attacker,a,defender,attack_supporter=owner.active_damage_supporter if owner and not future else ''):
+            if not can_pay(attacker,a,defender,attack_supporter=supporter):
                 continue
-            if owner is not None and not future and not b.has_attack_resources(owner,a):
+            if owner is not None and not future and not resource_check(owner,a):
                 continue
-            dmg=self.predicted_damage(attacker,defender,a,len(bench),stadium=b.stadium)
+            dmg=forecast_damage(attacker,defender,a,len(bench),stadium=b.stadium)
             if a.effect in ('water_snipe_130_discard','ice_blade','draco_meteor','supernatural_feather'):
                 # These may target other slots; don't infer Active KO from nominal damage.
                 dmg=0.
-            remaining=max(0,defender.max_hp-defender.damage)
-            ko=(dmg>=remaining>0 and a.effect not in _UNCERTAIN and not attacker.mirror_shot_pending
-                and attacker.status!='confused' and not defender.disguise_ready)
-            value=min(dmg,remaining)+((115+40*defender.card.points) if ko else 0)
-            if attacker.status=='confused' or attacker.mirror_shot_pending:
+            ko=(dmg>=remaining>0 and a.effect not in _UNCERTAIN and not mirror_pending
+                and not confused and not disguise_ready)
+            value=min(dmg,remaining)+(ko_reward if ko else 0)
+            if confused or mirror_pending:
                 value*=.55
             # Retain some value for setup attacks without relying on nominal damage.
             if a.effect in ('search_eevee_evolution','search_rockruff_evolution','find_friend_any','draw_1','call_family_basic'):
