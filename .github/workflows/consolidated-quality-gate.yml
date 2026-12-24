@@ -1,0 +1,47 @@
+name: Consolidated quality gate
+on:
+  pull_request:
+    paths:
+      - 'tools/run_quality_gate.py'
+      - '.github/workflows/consolidated-quality-gate.yml'
+      - 'decision_pilot_fast_projection.py'
+      - 'tools/stage23_frozen_competitive.py'
+      - 'tests/test_stage26_mobility_scenarios.py'
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: 'Select checks: all, unit, speed, competitive-control'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - unit
+          - speed
+          - competitive-control
+permissions:
+  contents: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Run selected checks
+        shell: bash
+        env:
+          CHECKS: ${{ inputs.checks || 'all' }}
+        run: |
+          case "$CHECKS" in
+            all) python tools/run_quality_gate.py ;;
+            unit|speed|competitive-control) python tools/run_quality_gate.py --checks "$CHECKS" ;;
+            *) echo "Invalid check selection"; exit 2 ;;
+          esac
