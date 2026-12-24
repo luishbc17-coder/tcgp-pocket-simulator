@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 CHECKS = {
-    "unit": [sys.executable, "-m", "unittest", "test_pilot_v0921", "test_stage26_mobility_scenarios", "-v"],
+    "unit": [sys.executable, "-m", "unittest", "test_pilot_v0921", "test_stage26_mobility_scenarios", "test_stage32_tactical_activation", "-v"],
     "speed": [sys.executable, "tools/benchmark_stage22_phase4_cumulative.py"],
     "competitive-control": [sys.executable, "tools/benchmark_stage23_competitive.py"],
 }

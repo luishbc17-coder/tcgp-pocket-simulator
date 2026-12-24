@@ -7,6 +7,7 @@ on:
       - 'decision_pilot_fast_projection.py'
       - 'tools/stage23_frozen_competitive.py'
       - 'tests/test_stage26_mobility_scenarios.py'
+      - 'tests/test_stage32_tactical_activation.py'
       - 'tools/benchmark_stage22_phase4_cumulative.py'
       - 'tools/benchmark_stage23_competitive.py'
       - '.github/workflows/stage22-phase4-cumulative.yml'
