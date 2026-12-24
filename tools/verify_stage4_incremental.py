@@ -7,7 +7,7 @@ from time import perf_counter
 from batch_runner import MODE_AGENTS, run_technical_batch
 from test_match_diagnostics import deck
 
-baseline_path = Path("/tmp/stage3_decision_pilot_fast_projection.py")
+baseline_path = Path(__file__).with_name("stage3_frozen_projection.py")
 spec = importlib.util.spec_from_file_location("stage3_projection_baseline", baseline_path)
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
