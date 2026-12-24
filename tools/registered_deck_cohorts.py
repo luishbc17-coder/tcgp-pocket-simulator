@@ -30,12 +30,19 @@ def eligible_decks():
     return selected
 
 
-def matchup_manifest(limit=12):
+def matchup_manifest(limit=12, diverse=False):
     if not isinstance(limit, int) or limit < 1:
         raise ValueError("limit must be a positive integer")
     decks = eligible_decks()
     pairs = []
-    for left, right in combinations(decks, 2):
+    if diverse:
+        slugs = list(decks)
+        # Spread both sides across the catalog rather than holding the first deck fixed.
+        candidate_pairs = ((slugs[i], slugs[(i + len(slugs) // 2) % len(slugs)])
+                           for i in range(min(limit * 3, len(slugs) // 2)))
+    else:
+        candidate_pairs = combinations(decks, 2)
+    for left, right in candidate_pairs:
         a, b = decks[left], decks[right]
         if a["signature"] == b["signature"]:
             continue
