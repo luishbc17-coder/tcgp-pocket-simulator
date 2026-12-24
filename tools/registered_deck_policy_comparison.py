@@ -13,10 +13,10 @@ from tools.registered_deck_compilation import audit_registered_decks
 from tools.registered_deck_cohorts import eligible_decks
 
 
-def run_policy_comparison(gameplay, limit=3, games=16):
+def run_policy_comparison(gameplay, limit=3, games=16, diverse=False):
     if type(games) is not int or not 1 <= games <= 1000:
         raise ValueError("games must be 1..1000")
-    audit = audit_registered_decks(gameplay, limit)
+    audit = audit_registered_decks(gameplay, limit, diverse=diverse)
     decks = eligible_decks()
     rows = []
     for matchup in audit["matchups"]:
@@ -75,9 +75,10 @@ if __name__ == "__main__":
     parser.add_argument("gameplay_snapshot")
     parser.add_argument("--limit", type=int, default=3)
     parser.add_argument("--games", type=int, default=16)
+    parser.add_argument("--diverse", action="store_true")
     args = parser.parse_args()
     gameplay = json.loads(Path(args.gameplay_snapshot).read_text(encoding="utf-8"))
-    result = run_policy_comparison(gameplay, args.limit, args.games)
+    result = run_policy_comparison(gameplay, args.limit, args.games, diverse=args.diverse)
     out = Path("reports/registered_deck_policy_comparison.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
