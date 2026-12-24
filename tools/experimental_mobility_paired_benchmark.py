@@ -65,8 +65,7 @@ def run(target=320, start=134000, scan=10000):
                               "not a full-turn production policy comparison"]}
     path = Path("reports/experimental_mobility_paired.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=2) + "
-", encoding="utf-8")
+    path.write_text(json.dumps(result, indent=2) + chr(10), encoding="utf-8")
     print(json.dumps({k: v for k, v in result.items() if k != "records"}))
     if len(records) < target:
         raise AssertionError(f"Insufficient retreat-decision pairs: {len(records)}/{target}")
