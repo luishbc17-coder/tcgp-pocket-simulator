@@ -1,0 +1,37 @@
+name: Bench access A/B
+on:
+  pull_request:
+    paths:
+      - 'decision_pilot.py'
+      - 'decision_pilot_pre_bench_access.py'
+      - 'batch_runner.py'
+      - 'policy_comparison.py'
+      - '.github/workflows/bench-access-ab.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Paired crossover - 5000 synthetic matches
+        run: |
+          python policy_comparison.py --games 2500 --seed 930000 \
+            --policies decision_before_bench_access decision_v0921 \
+            --output bench-access-ab.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-access-ab-${{ github.run_id }}
+          path: bench-access-ab.json
+          retention-days: 14
