@@ -139,8 +139,25 @@ def run(target=320, start=134000, scan=10000, cohort='development', include_stay
     return result
 
 
+def validate_disjoint_cohorts(cohorts):
+    """Fail when development and reserved evaluations reuse a seed."""
+    seen = {}
+    for cohort in cohorts:
+        for record in cohort["records"]:
+            seed = record["seed"]
+            if seed in seen:
+                raise AssertionError(
+                    f"Seed {seed} reused in {seen[seed]} and {cohort['cohort']}")
+            seen[seed] = cohort["cohort"]
+    return len(seen)
+
+
 if __name__ == "__main__":
-    run()
-    run(target=160, start=190000, scan=10000, cohort="reserved_seeds")
-    run(target=320, start=240000, scan=10000, cohort="all_decisions", include_stay=True)
-    run(target=160, start=310000, scan=10000, cohort="reserved_all_decisions", include_stay=True)
+    cohorts = [
+        run(),
+        run(target=160, start=190000, scan=10000, cohort="reserved_seeds"),
+        run(target=320, start=240000, scan=10000, cohort="all_decisions", include_stay=True),
+        run(target=160, start=310000, scan=10000, cohort="reserved_all_decisions", include_stay=True),
+    ]
+    print(json.dumps({"distinct_seeds": validate_disjoint_cohorts(cohorts),
+                      "cohorts": [c["cohort"] for c in cohorts]}))
