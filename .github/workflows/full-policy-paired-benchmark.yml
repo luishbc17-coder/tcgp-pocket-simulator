@@ -17,6 +17,8 @@ on:
       - 'tests/test_registered_deck_matchups.py'
       - 'tools/registered_deck_regression.py'
       - 'tests/test_registered_deck_regression.py'
+      - 'tools/registered_deck_lot_summary.py'
+      - 'tests/test_registered_deck_lot_summary.py'
       - 'meta_decks.py'
       - 'deck_identity.py'
       - 'tools/full_policy_paired_benchmark.py'
@@ -51,6 +53,8 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_registered_deck_compilation.py' -v
       - run: python -m unittest discover -s tests -p 'test_registered_deck_matchups.py' -v
       - run: python -m unittest discover -s tests -p 'test_registered_deck_regression.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_lot_summary.py' -v
+      - run: python tools/registered_deck_lot_summary.py
       - run: python tools/full_policy_paired_benchmark.py
       - run: python tools/experimental_mobility_paired_benchmark.py
       - uses: actions/upload-artifact@v4
@@ -59,6 +63,7 @@ jobs:
           name: full-policy-paired-evidence
           path: |
             reports/registered_deck_matchup_manifest.json
+            reports/registered_deck_five_stage_lot_summary.json
             reports/full_policy_paired_rollout.json
             reports/experimental_mobility_development.json
             reports/experimental_mobility_reserved_seeds.json
