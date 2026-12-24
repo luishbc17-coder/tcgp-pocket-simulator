@@ -1,0 +1,24 @@
+name: Stages 49-53 counterfactual evidence
+on:
+  pull_request:
+    paths:
+      - 'tools/stages49_53_counterfactual_evidence.py'
+      - '.github/workflows/stages49-53-counterfactual.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:tests:tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m py_compile tools/stages49_53_counterfactual_evidence.py
+      - run: python tools/stages49_53_counterfactual_evidence.py
