@@ -42,6 +42,7 @@ jobs:
           name: full-policy-paired-evidence
           path: |
             reports/full_policy_paired_rollout.json
-            reports/experimental_mobility_paired.json
+            reports/experimental_mobility_development.json
+            reports/experimental_mobility_reserved_seeds.json
           if-no-files-found: error
           retention-days: 30
