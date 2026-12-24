@@ -1,0 +1,24 @@
+name: Stage 44 multi-seed paired forks
+on:
+  pull_request:
+    paths:
+      - 'tools/stage44_multi_seed_fork.py'
+      - '.github/workflows/stage44-multi-seed-fork.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:tests:tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m py_compile tools/stage44_multi_seed_fork.py
+      - run: python tools/stage44_multi_seed_fork.py
