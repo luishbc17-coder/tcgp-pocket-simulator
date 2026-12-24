@@ -59,8 +59,8 @@ jobs:
         run: curl --fail --location --retry 2 --max-time 45 -o /tmp/pocket-gameplay.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
       - name: Run registered-deck engine audit and technical matches
         run: |
-          python tools/registered_deck_compilation.py /tmp/pocket-gameplay.json --limit 3
-          python tools/registered_deck_matchups.py /tmp/pocket-gameplay.json --limit 3 --games 4
+          python tools/registered_deck_compilation.py /tmp/pocket-gameplay.json --limit 12
+          python tools/registered_deck_matchups.py /tmp/pocket-gameplay.json --limit 12 --games 32
           python tools/registered_deck_regression.py reports/registered_deck_technical_matchups.json
       - run: python tools/full_policy_paired_benchmark.py
       - run: python tools/experimental_mobility_paired_benchmark.py
