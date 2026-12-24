@@ -4,6 +4,7 @@ Diagnostic only. No policy change and no inferred competitive win rate.
 """
 import copy
 import json
+from pathlib import Path
 from collections import Counter, defaultdict
 from stages45_48_counterfactual_batch import checkpoint, finish_current_turn
 from stage43_paired_fork_rollout import continue_game
@@ -78,6 +79,9 @@ def main():
     first=measure()
     second=measure()
     assert first==second,"Non-deterministic paired results"
+    output=Path("reports/stages49_53_counterfactual.json")
+    output.parent.mkdir(parents=True,exist_ok=True)
+    output.write_text(json.dumps(first,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(first,indent=2))
     print("DETERMINISM_CHECK_PASSED")
 if __name__=="__main__":main()
