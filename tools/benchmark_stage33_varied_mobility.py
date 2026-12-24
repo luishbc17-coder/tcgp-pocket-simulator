@@ -39,7 +39,18 @@ def deck(prefix,style):
                  attacks=(Attack("Quick Hit",("water",),50),))]*8
         cards += [Card(prefix+"leaf","Leaf","supporter",effect="leaf")]*2
         cards += [Card(prefix+"ball","Ball","item",effect="pokeball")]*2
-    # Synthetic cards retain their tactical profiles, but each name/id must\n    # appear at most twice under the actual deck validator.\n    from dataclasses import replace\n    occurrences={}\n    normalized=[]\n    for card in cards:\n        n=occurrences.get(card.id,0)\n        occurrences[card.id]=n+1\n        variant=n//2\n        normalized.append(replace(card,id=f"{card.id}_{variant}",name=f"{card.name} {variant}"))\n    cards=normalized\n    assert len(cards)==20
+    # Synthetic cards retain their tactical profiles, but each name/id must
+    # appear at most twice under the actual deck validator.
+    from dataclasses import replace
+    occurrences={}
+    normalized=[]
+    for card in cards:
+        n=occurrences.get(card.id,0)
+        occurrences[card.id]=n+1
+        variant=n//2
+        normalized.append(replace(card,id=f"{card.id}_{variant}",name=f"{card.name} {variant}"))
+    cards=normalized
+    assert len(cards)==20
     return cards
 
 def run(games=120):
