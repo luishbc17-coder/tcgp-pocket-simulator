@@ -23,6 +23,8 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
+      - name: Projection regression tests
+        run: python -m unittest discover -s tests -p 'test_decision_pilot_threat_projection.py' -v
       - name: Profile 100 synthetic games (50 per assignment)
         run: |
           python -m cProfile -o simulation-profile.pstats policy_comparison.py \
