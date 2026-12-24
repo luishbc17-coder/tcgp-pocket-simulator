@@ -144,6 +144,9 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         leaf=not p.supporter_used and any(c.effect=='leaf' and c.kind=='supporter' for c in hand)
         speeds=min(2,sum(c.effect=='x_speed' and c.kind=='item' for c in hand)) if not p.item_locked else 0
         base=b.retreat_cost(active,bench,p.retreat_discount,b.stadium)
+        # Multiple discount combinations can lead to the same retreat cost.
+        # The projected board is identical; only trainer-use penalties differ.
+        evaluated={}
         for l in range(int(leaf)+1):
             for s in range(speeds+1):
                 need=b.retreat_cost(active,bench,p.retreat_discount+2*l+s,b.stadium)
@@ -153,7 +156,14 @@ class DecisionPilotFastProjection(StrategicAgentV097):
                 old=replace(active,energy=list(active.energy[need:])); old.clear_active_effects()
                 for i,m in enumerate(bench,1):
                     rest=[x for j,x in enumerate(bench,1) if j!=i]+[old]
-                    row=self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True)
+                    key=(need,i)
+                    if key not in evaluated:
+                        evaluated[key]=dict(self._evaluate(b,p,foe,m,rest,cost=need,items=s,supporter=bool(l),promoted=True),_supporter=int(l))
+                    original=evaluated[key]
+                    row=dict(original)
+                    row['score']=round(original['score']+8*(original['items']-s)+24*(int(original['_supporter'])-l),4)
+                    row['items']=s
+                    row.pop('_supporter',None)
                     rows.append(dict(row,index=i,leaf=bool(l),speeds=s))
         return rows
 
