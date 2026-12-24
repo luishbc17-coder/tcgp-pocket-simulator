@@ -1,0 +1,39 @@
+"""Frozen competitive baseline: real head-to-head games, not speed equivalence."""
+import importlib.util
+import json
+from pathlib import Path
+from batch_runner import MODE_AGENTS, run_technical_batch
+from test_match_diagnostics import deck
+
+path=Path(__file__).with_name("stage23_frozen_competitive.py")
+spec=importlib.util.spec_from_file_location("stage23_frozen_competitive",path)
+module=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+MODE_AGENTS["stage23_frozen_competitive"]=module.DecisionPilotFastProjection
+candidate="decision_fast_projection"
+baseline="stage23_frozen_competitive"
+rows=[]
+total={"candidate_wins":0,"baseline_wins":0,"draws":0,"games":0}
+for matchup,(a,b) in enumerate((("a","b"),("b","a"))):
+    for orientation,modes in enumerate(((candidate,baseline),(baseline,candidate))):
+        result=run_technical_batch(
+            deck(a),deck(b),energy_left=("water",),energy_right=("water",),
+            games=300,seed=123000+matchup*1000,agent_modes=modes,
+            keep_replay=False,collect_details=False,collect_outcomes=True)
+        if result["failed"] or result["completed"]!=300:
+            raise RuntimeError(f"Incomplete matchup {matchup}, orientation {orientation}")
+        outcomes=result["round_outcomes"]
+        wins=sum(x==("left" if orientation==0 else "right") for x in outcomes)
+        losses=sum(x==("right" if orientation==0 else "left") for x in outcomes)
+        draws=outcomes.count("draw")
+        total["candidate_wins"]+=wins
+        total["baseline_wins"]+=losses
+        total["draws"]+=draws
+        total["games"]+=len(outcomes)
+        rows.append(dict(deck_left=a,deck_right=b,candidate_side="left" if orientation==0 else "right",
+                         games=len(outcomes),candidate_wins=wins,baseline_wins=losses,draws=draws))
+decisive=total["candidate_wins"]+total["baseline_wins"]
+total["candidate_win_rate_decisive"]=round(total["candidate_wins"]/decisive,4) if decisive else None
+total["reference"]="frozen Stage 23 current tactical policy; same implementation in this control experiment"
+print(json.dumps(dict(summary=total,rows=rows),indent=2))
+if total["games"]!=1200: raise AssertionError("Incomplete competitive baseline")
