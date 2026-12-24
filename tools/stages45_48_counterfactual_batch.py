@@ -37,10 +37,12 @@ def finish_current_turn(b):
 def run(start=133000,scan=100,target=20):
     counters=Counter()
     examples=[]
+    strata=Counter()
     for style_left,style_right in (("mobility","mobility"),("mobility","pressure"),("pressure","mobility")):
         for turn in (4,6,8,10):
             for seed in range(start,start+scan):
-                if counters["paired"]>=target:break
+                if counters["paired"]>=target*12:break
+                if strata[(style_left,style_right,turn)]>=max(1,target//12):continue
                 found=checkpoint(seed,turn,style_left,style_right)
                 if found is None:continue
                 original,cost=found
@@ -66,6 +68,7 @@ def run(start=133000,scan=100,target=20):
                             "retreat_worsened" if a["winner"]==who else "other")
                     counters[effect]+=1
                     counters["paired"]+=1
+                    strata[(style_left,style_right,turn)]+=1
                     counters["attack_in_stay"]+=int(stay_action=="attack")
                     counters["attack_in_retreat"]+=int(retreat_action=="attack")
                     if len(examples)<12:
@@ -74,11 +77,12 @@ def run(start=133000,scan=100,target=20):
                                          "effect":effect,"stay_action":stay_action,
                                          "retreat_action":retreat_action,
                                          "stay":a,"retreat":b})
-                    if counters["paired"]>=target:break
-            if counters["paired"]>=target:break
-        if counters["paired"]>=target:break
+                    if strata[(style_left,style_right,turn)]>=max(1,target//12):break
+            if counters["paired"]>=target*12:break
+        if counters["paired"]>=target*12:break
     assert counters["paired"]>=5,"Too few paired continuations"
-    print(json.dumps({"counts":dict(counters),"examples":examples,
+    assert len(strata)>=3,"Insufficient checkpoint diversity"
+    print(json.dumps({"counts":dict(counters),"strata":{str(k):v for k,v in strata.items()},"examples":examples,
                       "limitations":["synthetic decks","forced first available attack or pass",
                                      "not a full within-turn policy","not a competitive win-rate estimate"],
                       "policy_improvement_proven":False},indent=2))
