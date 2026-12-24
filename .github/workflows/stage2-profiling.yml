@@ -1,0 +1,33 @@
+name: Stage 2 CPU profiling
+on:
+  pull_request:
+    paths:
+      - 'tools/profile_batch.py'
+      - '.github/workflows/stage2-profiling.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONPATH: .:tests
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Profile baseline and DecisionPilot on identical fixtures
+        run: |
+          python tools/profile_batch.py --games 200 --seed 930000 --agent strategic --output profile-strategic.json
+          python tools/profile_batch.py --games 200 --seed 930000 --agent decision_v0921 --output profile-decision.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stage2-cpu-profile-${{ github.run_id }}
+          path: profile-*.json
+          retention-days: 30
