@@ -13,6 +13,8 @@ on:
       - 'tests/test_registered_deck_cohorts.py'
       - 'tools/registered_deck_compilation.py'
       - 'tests/test_registered_deck_compilation.py'
+      - 'tools/registered_deck_matchups.py'
+      - 'tests/test_registered_deck_matchups.py'
       - 'meta_decks.py'
       - 'deck_identity.py'
       - 'tools/full_policy_paired_benchmark.py'
@@ -45,6 +47,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_registered_deck_cohorts.py' -v
       - run: python tools/registered_deck_cohorts.py
       - run: python -m unittest discover -s tests -p 'test_registered_deck_compilation.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_matchups.py' -v
       - run: python tools/full_policy_paired_benchmark.py
       - run: python tools/experimental_mobility_paired_benchmark.py
       - uses: actions/upload-artifact@v4
