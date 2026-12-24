@@ -77,6 +77,7 @@ class MobilityScenarios(unittest.TestCase):
     def test_pre_energy_mobility_requires_stronger_advantage(self):
         battle,own,agent=self.fixture()
         own.energy_used=False
+        battle.turn=2
         # Isolate the pre-energy resource-spend gate from the route evaluator.
         rows=[{"index":0,"score":100,"finish":False},
               {"index":1,"score":145,"finish":False,"leaf":True,"speeds":0}]
