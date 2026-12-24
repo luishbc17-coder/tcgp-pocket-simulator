@@ -36,7 +36,10 @@ def run(target=320, start=134000, scan=10000):
             action = next(a for a in enumerate_direct_mobility(candidate)
                           if a.action_id == decision.action_id)
             apply_direct_mobility(candidate, action)
-        result = paired_within_turn_rollout(\n            battle, intervention,\n            lambda active: RuleAgent().play_turn(active, already_started=True),\n            RuleAgent)
+        result = paired_within_turn_rollout(
+            battle, intervention,
+            lambda active: RuleAgent().play_turn(active, already_started=True),
+            RuleAgent)
         if not result["complete"]:
             continue
         base = result["baseline"]["winner"]
@@ -62,7 +65,8 @@ def run(target=320, start=134000, scan=10000):
                               "not a full-turn production policy comparison"]}
     path = Path("reports/experimental_mobility_paired.json")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(result, indent=2) + "
+", encoding="utf-8")
     print(json.dumps({k: v for k, v in result.items() if k != "records"}))
     if len(records) < target:
         raise AssertionError(f"Insufficient retreat-decision pairs: {len(records)}/{target}")
