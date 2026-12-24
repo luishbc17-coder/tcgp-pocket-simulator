@@ -101,7 +101,7 @@ class DecisionPilotEnergyAccess(StrategicAgentV097):
                 # the current Active is knocked out, a legal retreat is needed.
                 # Keep a small setup value when switching is not yet feasible.
                 if m is active:
-                    access=.35 if active_doomed else 1.
+                    access=0. if active_doomed else 1.
                 elif active_doomed:
                     access=.68  # forced promotion after a KO
                 else:
@@ -109,14 +109,8 @@ class DecisionPilotEnergyAccess(StrategicAgentV097):
                     # One projected manual energy cannot simultaneously pay
                     # the Active's retreat and charge a benched attacker.
                     can_retreat_now = active.can_retreat and len(active.energy)>=retreat
-                    can_retreat_with_zone = (active.can_retreat and zone is not None
-                                             and len(active.energy)+1>=retreat)
                     if can_retreat_now:
                         access=.68
-                    elif can_retreat_with_zone:
-                        # This projection placed zone on the bench; the retreat
-                        # route instead consumes it on the Active.
-                        access=.20
                     else:
                         access=.20
                 best=max(best,min(105.,max(0.,f['value']))*access)
