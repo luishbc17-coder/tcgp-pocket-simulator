@@ -25,6 +25,7 @@ class DecisionPilot(StrategicAgentV097):
         best={'value':0.,'damage':0.,'ko':False,'attack':None}
         if not attacker or not defender or not attacker.can_attack:
             return best
+        remaining=max(0,defender.max_hp-defender.damage)
         for a in Battle.available_attacks(attacker,[attacker,*bench]):
             if a.effect=='hexing_flight' and not promoted and attacker.entered_active_at!=b.turn:
                 continue
@@ -36,7 +37,6 @@ class DecisionPilot(StrategicAgentV097):
             if a.effect in ('water_snipe_130_discard','ice_blade','draco_meteor','supernatural_feather'):
                 # These may target other slots; don't infer Active KO from nominal damage.
                 dmg=0.
-            remaining=max(0,defender.max_hp-defender.damage)
             ko=(dmg>=remaining>0 and a.effect not in _UNCERTAIN and not attacker.mirror_shot_pending
                 and attacker.status!='confused' and not defender.disguise_ready)
             value=min(dmg,remaining)+((115+40*defender.card.points) if ko else 0)
