@@ -6,6 +6,7 @@ on:
       - 'legal_mobility_actions.py'
       - 'experimental_mobility_policy.py'
       - 'tests/test_experimental_mobility_policy.py'
+      - 'tools/experimental_mobility_paired_benchmark.py'
       - 'tests/test_legal_mobility_actions.py'
       - 'tools/full_policy_paired_benchmark.py'
       - '.github/workflows/full-policy-paired-benchmark.yml'
@@ -34,10 +35,13 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_legal_mobility_actions.py' -v
       - run: python -m unittest discover -s tests -p 'test_experimental_mobility_policy.py' -v
       - run: python tools/full_policy_paired_benchmark.py
+      - run: python tools/experimental_mobility_paired_benchmark.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: full-policy-paired-evidence
-          path: reports/full_policy_paired_rollout.json
+          path: |
+            reports/full_policy_paired_rollout.json
+            reports/experimental_mobility_paired.json
           if-no-files-found: error
           retention-days: 30
