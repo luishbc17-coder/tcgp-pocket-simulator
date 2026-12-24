@@ -26,22 +26,30 @@ class DecisionPilotFastProjection(StrategicAgentV097):
         best={'value':0.,'damage':0.,'ko':False,'attack':None}
         if not attacker or not defender or not attacker.can_attack:
             return best
+        # These values are invariant across the attack candidates.
+        remaining=max(0,defender.max_hp-defender.damage)
+        ko_reward=115+40*defender.card.points
+        confused=attacker.status=='confused'
+        mirror_pending=attacker.mirror_shot_pending
+        energy_count=len(attacker.energy)
+        attacker_remaining=attacker.max_hp-attacker.damage
+        support=owner.active_damage_supporter if owner and not future else ''
+        bench_size=len(bench)
         for a in Battle.available_attacks(attacker,[attacker,*bench]):
             if a.effect=='hexing_flight' and not promoted and attacker.entered_active_at!=b.turn:
                 continue
-            if not b.can_pay_energy(attacker,a,defender,attack_supporter=owner.active_damage_supporter if owner and not future else ''):
+            if not b.can_pay_energy(attacker,a,defender,attack_supporter=support):
                 continue
             if owner is not None and not future and not b.has_attack_resources(owner,a):
                 continue
-            dmg=self.predicted_damage(attacker,defender,a,len(bench),stadium=b.stadium)
+            dmg=self.predicted_damage(attacker,defender,a,bench_size,stadium=b.stadium)
             if a.effect in ('water_snipe_130_discard','ice_blade','draco_meteor','supernatural_feather'):
                 # These may target other slots; don't infer Active KO from nominal damage.
                 dmg=0.
-            remaining=max(0,defender.max_hp-defender.damage)
-            ko=(dmg>=remaining>0 and a.effect not in _UNCERTAIN and not attacker.mirror_shot_pending
-                and attacker.status!='confused' and not defender.disguise_ready)
-            value=min(dmg,remaining)+((115+40*defender.card.points) if ko else 0)
-            if attacker.status=='confused' or attacker.mirror_shot_pending:
+            ko=(dmg>=remaining>0 and a.effect not in _UNCERTAIN and not mirror_pending
+                and not confused and not defender.disguise_ready)
+            value=min(dmg,remaining)+(ko_reward if ko else 0)
+            if confused or mirror_pending:
                 value*=.55
             # Retain some value for setup attacks without relying on nominal damage.
             if a.effect in ('search_eevee_evolution','search_rockruff_evolution','find_friend_any','draw_1','call_family_basic'):
@@ -49,12 +57,12 @@ class DecisionPilotFastProjection(StrategicAgentV097):
             if a.effect in ('growth_spurt','synthesis','amass_metal_1','amass_fighting_2','zone_water_to_two_bench','zone_psychic_to_two_bench','fantasia_force'):
                 value+=25
             if a.effect=='discard_all_self_energy':
-                value-=12*len(attacker.energy)
+                value-=12*energy_count
             elif a.effect=='discard_2_self_random':
-                value-=12*min(2,len(attacker.energy))
+                value-=12*min(2,energy_count)
             if a.effect in ('recoil_10','recoil_20','recoil_50'):
                 recoil=int(a.effect.rsplit('_',1)[1]); value-=recoil*.6
-                if recoil>=attacker.max_hp-attacker.damage: value-=180
+                if recoil>=attacker_remaining: value-=180
             if best['attack'] is None or value>best['value']:
                 best=dict(value=value,damage=dmg,ko=ko,attack=a.name)
         return best
