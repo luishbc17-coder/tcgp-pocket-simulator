@@ -78,9 +78,15 @@ class DecisionPilot(StrategicAgentV097):
                 bench_energy_allowed=available>=retreat_cost
             bench=[x for x in foe.all_in_play() if x is not m and (not ko or x is not foe.active)]
             for e in ((None,*foe.energy_types) if bench_energy_allowed else (None,)):
-                projected=replace(m,energy=[*m.energy]+([e] if e else []))
-                # Sleep/paralysis might clear by next turn; conservative response.
-                if projected.status in ('asleep','paralyzed'): projected.status=''
+                # Reuse the original immutable-for-forecast board object when no
+                # energy/status projection is needed. This avoids allocating a
+                # dataclass clone for the common no-attachment threat branch.
+                if e is None and m.status not in ('asleep', 'paralyzed'):
+                    projected = m
+                else:
+                    projected=replace(m,energy=[*m.energy]+([e] if e else []))
+                    # Sleep/paralysis might clear by next turn; conservative response.
+                    if projected.status in ('asleep','paralyzed'): projected.status=''
                 hit=self._forecast(b,projected,active,bench,promoted=m is not foe.active,future=True)
                 damage=max(damage,hit['damage']+(20 if projected.ability=='snowy_terrain' else 0))
         return damage
