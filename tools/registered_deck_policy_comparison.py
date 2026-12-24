@@ -54,6 +54,8 @@ def run_policy_comparison(gameplay, limit=3, games=16, diverse=False):
                     (experimental["outcomes"]["left"] - baseline["outcomes"]["left"]) / games
                     if valid else None),
                 "valid": valid,
+                "mobility_counts": experimental.get("pilot_counts", {}).get("left", {}),
+                "mobility_examples": experimental.get("pilot_examples", {}).get("left", []),
             }
         row["status"] = ("completed_policy_comparison"
                          if row["development"]["valid"] and row["reserved"]["valid"]
@@ -89,5 +91,8 @@ if __name__ == "__main__":
                           "left": m["left"], "right": m["right"],
                           "development": m.get("development", {}).get("win_rate_delta_left"),
                           "reserved": m.get("reserved", {}).get("win_rate_delta_left"),
-                          "status": m["status"]} for m in result["matchups"]],
+                          "status": m["status"],
+                          "development_mobility": m.get("development", {}).get("mobility_counts"),
+                          "reserved_mobility": m.get("reserved", {}).get("mobility_counts")}
+                          for m in result["matchups"]],
                       "promote_to_default_ai": False}))
