@@ -96,10 +96,11 @@ class DecisionPilot(StrategicAgentV097):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
-        for m in [active,*bench]:
+        board=[active,*bench]
+        for m in board:
             cards=[m.card]+[c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1
                              and c.evolves_from.casefold()==m.card.name.casefold()]
-            rest=[x for x in [active,*bench] if x is not m]
+            rest=[x for x in board if x is not m]
             for c in cards:
                 # An unchanged card with no projected attachment can be read
                 # directly: _forecast only inspects the attacker and board.
