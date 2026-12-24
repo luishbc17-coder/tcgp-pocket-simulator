@@ -9,10 +9,10 @@ from gameplay_catalog import compile_deck
 from tools.registered_deck_cohorts import matchup_manifest
 
 
-def audit_registered_decks(gameplay, limit=12):
+def audit_registered_decks(gameplay, limit=12, diverse=False):
     if not isinstance(gameplay, list) or not gameplay:
         raise ValueError("A nonempty gameplay card snapshot is required")
-    manifest = matchup_manifest(limit)
+    manifest = matchup_manifest(limit, diverse=diverse)
     compiled = {}
     for slug, deck in manifest["decks"].items():
         cards, errors = compile_deck(deck["cards"], gameplay)
