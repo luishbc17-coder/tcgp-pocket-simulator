@@ -27,7 +27,7 @@ def build(prefix, scenario, opponent=False):
         hp,retreat,cost,damage=spec[i%4]
         # Card API supports retreat_cost in engine; assert in CI if mismatched.
         card=Card(id=f"{prefix}{i}",name=f"{prefix}{i}",kind="pokemon",hp=hp,points=1,
-                  element="water",retreat_cost=retreat,attacks=(Attack("Hit",cost,damage),))
+                  element="water",retreat=retreat,attacks=(Attack("Hit",cost,damage),))
         cards.extend([card,card])
     cards.extend([Card(id=f"{prefix}research",name="Research",kind="supporter",effect="research")]*2)
     cards.extend([Card(id=f"{prefix}ball",name="Ball",kind="item",effect="pokeball")]*2)
