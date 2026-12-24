@@ -8,13 +8,15 @@ import importlib.util
 import json
 from pathlib import Path
 from battle_engine import Card, Attack
-from batch_runner import MODE_AGENTS, run_technical_batch\nfrom stage34_mobility_candidate import Stage34MobilityCandidate
+from batch_runner import MODE_AGENTS, run_technical_batch
+from stage34_mobility_candidate import Stage34MobilityCandidate
 
 path=Path(__file__).with_name("stage23_frozen_competitive.py")
 spec=importlib.util.spec_from_file_location("stage23_frozen_competitive",path)
 module=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
-MODE_AGENTS["stage23_frozen_competitive"]=module.DecisionPilotFastProjection\nMODE_AGENTS["stage34_mobility_candidate"]=Stage34MobilityCandidate
+MODE_AGENTS["stage23_frozen_competitive"]=module.DecisionPilotFastProjection
+MODE_AGENTS["stage34_mobility_candidate"]=Stage34MobilityCandidate
 
 def deck(prefix,style):
     if style=="mobility":
