@@ -1,8 +1,8 @@
 """Opt-in paired evaluation of state-derived mobility decisions.
 
 Synthetic checkpoint fixture, not tournament holdout. Both branches share
-the same initial state and RNG; the existing harness ends the decision turn
-after the intervention. No production RuleAgent changes.
+the same initial state and RNG; both continue the intervention turn using
+RuleAgent. No production RuleAgent changes.
 """
 import json
 from pathlib import Path
@@ -135,7 +135,7 @@ def run(target=320, start=134000, scan=10000, cohort='development', include_stay
     path.write_text(json.dumps(result, indent=2) + chr(10), encoding="utf-8")
     print(json.dumps({k: v for k, v in result.items() if k not in ("records", "changed_decisions")}))
     if len(records) < target:
-        raise AssertionError(f"Insufficient retreat-decision pairs: {len(records)}/{target}")
+        raise AssertionError(f"Insufficient decision pairs: {len(records)}/{target}")
     return result
 
 
@@ -143,3 +143,4 @@ if __name__ == "__main__":
     run()
     run(target=160, start=190000, scan=10000, cohort="reserved_seeds")
     run(target=320, start=240000, scan=10000, cohort="all_decisions", include_stay=True)
+    run(target=160, start=310000, scan=10000, cohort="reserved_all_decisions", include_stay=True)
