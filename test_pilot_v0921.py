@@ -54,7 +54,7 @@ class PilotTests(unittest.TestCase):
         with patch.object(type(p), 'selected_energy', property(lambda self: None)):
             self.assertGreater(ai._next_value(b,p.active,p.bench,p,b.players[1]),0)
 
-    def test_doomed_active_does_not_discount_ready_bench_attacker(self):
+    def test_doomed_active_allows_forced_bench_promotion(self):
         b,p,ai=self.fixture('x_speed',1,('water',))
         p.zone_next=None
         p.active.energy=[]
@@ -62,7 +62,9 @@ class PilotTests(unittest.TestCase):
             safe=ai._next_value(b,p.active,p.bench,p,b.players[1],active_doomed=False)
             doomed=ai._next_value(b,p.active,p.bench,p,b.players[1],active_doomed=True)
         self.assertGreater(safe,0)
-        self.assertEqual(safe,doomed)
+        # With no legal retreat energy, the ready benched attacker is hard to
+        # access while Active survives, but can be promoted after its KO.
+        self.assertGreater(doomed,safe)
 
     def test_real_four_way_benchmark(self):
         a,b=deck('a'),deck('b'); left={'name':'A','cards':{'a':20},'energy_types':['water']}; right={'name':'B','cards':{'b':20},'energy_types':['water']}
