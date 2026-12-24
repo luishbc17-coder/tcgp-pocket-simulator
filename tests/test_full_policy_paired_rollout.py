@@ -30,6 +30,26 @@ class FullPolicyHarnessTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "must finish"):
             paired_within_turn_rollout(battle, lambda b: None, lambda b: None, RuleAgent)
 
+    def test_within_turn_uses_callback_on_both_forks(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+        from tools.stages45_48_counterfactual_batch import checkpoint
+        from battle_engine import RuleAgent
+        battle = next((x[0] for seed in range(133000, 133200)
+                       if (x := checkpoint(seed, 6, "mobility", "pressure")) is not None), None)
+        self.assertIsNotNone(battle)
+        calls = []
+        def resume(b):
+            calls.append(b.players[b.current].active.card.id)
+            b.end_turn()  # Test stub only; NOT a full within-turn policy.
+        result = paired_within_turn_rollout(
+            battle, lambda b: b.retreat(b.players[b.current].bench[0]),
+            resume, RuleAgent)
+        self.assertEqual(len(calls), 2)
+        self.assertNotEqual(calls[0], calls[1])
+        self.assertTrue(result["paired_rng_at_fork"])
+        self.assertFalse(result["forced_end_of_intervention_turn"])
+        self.assertTrue(battle._in_turn)
+
     def test_within_turn_requires_real_resume_callback(self):
         class NotInTurn:
             finished = False
