@@ -18,6 +18,10 @@ def diagnose_sweep(sweep):
             "gain_seeds": [r["seed"] for r in gains],
             "loss_scenarios": dict(Counter(r["scenario"] for r in losses)),
             "loss_retreat_counts": [r["mobility_retreats"] for r in losses],
+            "losses_with_retreat": sum(bool(r["mobility_retreats"]) for r in losses),
+            "losses_without_retreat": sum(not bool(r["mobility_retreats"]) for r in losses),
+            "gain_scenarios": dict(Counter(r["scenario"] for r in gains)),
+            "net_wins_delta": len(gains) - len(losses),
             "loss_decision_traces": [
                 {"seed": r["seed"], "decisions": r["mobility_trace"]}
                 for r in losses],
