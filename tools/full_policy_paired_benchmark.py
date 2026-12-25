@@ -68,6 +68,7 @@ def measure(start=133000, scan=240, target=24):
             "total_turn_delta": sum(r["turn_delta"] for r in records),
             "mean_actor_energy_delta": sum(r["actor_energy_delta"] for r in records) / len(records),
             "mean_point_margin_delta": sum(r["point_margin_delta"] for r in records) / len(records),
+            "mean_turn_delta": sum(r["turn_delta"] for r in records) / len(records),
             "records": records,
             "policy_improvement_proven": False,
             "limitations": ["synthetic decks", "forced end of intervention turn",
