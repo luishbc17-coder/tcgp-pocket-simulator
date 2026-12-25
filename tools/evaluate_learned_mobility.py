@@ -34,9 +34,11 @@ def evaluate(weights_data, reserved_data):
         "cohort": reserved_data["cohort"],
         "evaluated_retreat_decisions": len(rows),
         "informative_decisions": len(informative),
-        "correct_preference": sum((delta > 0) == (label > 0)
+        "correct_preference": sum(delta * label > 0
                                   for delta, label in informative),
         "tied_scores": sum(delta == 0 for delta, _ in informative),
+        "preference_accuracy": (sum(delta * label > 0 for delta, label in informative)
+                                / len(informative) if informative else None),
         "policy_win_rate_measured": False,
         "production_promoted": False,
         "warning": "Retrospective preference diagnostic only; no candidate-policy rollout."
