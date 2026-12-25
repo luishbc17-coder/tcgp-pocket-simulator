@@ -14,6 +14,7 @@ on:
       - 'tools/learned_mobility_prospective_smoke.py'
       - 'tools/mobility_training_signal_audit.py'
       - 'tests/test_mobility_training_signal_audit.py'
+      - 'tests/test_learned_mobility_retreat_margin.py'
       - 'tests/test_learned_mobility_policy.py'
       - 'tests/test_learned_mobility_evaluation.py'
       - 'tests/test_mobility_evidence_gate.py'
@@ -95,6 +96,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_mobility_evidence_gate.py' -v
       - name: Test training signal diagnostics
         run: python -m unittest discover -s tests -p 'test_mobility_training_signal_audit.py' -v
+      - name: Test conservative retreat margin
+        run: python -m unittest discover -s tests -p 'test_learned_mobility_retreat_margin.py' -v
       - name: Test learned mobility policy
         run: python -m unittest discover -s tests -p 'test_learned_mobility_policy.py' -v
       - name: Evaluate learned preferences on reserved cohorts (diagnostic only)
