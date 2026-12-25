@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from experimental_mobility_learning import fit_weights
+from tools.mobility_training_signal_audit import audit_training_signal
 
 
 def train(source="reports/experimental_mobility_development.json",
@@ -14,7 +15,9 @@ def train(source="reports/experimental_mobility_development.json",
     data = json.loads(Path(source).read_text(encoding="utf-8"))
     if data.get("cohort") != "development":
         raise ValueError("Only the development cohort may be used for fitting")
+    signal = audit_training_signal(data["records"])
     result = fit_weights(data["records"])
+    result["training_signal_audit"] = signal
     result["source_cohort"] = "development"
     result["holdout_evaluated"] = False
     path = Path(destination)
