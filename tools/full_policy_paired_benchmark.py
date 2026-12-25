@@ -44,7 +44,9 @@ def measure(start=133000, scan=240, target=24):
             "retreat_improved": a["winner"] != actor and b["winner"] == actor,
             "retreat_worsened": a["winner"] == actor and b["winner"] != actor,
             "point_margin_delta": (b["points"][actor] - b["points"][1-actor]) - (a["points"][actor] - a["points"][1-actor]),
-            "turn_delta": b["turns"] - a["turns"]
+            "turn_delta": b["turns"] - a["turns"],
+            "actor_baseline_won": a["winner"] == actor,
+            "actor_candidate_won": b["winner"] == actor
         })
     if len(records) < target:
         raise AssertionError(f"Only {len(records)} complete pairs; requested {target}")
