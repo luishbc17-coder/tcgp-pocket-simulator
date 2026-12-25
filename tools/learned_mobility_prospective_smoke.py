@@ -3,13 +3,14 @@
 This is an integration smoke benchmark, not tournament holdout evidence.
 """
 import json
+import copy
 from pathlib import Path
 from battle_engine import RuleAgent
 from learned_mobility_agent import LearnedMobilityAgent
 from tools.stages45_48_counterfactual_batch import checkpoint
 
 
-def compare(learned, *, start=310000, scan=600, target=24, max_turns=120):
+def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120):
     rows = []
     for seed in range(start, start + scan):
         if len(rows) >= target:
@@ -19,7 +20,6 @@ def compare(learned, *, start=310000, scan=600, target=24, max_turns=120):
         found = checkpoint(seed, scenario[2], scenario[0], scenario[1])
         if found is None:
             continue
-        import copy
         battle, _ = found
         base = copy.deepcopy(battle)
         candidate = copy.deepcopy(battle)
@@ -42,15 +42,23 @@ def compare(learned, *, start=310000, scan=600, target=24, max_turns=120):
         if not base.finished or not candidate.finished:
             continue
         rows.append({"seed": seed, "actor": actor,
+                     "scenario": f"{scenario[0]}_vs_{scenario[1]}_turn_{scenario[2]}",
                      "baseline_winner": base.winner, "candidate_winner": candidate.winner,
                      "baseline_points": [p.points for p in base.players],
                      "candidate_points": [p.points for p in candidate.players],
                      "baseline_turns": turns, "candidate_turns": candidate_turns,
                      "mobility_opportunities": learned_agent.mobility_opportunities,
-                     "mobility_retreats": learned_agent.mobility_retreats})
+                     "mobility_retreats": learned_agent.mobility_retreats,
+                     "baseline_point_margin": base.players[actor].points - base.players[1-actor].points,
+                     "candidate_point_margin": candidate.players[actor].points - candidate.players[1-actor].points})
     if len(rows) < target:
         raise AssertionError(f"Only {len(rows)}/{target} completed paired games")
-    return {"paired_games": len(rows), "net_win_changes": sum(
+    return {"paired_games": len(rows),
+        "decision_opportunities": sum(r["mobility_opportunities"] for r in rows),
+        "candidate_retreats": sum(r["mobility_retreats"] for r in rows),
+        "changed_winners": sum(r["baseline_winner"] != r["candidate_winner"] for r in rows),
+        "mean_point_margin_delta": sum(r["candidate_point_margin"] - r["baseline_point_margin"] for r in rows) / len(rows),
+        "net_win_changes": sum(
         (r["candidate_winner"] == r["actor"]) -
         (r["baseline_winner"] == r["actor"]) for r in rows),
         "rows": rows, "reserved_decks": False, "reserved_seeds": True,
