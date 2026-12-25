@@ -11,6 +11,7 @@ class LearnedMobilityAgent(RuleAgent):
         self.retreat_margin = retreat_margin
         self.mobility_opportunities = 0
         self.mobility_retreats = 0
+        self.mobility_trace = []
 
     def play_turn(self, battle, *, already_started=False):
         if not already_started:
@@ -20,6 +21,12 @@ class LearnedMobilityAgent(RuleAgent):
             if len(actions) > 1:
                 self.mobility_opportunities += 1
                 choice = choose_learned_mobility(battle, self.learned, retreat_margin=self.retreat_margin)
+                self.mobility_trace.append({"turn": battle.turn, "actor": battle.current,
+                                            "action": choice.action_id,
+                                            "margin": self.retreat_margin,
+                                            "active_card": battle.players[battle.current].active.card.id,
+                                            "opponent_card": (battle.players[1-battle.current].active.card.id
+                                                              if battle.players[1-battle.current].active else None)})
                 if choice.action_id != "stay":
                     action = next(a for a in actions if a.action_id == choice.action_id)
                     apply_direct_mobility(battle, action)
