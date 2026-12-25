@@ -58,7 +58,10 @@ def measure(start=133000, scan=240, target=24):
         group = [r for r in records if r["scenario"] == scenario]
         by_scenario[scenario] = {"pairs": len(group),
             "improved": sum(r["retreat_improved"] for r in group),
-            "worsened": sum(r["retreat_worsened"] for r in group)}
+            "worsened": sum(r["retreat_worsened"] for r in group),
+            "net_win_changes": sum(r["retreat_improved"] for r in group) - sum(r["retreat_worsened"] for r in group),
+            "mean_actor_energy_delta": sum(r["actor_energy_delta"] for r in group) / len(group),
+            "mean_point_margin_delta": sum(r["point_margin_delta"] for r in group) / len(group)}
     return {"pairs": len(records), "by_scenario": by_scenario,
             "retreat_improved": improved,
             "retreat_worsened": worsened, "same_winner": unchanged,
