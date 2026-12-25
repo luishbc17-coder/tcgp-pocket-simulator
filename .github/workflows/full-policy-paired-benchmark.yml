@@ -50,6 +50,8 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p 'test_legal_mobility_actions.py' -v
+      - run: python -m unittest discover -s tests -p 'test_feature_contract_audit.py' -v
+      - run: python -m unittest discover -s tests -p 'test_real_mobility_continuation.py' -v
       - run: python -m unittest discover -s tests -p 'test_experimental_mobility_policy.py' -v
       - run: python -m unittest discover -s tests -p 'test_mobility_benchmark_cohorts.py' -v
       - run: python -m unittest discover -s tests -p 'test_registered_deck_cohorts.py' -v
