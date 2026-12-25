@@ -15,6 +15,8 @@ on:
       - 'tools/mobility_training_signal_audit.py'
       - 'tests/test_mobility_training_signal_audit.py'
       - 'tests/test_learned_mobility_retreat_margin.py'
+      - 'tools/diagnose_learned_mobility_losses.py'
+      - 'tests/test_diagnose_learned_mobility_losses.py'
       - 'tests/test_learned_mobility_policy.py'
       - 'tests/test_learned_mobility_evaluation.py'
       - 'tests/test_mobility_evidence_gate.py'
@@ -96,6 +98,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_mobility_evidence_gate.py' -v
       - name: Test training signal diagnostics
         run: python -m unittest discover -s tests -p 'test_mobility_training_signal_audit.py' -v
+      - name: Test case-level mobility loss diagnostics
+        run: python -m unittest discover -s tests -p 'test_diagnose_learned_mobility_losses.py' -v
       - name: Test conservative retreat margin
         run: python -m unittest discover -s tests -p 'test_learned_mobility_retreat_margin.py' -v
       - name: Test learned mobility policy
@@ -120,6 +124,7 @@ jobs:
             reports/experimental_mobility_learned_weights.json
             reports/experimental_mobility_reserved_diagnostic.json
             reports/learned_mobility_prospective_smoke.json
+            reports/learned_mobility_loss_diagnostics.json
             reports/experimental_mobility_reserved_seeds.json
             reports/experimental_mobility_all_decisions.json
             reports/experimental_mobility_reserved_all_decisions.json
