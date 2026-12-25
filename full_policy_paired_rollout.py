@@ -36,7 +36,9 @@ def paired_full_policy_rollout(checkpoint, intervention, policy_factory, *, max_
             agent.play_turn(battle)
             turns += 1
         return {"finished": battle.finished, "winner": battle.winner,
-                "points": [p.points for p in battle.players], "turns": turns}
+                "points": [p.points for p in battle.players], "turns": turns,
+                "remaining_energy": [sum(len(mon.energy) for mon in p.all_in_play())
+                                     for p in battle.players]}
 
     baseline = finish(stay)
     experimental = finish(candidate)
