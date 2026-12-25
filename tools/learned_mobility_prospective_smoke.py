@@ -10,7 +10,7 @@ from learned_mobility_agent import LearnedMobilityAgent
 from tools.stages45_48_counterfactual_batch import checkpoint
 
 
-def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120):
+def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120, retreat_margin=0.0):
     rows = []
     for seed in range(start, start + scan):
         if len(rows) >= target:
@@ -27,7 +27,7 @@ def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120):
             raise AssertionError("Unpaired RNG at fork")
         actor = base.current
         baseline_agent = RuleAgent()
-        learned_agent = LearnedMobilityAgent(learned)
+        learned_agent = LearnedMobilityAgent(learned, retreat_margin=retreat_margin)
         # Resume the existing turn with the same policy; learned policy starts next turn.
         baseline_agent.play_turn(base, already_started=True)
         baseline_agent.play_turn(candidate, already_started=True)
@@ -53,7 +53,7 @@ def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120):
                      "candidate_point_margin": candidate.players[actor].points - candidate.players[1-actor].points})
     if len(rows) < target:
         raise AssertionError(f"Only {len(rows)}/{target} completed paired games")
-    return {"paired_games": len(rows),
+    return {"paired_games": len(rows), "retreat_margin": retreat_margin,
         "decision_opportunities": sum(r["mobility_opportunities"] for r in rows),
         "candidate_retreats": sum(r["mobility_retreats"] for r in rows),
         "changed_winners": sum(r["baseline_winner"] != r["candidate_winner"] for r in rows),
@@ -69,10 +69,11 @@ def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120):
 def main():
     root = Path("reports")
     learned = json.loads((root / "experimental_mobility_learned_weights.json").read_text())
-    result = compare(learned)
+    results = [compare(learned, retreat_margin=margin) for margin in (0.0, 0.05, 0.15, 0.30)]
     (root / "learned_mobility_prospective_smoke.json").write_text(
-        json.dumps(result, indent=2) + "\n")
-    print(json.dumps({k: v for k, v in result.items() if k != "rows"}))
+        json.dumps({"sweep": results, "diagnostic_only": True}, indent=2) + "\n")
+    for result in results:
+        print(json.dumps({k: v for k, v in result.items() if k != "rows"}))
 
 
 if __name__ == "__main__":
