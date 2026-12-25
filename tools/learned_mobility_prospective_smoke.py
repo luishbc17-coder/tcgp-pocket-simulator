@@ -49,6 +49,7 @@ def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120, retre
                      "baseline_turns": turns, "candidate_turns": candidate_turns,
                      "mobility_opportunities": learned_agent.mobility_opportunities,
                      "mobility_retreats": learned_agent.mobility_retreats,
+                     "mobility_trace": learned_agent.mobility_trace,
                      "baseline_point_margin": base.players[actor].points - base.players[1-actor].points,
                      "candidate_point_margin": candidate.players[actor].points - candidate.players[1-actor].points})
     if len(rows) < target:
@@ -57,6 +58,12 @@ def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120, retre
         "decision_opportunities": sum(r["mobility_opportunities"] for r in rows),
         "candidate_retreats": sum(r["mobility_retreats"] for r in rows),
         "changed_winners": sum(r["baseline_winner"] != r["candidate_winner"] for r in rows),
+        "improved_games": sum(r["candidate_winner"] == r["actor"] and r["baseline_winner"] != r["actor"] for r in rows),
+        "worsened_games": sum(r["candidate_winner"] != r["actor"] and r["baseline_winner"] == r["actor"] for r in rows),
+        "by_scenario": {scenario: {"games": sum(r["scenario"] == scenario for r in rows),
+                                  "net_win_changes": sum((r["candidate_winner"] == r["actor"]) - (r["baseline_winner"] == r["actor"]) for r in rows if r["scenario"] == scenario),
+                                  "retreats": sum(r["mobility_retreats"] for r in rows if r["scenario"] == scenario)}
+                        for scenario in sorted({r["scenario"] for r in rows})},
         "mean_point_margin_delta": sum(r["candidate_point_margin"] - r["baseline_point_margin"] for r in rows) / len(rows),
         "net_win_changes": sum(
         (r["candidate_winner"] == r["actor"]) -
