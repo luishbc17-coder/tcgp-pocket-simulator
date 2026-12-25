@@ -82,6 +82,8 @@ def paired_within_turn_rollout(checkpoint, intervention, resume_turn, policy_fac
         resume_turn(battle)
         if battle._in_turn:
             raise RuntimeError("Within-turn policy must finish the active turn")
+        if not battle.finished and battle.current == actor and battle._in_turn:
+            raise RuntimeError("Within-turn continuation did not advance")
         agent = policy_factory()
         turns = 0
         while not battle.finished and turns < max_turns:
