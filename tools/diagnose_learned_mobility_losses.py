@@ -10,6 +10,10 @@ def diagnose_sweep(sweep):
                   and r["candidate_winner"] != r["actor"]]
         gains = [r for r in rows if r["baseline_winner"] != r["actor"]
                  and r["candidate_winner"] == r["actor"]]
+        scenarios = sorted({r["scenario"] for r in losses + gains})
+        scenario_net = {name: sum(r["scenario"] == name for r in gains)
+                        - sum(r["scenario"] == name for r in losses)
+                        for name in scenarios}
         output.append({
             "retreat_margin": group["retreat_margin"],
             "paired_games": len(rows),
@@ -22,6 +26,8 @@ def diagnose_sweep(sweep):
             "losses_without_retreat": sum(not bool(r["mobility_retreats"]) for r in losses),
             "gain_scenarios": dict(Counter(r["scenario"] for r in gains)),
             "net_wins_delta": len(gains) - len(losses),
+            "scenario_net_wins_delta": scenario_net,
+            "retreat_association_only": True,
             "loss_decision_traces": [
                 {"seed": r["seed"], "decisions": r["mobility_trace"]}
                 for r in losses],
