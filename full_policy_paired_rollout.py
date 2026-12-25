@@ -96,6 +96,8 @@ def paired_within_turn_rollout(checkpoint, intervention, resume_turn, policy_fac
 
     stay = finish(baseline)
     retreat = finish(candidate)
+    if checkpoint.rng.getstate() != original_rng:
+        raise AssertionError("Paired continuation mutated original checkpoint RNG")
     return {"actor": actor, "baseline": stay, "experimental": retreat,
             "paired_rng_at_fork": True,
             "complete": stay["finished"] and retreat["finished"],
