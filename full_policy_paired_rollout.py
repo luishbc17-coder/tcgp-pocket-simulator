@@ -60,6 +60,8 @@ def paired_within_turn_rollout(checkpoint, intervention, resume_turn, policy_fac
     """
     if checkpoint.finished or not checkpoint._in_turn:
         raise ValueError("Checkpoint must be an active, unfinished turn")
+    if not callable(intervention):
+        raise TypeError("A callable legal intervention is required")
     if not callable(resume_turn):
         raise TypeError("An explicit within-turn policy callback is required")
     actor = checkpoint.current
