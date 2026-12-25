@@ -1,0 +1,132 @@
+name: Full-policy paired experimental benchmark
+on:
+  pull_request:
+    paths:
+      - 'full_policy_paired_rollout.py'
+      - 'legal_mobility_actions.py'
+      - 'experimental_mobility_policy.py'
+      - 'experimental_mobility_learning.py'
+      - 'tools/train_experimental_mobility.py'
+      - 'tools/evaluate_learned_mobility.py'
+      - 'tools/mobility_evidence_gate.py'
+      - 'learned_mobility_policy.py'
+      - 'learned_mobility_agent.py'
+      - 'tools/learned_mobility_prospective_smoke.py'
+      - 'tools/mobility_training_signal_audit.py'
+      - 'tests/test_mobility_training_signal_audit.py'
+      - 'tests/test_learned_mobility_retreat_margin.py'
+      - 'tools/diagnose_learned_mobility_losses.py'
+      - 'tests/test_diagnose_learned_mobility_losses.py'
+      - 'tests/test_learned_mobility_policy.py'
+      - 'tests/test_learned_mobility_evaluation.py'
+      - 'tests/test_mobility_evidence_gate.py'
+      - 'tests/test_experimental_mobility_learning.py'
+      - 'tests/test_experimental_mobility_policy.py'
+      - 'tools/experimental_mobility_paired_benchmark.py'
+      - 'tests/test_legal_mobility_actions.py'
+      - 'tests/test_mobility_benchmark_cohorts.py'
+      - 'tools/registered_deck_cohorts.py'
+      - 'tests/test_registered_deck_cohorts.py'
+      - 'tools/registered_deck_compilation.py'
+      - 'tests/test_registered_deck_compilation.py'
+      - 'tools/registered_deck_matchups.py'
+      - 'tests/test_registered_deck_matchups.py'
+      - 'tools/registered_deck_regression.py'
+      - 'tests/test_registered_deck_regression.py'
+      - 'tools/registered_deck_lot_summary.py'
+      - 'tests/test_registered_deck_lot_summary.py'
+      - 'experimental_mobility_agent.py'
+      - 'tools/registered_deck_policy_comparison.py'
+      - 'tests/test_experimental_mobility_agent.py'
+      - 'tests/test_registered_deck_policy_comparison.py'
+      - 'meta_decks.py'
+      - 'deck_identity.py'
+      - 'tools/full_policy_paired_benchmark.py'
+      - '.github/workflows/full-policy-paired-benchmark.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'full_policy_paired_rollout.py'
+      - 'tools/full_policy_paired_benchmark.py'
+      - '.github/workflows/full-policy-paired-benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  paired:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_legal_mobility_actions.py' -v
+      - run: python -m unittest discover -s tests -p 'test_feature_contract_audit.py' -v
+      - run: python -m unittest discover -s tests -p 'test_real_mobility_continuation.py' -v
+      - run: python -m unittest discover -s tests -p 'test_experimental_mobility_policy.py' -v
+      - run: python -m unittest discover -s tests -p 'test_mobility_benchmark_cohorts.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_cohorts.py' -v
+      - run: python tools/registered_deck_cohorts.py
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_compilation.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_matchups.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_regression.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_lot_summary.py' -v
+      - run: python -m unittest discover -s tests -p 'test_experimental_mobility_agent.py' -v
+      - run: python -m unittest discover -s tests -p 'test_registered_deck_policy_comparison.py' -v
+      - run: python tools/registered_deck_lot_summary.py
+      - name: Download gameplay snapshot for real registered-deck smoke run
+        run: curl --fail --location --retry 2 --max-time 45 -o /tmp/pocket-gameplay.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - name: Run registered-deck engine audit and technical matches
+        run: |
+          python tools/registered_deck_compilation.py /tmp/pocket-gameplay.json --limit 12
+          python tools/registered_deck_matchups.py /tmp/pocket-gameplay.json --limit 12 --games 32
+          python tools/registered_deck_regression.py reports/registered_deck_technical_matchups.json
+          python tools/registered_deck_policy_comparison.py /tmp/pocket-gameplay.json --limit 12 --games 64 --diverse
+      - run: python tools/full_policy_paired_benchmark.py
+      - run: python tools/experimental_mobility_paired_benchmark.py
+      - name: Train isolated mobility weights on development cohort only
+        run: python tools/train_experimental_mobility.py
+      - name: Verify learning and evidence gate unit tests
+        run: |
+          python -m unittest discover -s tests -p 'test_experimental_mobility_learning.py' -v
+          python -m unittest discover -s tests -p 'test_learned_mobility_evaluation.py' -v
+          python -m unittest discover -s tests -p 'test_mobility_evidence_gate.py' -v
+      - name: Test training signal diagnostics
+        run: python -m unittest discover -s tests -p 'test_mobility_training_signal_audit.py' -v
+      - name: Test case-level mobility loss diagnostics
+        run: python -m unittest discover -s tests -p 'test_diagnose_learned_mobility_losses.py' -v
+      - name: Test conservative retreat margin
+        run: python -m unittest discover -s tests -p 'test_learned_mobility_retreat_margin.py' -v
+      - name: Test learned mobility policy
+        run: python -m unittest discover -s tests -p 'test_learned_mobility_policy.py' -v
+      - name: Evaluate learned preferences on reserved cohorts (diagnostic only)
+        run: python tools/evaluate_learned_mobility.py
+      - name: Paired complete-game learned mobility smoke benchmark
+        run: python tools/learned_mobility_prospective_smoke.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: full-policy-paired-evidence
+          path: |
+            reports/registered_deck_matchup_manifest.json
+            reports/registered_deck_five_stage_lot_summary.json
+            reports/registered_deck_compilation_audit.json
+            reports/registered_deck_technical_matchups.json
+            reports/registered_deck_seed_stability.json
+            reports/registered_deck_policy_comparison.json
+            reports/full_policy_paired_rollout.json
+            reports/experimental_mobility_development.json
+            reports/experimental_mobility_learned_weights.json
+            reports/experimental_mobility_reserved_diagnostic.json
+            reports/learned_mobility_prospective_smoke.json
+            reports/learned_mobility_loss_diagnostics.json
+            reports/experimental_mobility_reserved_seeds.json
+            reports/experimental_mobility_all_decisions.json
+            reports/experimental_mobility_reserved_all_decisions.json
+          if-no-files-found: error
+          retention-days: 30
