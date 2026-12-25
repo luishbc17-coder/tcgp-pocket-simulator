@@ -13,6 +13,10 @@ class LossDiagnosticsTests(unittest.TestCase):
         self.assertEqual(report["groups"][0]["loss_seeds"], [1])
         self.assertEqual(report["groups"][0]["gain_seeds"], [2])
         self.assertTrue(report["no_holdout_selection"])
+        self.assertEqual(report["groups"][0]["losses_with_retreat"], 1)
+        self.assertEqual(report["groups"][0]["losses_without_retreat"], 0)
+        self.assertEqual(report["groups"][0]["gain_scenarios"], {"b": 1})
+        self.assertEqual(report["groups"][0]["net_wins_delta"], 0)
 
     def test_empty_group(self):
         report = diagnose_sweep([{"retreat_margin": 0.15, "rows": []}])
