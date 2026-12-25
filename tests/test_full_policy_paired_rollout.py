@@ -47,6 +47,9 @@ class FullPolicyHarnessTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertNotEqual(calls[0], calls[1])
         self.assertTrue(result["paired_rng_at_fork"])
+        for arm in ("baseline", "experimental"):
+            self.assertEqual(len(result[arm]["remaining_energy"]), 2)
+            self.assertTrue(all(value >= 0 for value in result[arm]["remaining_energy"]))
         self.assertFalse(result["forced_end_of_intervention_turn"])
         self.assertTrue(battle._in_turn)
 
