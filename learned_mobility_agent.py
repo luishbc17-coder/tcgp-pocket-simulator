@@ -5,9 +5,10 @@ from legal_mobility_actions import enumerate_direct_mobility, apply_direct_mobil
 
 
 class LearnedMobilityAgent(RuleAgent):
-    def __init__(self, learned, line_map=None):
+    def __init__(self, learned, line_map=None, *, retreat_margin=0.0):
         super().__init__(line_map)
         self.learned = learned
+        self.retreat_margin = retreat_margin
         self.mobility_opportunities = 0
         self.mobility_retreats = 0
 
@@ -18,7 +19,7 @@ class LearnedMobilityAgent(RuleAgent):
             actions = enumerate_direct_mobility(battle)
             if len(actions) > 1:
                 self.mobility_opportunities += 1
-                choice = choose_learned_mobility(battle, self.learned)
+                choice = choose_learned_mobility(battle, self.learned, retreat_margin=self.retreat_margin)
                 if choice.action_id != "stay":
                     action = next(a for a in actions if a.action_id == choice.action_id)
                     apply_direct_mobility(battle, action)
