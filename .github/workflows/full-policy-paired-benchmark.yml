@@ -7,6 +7,7 @@ on:
       - 'experimental_mobility_policy.py'
       - 'experimental_mobility_learning.py'
       - 'tools/train_experimental_mobility.py'
+      - 'tools/evaluate_learned_mobility.py'
       - 'tests/test_experimental_mobility_learning.py'
       - 'tests/test_experimental_mobility_policy.py'
       - 'tools/experimental_mobility_paired_benchmark.py'
@@ -78,6 +79,8 @@ jobs:
       - run: python tools/experimental_mobility_paired_benchmark.py
       - name: Train isolated mobility weights on development cohort only
         run: python tools/train_experimental_mobility.py
+      - name: Evaluate learned preferences on reserved cohorts (diagnostic only)
+        run: python tools/evaluate_learned_mobility.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -92,6 +95,7 @@ jobs:
             reports/full_policy_paired_rollout.json
             reports/experimental_mobility_development.json
             reports/experimental_mobility_learned_weights.json
+            reports/experimental_mobility_reserved_diagnostic.json
             reports/experimental_mobility_reserved_seeds.json
             reports/experimental_mobility_all_decisions.json
             reports/experimental_mobility_reserved_all_decisions.json
