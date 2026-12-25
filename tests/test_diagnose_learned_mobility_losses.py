@@ -17,10 +17,13 @@ class LossDiagnosticsTests(unittest.TestCase):
         self.assertEqual(report["groups"][0]["losses_without_retreat"], 0)
         self.assertEqual(report["groups"][0]["gain_scenarios"], {"b": 1})
         self.assertEqual(report["groups"][0]["net_wins_delta"], 0)
+        self.assertEqual(report["groups"][0]["scenario_net_wins_delta"], {"a": -1, "b": 1})
+        self.assertTrue(report["groups"][0]["retreat_association_only"])
 
     def test_empty_group(self):
         report = diagnose_sweep([{"retreat_margin": 0.15, "rows": []}])
         self.assertEqual(report["groups"][0]["losses"], 0)
+        self.assertEqual(report["groups"][0]["scenario_net_wins_delta"], {})
 
 
 if __name__ == "__main__":
