@@ -71,6 +71,8 @@ def paired_within_turn_rollout(checkpoint, intervention, resume_turn, policy_fac
     baseline = copy.deepcopy(checkpoint)
     candidate = copy.deepcopy(checkpoint)
     intervention(candidate)
+    if candidate.finished or not candidate._in_turn:
+        raise ValueError("Intervention must leave an active turn for policy continuation")
     if checkpoint.rng.getstate() != original_rng:
         raise AssertionError("Intervention mutated original RNG")
     if baseline.rng.getstate() != candidate.rng.getstate():
