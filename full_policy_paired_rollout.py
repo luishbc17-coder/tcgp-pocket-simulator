@@ -64,6 +64,8 @@ def paired_within_turn_rollout(checkpoint, intervention, resume_turn, policy_fac
         raise TypeError("A callable legal intervention is required")
     if not callable(resume_turn):
         raise TypeError("An explicit within-turn policy callback is required")
+    if not callable(policy_factory):
+        raise TypeError("A callable policy factory is required")
     actor = checkpoint.current
     original_rng = checkpoint.rng.getstate()
     baseline = copy.deepcopy(checkpoint)
