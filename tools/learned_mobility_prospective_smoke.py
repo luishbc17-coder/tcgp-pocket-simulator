@@ -8,6 +8,7 @@ from pathlib import Path
 from battle_engine import RuleAgent
 from learned_mobility_agent import LearnedMobilityAgent
 from tools.stages45_48_counterfactual_batch import checkpoint
+from tools.diagnose_learned_mobility_losses import diagnose_sweep
 
 
 def compare(learned, *, start=410000, scan=1200, target=24, max_turns=120, retreat_margin=0.0):
@@ -79,6 +80,8 @@ def main():
     results = [compare(learned, retreat_margin=margin) for margin in (0.0, 0.05, 0.15, 0.30)]
     (root / "learned_mobility_prospective_smoke.json").write_text(
         json.dumps({"sweep": results, "diagnostic_only": True}, indent=2) + "\n")
+    (root / "learned_mobility_loss_diagnostics.json").write_text(
+        json.dumps(diagnose_sweep(results), indent=2) + "\n")
     for result in results:
         print(json.dumps({k: v for k, v in result.items() if k != "rows"}))
 
