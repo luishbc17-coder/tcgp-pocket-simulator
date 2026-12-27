@@ -2,6 +2,8 @@ name: Full-policy paired experimental benchmark
 on:
   pull_request:
     paths:
+      - 'tools/prospective68.py'
+      - 'tests/test_prospective68.py'
       - 'full_policy_paired_rollout.py'
       - 'legal_mobility_actions.py'
       - 'experimental_mobility_policy.py'
@@ -87,6 +89,8 @@ jobs:
           python tools/registered_deck_matchups.py /tmp/pocket-gameplay.json --limit 12 --games 32
           python tools/registered_deck_regression.py reports/registered_deck_technical_matchups.json
           python tools/registered_deck_policy_comparison.py /tmp/pocket-gameplay.json --limit 12 --games 64 --diverse
+      - run: python -m unittest discover -s tests -p 'test_prospective68.py' -v
+      - run: python tools/prospective68.py /tmp/pocket-gameplay.json
       - run: python tools/full_policy_paired_benchmark.py
       - run: python tools/experimental_mobility_paired_benchmark.py
       - name: Train isolated mobility weights on development cohort only
@@ -119,6 +123,7 @@ jobs:
             reports/registered_deck_technical_matchups.json
             reports/registered_deck_seed_stability.json
             reports/registered_deck_policy_comparison.json
+            reports/prospective68.json
             reports/full_policy_paired_rollout.json
             reports/experimental_mobility_development.json
             reports/experimental_mobility_learned_weights.json
