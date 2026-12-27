@@ -67,6 +67,59 @@ class Planner(Probe):
         return original
 
 
+from tools.registered_deck_policy_comparison import select_action, preview_attachment
+from experimental_mobility_policy import mobility_candidates
+from legal_mobility_actions import apply_direct_mobility, enumerate_direct_mobility
+
+
+def veto(stay, incoming, cost, projected, protect, conserve):
+    if projected >= 1 or (protect and incoming.knockout_risk > stay.knockout_risk):
+        return True
+    return conserve and (cost >= 2 or (cost and projected > 0))
+
+
+class Guard(RuleAgent):
+    def __init__(self, lines, *, protect, conserve):
+        super().__init__(lines)
+        self.protect, self.conserve = protect, conserve
+        self.training_records = []
+
+    def play_turn(self, battle, *, already_started=False):
+        if not already_started:
+            battle.begin_turn()
+        if battle.finished:
+            return
+        p = battle.players[battle.current]
+        if p.bench and not p.retreated and p.active and p.active.can_retreat:
+            self.consider(battle)
+        return super().play_turn(battle, already_started=True)
+
+    def consider(self, battle):
+        options = mobility_candidates(battle)
+        if len(options) < 2:
+            return
+        chosen = select_action(options, 0, .15)
+        stay = options[0]
+        if chosen == stay:
+            return
+        actions = enumerate_direct_mobility(battle)
+        move = next(a for a in actions if a.action_id == chosen.action_id)
+        if veto(stay, chosen, move.energy_cost, stay.offensive_readiness,
+                self.protect, self.conserve):
+            return
+        # Only compare the two finalists. Saturated readiness cannot improve.
+        keep = preview_attachment(battle, actions[:1], [stay])["stay"]
+        if keep >= 1 or (self.conserve and move.energy_cost and keep > 0):
+            return
+        attack = chosen.offensive_readiness
+        if attack <= keep:
+            attack = preview_attachment(battle, [move], [chosen])[chosen.action_id]
+        if attack > keep:
+            self.training_records.append(dict(choice=move.action_id, cost=move.energy_cost,
+                                              stay=keep, incoming=attack, risk=chosen.knockout_risk))
+            apply_direct_mobility(battle, move)
+
+
 def schedule(gameplay):
     decks = eligible_decks()
     audit = audit_registered_decks(gameplay, 12, diverse=True)
@@ -94,9 +147,9 @@ def schedule(gameplay):
 def run(gameplay):
     games = 224
     variants = dict(baseline=RuleAgent, project=partial(Probe, risk=0, energy=.15, mode="project"),
-                    threat=partial(Planner, threat=True, horizon=False),
-                    horizon=partial(Planner, threat=False, horizon=True),
-                    both=partial(Planner, threat=True, horizon=True))
+                    conserve=partial(Guard, protect=False, conserve=True),
+                    protect=partial(Guard, protect=True, conserve=False),
+                    both=partial(Guard, protect=True, conserve=True))
     rows = []
     for i, (a, b) in enumerate(schedule(gameplay)):
         left, ea = compile_deck(a["cards"], gameplay)
@@ -104,7 +157,7 @@ def run(gameplay):
         if ea or eb:
             raise ValueError("Deck compilation changed")
         for group in range(3):
-            seed = 68000000 + group*100000 + i*1000
+            seed = 73000000 + group*100000 + i*1000
             row = dict(left=a["slug"], right=b["slug"], seed=seed, group=group, variants={})
             samples = {}
             times = {}
@@ -124,11 +177,11 @@ def run(gameplay):
             for name, data in samples.items():
                 stats = paired(samples["baseline"], data, games, seed)
                 stats.update(ms=times[name], wins=sum(o=="left" for o,_ in data.values()),
-                             changed_energy=sum(any(d.get("choice")=="bench" for d in notes)
+                             retreat_games=sum(any(d.get("choice","").startswith("retreat:") for d in notes)
                                                 for _, notes in data.values()))
                 row["variants"][name] = stats
             rows.append(row)
-        print("MATCH68", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
+        print("MATCH73", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
               r["variants"]["baseline"]["wins"] for r in rows[-3:]) for k in variants], flush=True)
     summary = {}
     for name in variants:
@@ -139,8 +192,8 @@ def run(gameplay):
         summary[name] = dict(wins=sum(x["wins"] for x in data), groups=grouped,
             delta=mean(effects), matchup_ci95=[mean(effects)-margin,mean(effects)+margin],
             regressions=sum(x<0 for x in effects), worst=min(effects),
-            changed_energy=sum(x["changed_energy"] for x in data), ms=mean(x["ms"] for x in data))
-        print("RESULT68", name, json.dumps(summary[name]), flush=True)
+            retreat_games=sum(x["retreat_games"] for x in data), ms=mean(x["ms"] for x in data))
+        print("RESULT73", name, json.dumps(summary[name]), flush=True)
     return dict(summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
                 promoted=False, limitations=["Partial engine", "Shared decks can correlate matchup effects",
                 "Static attack utility projections, no full future turn simulation"])
