@@ -28,9 +28,39 @@ def select_action(options, risk, energy):
     return max(options, key=lambda c: (value(c), c.action_id == "stay"))
 
 
+def guard_choice(options, choice, mode, projected):
+    stay = next(c for c in options if c.action_id == "stay")
+    if choice == stay:
+        return stay
+    if mode in ("preserve", "combined") and stay.offensive_readiness > 0:
+        return stay
+    if mode in ("project", "combined") and projected["stay"] >= projected[choice.action_id]:
+        return stay
+    return choice
+
+
+def preview_attachment(battle, actions, options):
+    """Estimate attack utility after one available attachment, without playing it."""
+    from copy import copy
+    from experimental_mobility_policy import _attack_readiness
+    p = battle.players[battle.current]
+    values = {c.action_id: c.offensive_readiness for c in options}
+    if p.energy_used or p.selected_energy is None or (battle.turn == 0 and battle.current == battle.first):
+        return values
+    enemy = battle.players[1 - battle.current].active
+    for a in actions:
+        original = p.active if a.kind == "stay" else p.bench[a.bench_index]
+        mon = copy(original)
+        mon.energy = [*original.energy, p.selected_energy]
+        board = [mon] + [other for other in p.all_in_play() if other is not original]
+        values[a.action_id] = max(values[a.action_id], _attack_readiness(battle, mon, enemy, board))
+    return values
+
+
 class Probe(RuleAgent):
-    def __init__(self, lines, *, risk, energy):
+    def __init__(self, lines, *, risk, energy, mode=None):
         super().__init__(lines)
+        self.mode = mode
         self.weights = risk, energy
         self.training_records = []
 
@@ -43,8 +73,14 @@ class Probe(RuleAgent):
         if len(actions) > 1:
             options = mobility_candidates(battle)
             choice = select_action(options, *self.weights)
+            proposed = choice.action_id
+            projected = {}
+            if self.mode and proposed != "stay":
+                if self.mode in ("project", "combined"):
+                    projected = preview_attachment(battle, actions, options)
+                choice = guard_choice(options, choice, self.mode, projected)
             action = next(a for a in actions if a.action_id == choice.action_id)
-            self.training_records.append(dict(choice=choice.action_id, cost=action.energy_cost,
+            self.training_records.append(dict(proposed=proposed, projected=projected, choice=choice.action_id, cost=action.energy_cost,
                                               options=[vars(c) for c in options]))
             apply_direct_mobility(battle, action)
         return super().play_turn(battle, already_started=True)
@@ -66,7 +102,8 @@ def paired(base, trial, games, seed):
     if len(gains) + len(losses) >= 10 and len(set(values)) > 1:
         width = 1.96 * stdev(values) / games**0.5
         ci = [max(-1, delta-width), min(1, delta+width)]
-    return dict(gains=gains, losses=losses, delta=delta, approximate_ci95=ci,
+    return dict(guarded_games=sum(any(d.get("proposed") != d.get("choice") for d in notes if isinstance(d, dict)) for _, notes in trial.values()),
+                gains=gains, losses=losses, delta=delta, approximate_ci95=ci,
                 lost_examples=[dict(seed=s, outcome=trial[s][0], decisions=trial[s][1])
                                for s in losses[:3]])
 
@@ -75,9 +112,9 @@ def benchmark(left, right, common):
     records, times, results = {}, {}, {}
     games = common["games"]
     variants = {"baseline": RuleAgent, "experimental": ExperimentalMobilityAgent}
-    for name, risk, energy in [("tie_stay", 0, 0), ("risk", .15, 0),
-                               ("energy", 0, .15), ("both", .15, .15)]:
-        variants[name] = partial(Probe, risk=risk, energy=energy)
+    variants["energy"] = partial(Probe, risk=0, energy=.15)
+    for mode in ("preserve", "project", "combined"):
+        variants[mode] = partial(Probe, risk=0, energy=.15, mode=mode)
     for name, factory in variants.items():
         samples = records[name] = {}
         start = perf_counter()
@@ -106,6 +143,7 @@ def summarize(rows):
             data = [r[cohort]["variants"][name] for r in valid]
             summary.setdefault(name, {})[cohort] = dict(
                 matchups=len(data), regressions=sum(x["delta"] < 0 for x in data),
+                guarded=sum(x["guarded_games"] for x in data),
                 gained=sum(len(x["gains"]) for x in data),
                 lost=sum(len(x["losses"]) for x in data),
                 **{k: round(sum(x[k] for x in data)/len(data), 6)
@@ -136,7 +174,7 @@ def run_policy_comparison(gameplay, limit=3, games=16, diverse=False):
             common = dict(energy_left=tuple(a["energy_types"]),
                           energy_right=tuple(b["energy_types"]),
                           left_payload=a, right_payload=b,
-                          games=games, seed=matchup[seed_key],
+                          games=games, seed=matchup[seed_key] + (5900000 if cohort == 'reserved' else 0),
                           keep_replay=False, collect_details=False)
             baseline, experimental, variants = benchmark(left, right, common)
             valid = all(x["completed"] == games and x["failed"] == 0
@@ -179,10 +217,10 @@ if __name__ == "__main__":
     out = Path("reports/registered_deck_policy_comparison.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("LOT54", json.dumps(result["lot_summary"]))
+    print("LOT59", json.dumps(result["lot_summary"]))
     for m in result["matchups"]:
         if "reserved" in m:
-            print("PAIR54", m["left"], m["right"], {k: len(v["gains"])-len(v["losses"])
+            print("PAIR59", m["left"], m["right"], {k: len(v["gains"])-len(v["losses"])
                   for k,v in m["reserved"]["variants"].items()})
     print(json.dumps({"completed": sum(m["status"] == "completed_policy_comparison"
                                        for m in result["matchups"]),
