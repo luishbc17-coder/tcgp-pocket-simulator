@@ -2,6 +2,7 @@
 from collections import Counter, defaultdict
 from tools.preference133 import merge, replay
 import hashlib
+import math
 import json
 import sys
 from pathlib import Path
@@ -63,6 +64,15 @@ def alternatives(records, families, calibration):
         models[name] = w,t
         scores[name] = net[t]
     return models, max(scores,key=scores.get), scores, audit
+
+
+def paired_metrics(gains, losses, n):
+    if n < 2 or min(gains, losses) < 0 or gains + losses > n:
+        raise ValueError('Invalid paired counts')
+    delta = (gains - losses) / n
+    se = math.sqrt(max(0., (gains + losses - n * delta**2) / (n * (n - 1))))
+    return dict(delta_pp=100*delta, ci95_pp=[100*(delta-1.96*se), 100*(delta+1.96*se)],
+                discordant=gains+losses, method='paired normal approximation; conditional on tested matchups')
 
 
 def run(path,mode):
@@ -146,6 +156,7 @@ def run(path,mode):
             used=sum(d["used"] for d in data),gains=sum(len(d["gains"]) for d in data),
             losses=sum(len(d["losses"]) for d in data),
             regressions=sum(data[i]["delta"]+data[i+1]["delta"]<0 for i in range(0,len(data),2)))
+        summary[name].update(paired_metrics(summary[name]["gains"], summary[name]["losses"], summary["games_per_arm"]))
     print("RESULT143",json.dumps(summary))
     Path("preference143.json").write_text(json.dumps(dict(summary=summary,rows=rows,
         weights=weights.tolist(),audit=audit,models={k:[w.tolist(),t] for k,(w,t) in models.items()},
