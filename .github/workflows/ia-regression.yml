@@ -2,8 +2,16 @@ name: IA - regressao e validacao
 
 on:
   pull_request:
-  push:
     branches: [main]
+    paths:
+      - '**/*.py'
+      - '**/*.json'
+      - '**/*.csv'
+      - '**/*.toml'
+      - '**/*.yaml'
+      - '**/*.yml'
+      - 'requirements*.txt'
+      - '**/*.lock'
   workflow_dispatch:
 
 permissions:
@@ -36,6 +44,16 @@ jobs:
           PYTHONPATH: tests:.:tools
         run: python -P -m unittest discover -s tests -v 2>&1 | tee unittest-results.log; exit ${PIPESTATUS[0]}
         shell: bash
+      - name: Resumo de regressao
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Python ${{ matrix.python-version }} — ${{ job.status }}"
+            if [[ -f unittest-results.log ]]; then
+              grep -E '^(Ran [0-9]+ tests?|OK|FAILED|FAIL: |ERROR: )' unittest-results.log | tail -n 8 | cut -c1-160 | sed 's/^/    /' || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Preservar log dos testes
         if: always()
         uses: actions/upload-artifact@v4
