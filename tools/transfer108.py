@@ -4,9 +4,10 @@ import sys
 import hashlib
 from pathlib import Path
 from time import perf_counter
-from gameplay_catalog import evolution_line_map
+from gameplay_catalog import evolution_line_map, compile_deck
 from batch_runner import MODE_AGENTS, run_technical_batch
-from tools.prospective68 import PredictiveBeam, schedule, compile_deck, paired
+from tools.prospective68 import PredictiveBeam, schedule
+from tools.registered_deck_policy_comparison import paired
 
 
 class Mobility:

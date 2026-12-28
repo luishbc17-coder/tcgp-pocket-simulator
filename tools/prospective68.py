@@ -1,4 +1,5 @@
 """Prospective mobility validation, independent of the production agent."""
+from experimental_mobility.settings import CONFIG
 import json
 import sys
 from copy import copy
@@ -23,7 +24,7 @@ def power(battle, mon, defender, player, extra):
 
 class Planner(Probe):
     def __init__(self, lines, *, threat, horizon):
-        super().__init__(lines, risk=0, energy=.15, mode="project")
+        super().__init__(lines, risk=0, energy=CONFIG.extra_energy, mode="project")
         self.threat = threat
         self.horizon = horizon
 
@@ -122,7 +123,7 @@ class Guard(RuleAgent):
         options = mobility_candidates(battle)
         if len(options) < 2:
             return
-        chosen = select_action(options, 0, .15)
+        chosen = select_action(options, 0, CONFIG.extra_energy)
         stay = options[0]
         if chosen == stay:
             return
@@ -245,10 +246,10 @@ def future_value(b):
 
 def search_depth(b):
     kinds = {m[0] for m in distinct_moves(b)}
-    return max(1, min(3, len(kinds)))
+    return max(1, min(CONFIG.depth, len(kinds)))
 
 
-def search_turn(root, width=2, depth=3, *, fast=False, predictive=False, lean=False):
+def search_turn(root, width=CONFIG.width, depth=CONFIG.depth, *, fast=False, predictive=False, lean=False):
     evaluate = tactical_value if fast else board_value
     if predictive:
         evaluate = future_value
@@ -282,7 +283,7 @@ def search_turn(root, width=2, depth=3, *, fast=False, predictive=False, lean=Fa
         frontier = sorted(children, key=lambda x: (-x[0], x[1]))[:width]
         if not frontier:
             break
-    return best[1] if best[0] > initial + (.20 if lean else .10) else ()
+    return best[1] if best[0] > initial + (CONFIG.lean_margin if lean else CONFIG.margin) else ()
 
 
 class Beam(Guard):
@@ -297,12 +298,12 @@ class Beam(Guard):
         if self.fast:
             p, foe = battle.players[battle.current], battle.players[1-battle.current]
             if (foe.points + p.active.card.points < 3 or
-                    (forecast(battle) if self.predictive else _ko_risk(battle, p.active, foe.active)) < .8):
+                    (forecast(battle) if self.predictive else _ko_risk(battle, p.active, foe.active)) < CONFIG.threat):
                 return super().consider(battle)
         self.searched = True
-        depth = search_depth(battle) if self.predictive else 3
+        depth = search_depth(battle) if self.predictive else CONFIG.depth
         line = search_turn(battle, fast=self.fast, predictive=self.predictive, depth=depth,
-                           width=1 if self.lean else 2, lean=self.lean)
+                           width=1 if self.lean else CONFIG.width, lean=self.lean)
         self.training_records.append(dict(choice="search", line=line, depth=depth))
         if not line or not any(step[0] == "retreat" for step in line):
             return super().consider(battle)

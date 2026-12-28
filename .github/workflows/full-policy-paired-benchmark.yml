@@ -2,6 +2,7 @@ name: Full-policy paired experimental benchmark
 on:
   pull_request:
     paths:
+      - 'experimental_mobility/**'
       - 'tools/prospective68.py'
       - 'tests/test_prospective68.py'
       - 'full_policy_paired_rollout.py'
