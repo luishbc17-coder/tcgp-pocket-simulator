@@ -66,6 +66,44 @@ def payload(diagnostic, *, smoke=False):
         reasoning_effort="low", reasoning_format="hidden", stream=False)
 
 
+def classify_http_error(exc):
+    """Only publish fixed classifications; never publish arbitrary response text."""
+    try:
+        raw = exc.read(16000)
+        value = raw.decode("utf-8", errors="replace").lower()
+    except (AttributeError, OSError, ValueError):
+        return "no_response_body"
+    try:
+        body = json.loads(value)
+        err = body.get("error", {})
+        if not isinstance(err, dict):
+            err = {}
+    except (ValueError, AttributeError):
+        err = {}
+    code = err.get("code")
+    if code in ("model_permission_blocked_org", "model_permission_blocked_project",
+                "blocked_api_access", "invalid_api_key", "model_not_found",
+                "organization_not_found", "project_not_found", "rate_limit_exceeded",
+                "model_terms_not_accepted", "country_not_supported", "account_restricted"):
+        return code
+    if "cloudflare" in value or "error 1020" in value:
+        return "network_or_cloudflare_block"
+    for label, words in (
+        ("region_restriction", ("country", "region", "location", "geographic")),
+        ("model_terms", ("terms of use", "model terms", "accept terms", "license")),
+        ("account_verification", ("verify", "verification", "suspended", "disabled account")),
+        ("organization_restriction", ("organization", "org settings")),
+        ("project_restriction", ("project",)),
+        ("model_permission", ("model", "permission")),
+        ("network_restriction", ("network", "ip address", "egress", "proxy")),
+        ("billing_restriction", ("billing", "payment", "spend limit")),
+        ("authentication", ("authentication", "api key", "unauthorized")),
+    ):
+        if any(word in value for word in words):
+            return label
+    return "unclassified_json" if err else "unclassified_response"
+
+
 def diagnose(diagnostic, key, *, smoke=False, opener=request.urlopen):
     if not key:
         return {"status":"missing_key","model":MODEL}
@@ -91,7 +129,7 @@ def diagnose(diagnostic, key, *, smoke=False, opener=request.urlopen):
     except error.HTTPError as exc:
         # Not the response body, which might echo sensitive data.
         return dict(status="rate_limited" if exc.code==429 else "provider_error",
-                    http_status=exc.code,model=MODEL)
+                    http_status=exc.code, model=MODEL, error_category=classify_http_error(exc))
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         return dict(status="connection_or_format_error",model=MODEL)
 
@@ -120,6 +158,8 @@ def main():
     report["smoke_test"] = args.smoke
     Path(args.output).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding="utf-8")
     print(f"Groq diagnostic status: {report['status']}")
+    if 'http_status' in report:
+        print(f"Provider HTTP {report['http_status']}; category: {report.get('error_category', 'unknown')}")
     if os.getenv("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
             f.write(f"### Groq CI diagnostic\n\nStatus: `{report['status']}`\n\n"
