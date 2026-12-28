@@ -155,6 +155,14 @@ def verify_engine_compatibility() -> None:
         )
 
 
+def _final_experience_record(agent, battle, seat):
+    """Collect optional terminal telemetry even when an agent never played."""
+    finalize = getattr(agent, 'final_training_record', None)
+    if callable(finalize):
+        return finalize(battle, seat)
+    return getattr(agent, 'training_records', [])
+
+
 def run_technical_batch(left: list[Card], right: list[Card],
                         energy_left=('psychic',), energy_right=('darkness',),
                         line_map: dict[str, str] | None = None,
@@ -272,7 +280,8 @@ def run_technical_batch(left: list[Card], right: list[Card],
                 if len(decision_examples[label])<30 and hasattr(agent,'pilot_counts'):
                     decision_examples[label].extend([{'seed':round_seed, **note} for note in getattr(agent,'decision_records',[]) if note.get('decision') in ('mobility','energy_projection','retreat','attack','sequence')][:30-len(decision_examples[label])])
             if experience_sink is not None:
-                experience_sink(round_seed, round_index, outcome, getattr(agents[left_side],'training_records',[]))
+                experience_sink(round_seed, round_index, outcome,
+                                _final_experience_record(agents[left_side], battle, left_side))
             if collect_outcomes: round_outcomes.append(outcome)
             counts[outcome] += 1
             splits['left_first' if left_goes_first else 'right_first'][outcome] += 1

@@ -1,0 +1,32 @@
+name: Paired preference 128
+on:
+  pull_request:
+    paths: ['tools/preference128.py','tests/test_preference128.py','.github/workflows/preference128.yml','position_value.py','training_agent.py','planning_agent.py','strategic_agent.py','tactical_agent.py','batch_runner.py']
+permissions:
+  contents: read
+jobs:
+  holdout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [strategic, planning]
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_preference128.py' -v
+      - run: curl -fsSL --retry 2 --max-time 60 -o /tmp/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  /tmp/cards.json" | sha256sum -c -
+      - run: python tools/preference128.py /tmp/cards.json ${{ matrix.mode }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preference128-${{ matrix.mode }}
+          path: preference128.json
