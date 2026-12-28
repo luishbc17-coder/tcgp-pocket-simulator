@@ -18,16 +18,19 @@ def blocked(player, proposed):
 def trial_class(reference, counts):
     from tactical_finish import _choices
     from legal_mobility_actions import enumerate_direct_mobility
+    from experimental_mobility_policy import mobility_candidates
 
-    def wins(b, mon, slot=None, available=None):
+    def wins(b, mon, slot=None, available=None, points=False):
         own = b.players[b.current]
         attacks = b.available_attacks(mon, own.all_in_play()) if available is None else available
         return next((proof for proof in _choices(b, attacks, retreat=slot, include_default=True)
-                     if proof.result == "win"), None)
+                     if proof.result == "win" or (points and proof.result == "ongoing" and
+                     proof.own_points > 0 and proof.enemy_points == 0)), None)
 
-    class Finish151(policy(reference, False)):
+    class Finish152(policy(reference, False)):
         def play_turn(self, b):
             self.verify_finish = False
+            self.point_trade = False
             return super().play_turn(b)
 
         def _coordinate_action(self, b, kind, proposed):
@@ -68,19 +71,37 @@ def trial_class(reference, counts):
                         after=a.action_id, cost=a.energy_cost, unused=not p.supporter_used))
                     self.verify_finish = True
                     return target(slot)
+            # Isolate attacks available now, after spending this turn's energy.
+            if proposed is not None or not p.energy_used or list(b.available_attacks(p.active, board)):
+                return proposed
+            counts["stranded"] += 1
+            risks = {m.action_id: m.knockout_risk for m in mobility_candidates(b)}
+            for a, slot in sorted(options, key=lambda v:v[0].energy_cost):
+                if slot is None or a.energy_cost > 1:
+                    continue
+                if risks[a.action_id] > risks[default[0].action_id] or board[slot].card.points > p.active.card.points:
+                    continue
+                if wins(b, board[slot], slot, points=True):
+                    counts["point_escape"] += 1
+                    self._point_events.append(dict(turn=b.turn, before="stay", after=a.action_id,
+                        cost=a.energy_cost, unused=not p.supporter_used))
+                    self.verify_finish = self.point_trade = True
+                    return board[slot]
             return proposed
 
         def _execute_attack(self, b, viable):
             if getattr(self, "verify_finish", False):
                 viable = list(viable)
                 proof = wins(b, b.players[b.current].active, available=viable)
+                if proof is None and self.point_trade:
+                    proof = wins(b, b.players[b.current].active, available=viable, points=True)
                 if proof is not None:
                     self._point_events[-1]["attack_reproved"] = True
                     if proof.target_slot is None:
                         return self._execute_selected(b, proof.attack)
                     return b.attack(proof.attack, target=b.players[1-b.current].all_in_play()[proof.target_slot])
             return super()._execute_attack(b, viable)
-    return Finish151
+    return Finish152
 
 
 def run(path, mode):
@@ -123,7 +144,7 @@ def run(path, mode):
     summary = dict(pairs=n, gains=gains, losses=losses, counts=dict(counts),
         changed=sum(r["changed_games"] for r in rows), reproved=sum(r["attack_reproved"] for r in rows),
         training_only=True, promoted=False, **paired_metrics(gains,losses,n))
-    print("RESULT151",json.dumps(summary),flush=True)
+    print("RESULT152",json.dumps(summary),flush=True)
     Path("finish151.json").write_text(json.dumps(dict(summary=summary,rows=rows)))
 
 

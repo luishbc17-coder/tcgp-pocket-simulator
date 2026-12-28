@@ -55,5 +55,11 @@ class EngineBoundary(unittest.TestCase):
         self.assertEqual(b.rng.getstate(),before)
         self.assertTrue(trial.verify_finish)
         own.points = 0
+        trial = trial_class(MODE_AGENTS["planning"], Counter())({})
         self.assertIsNone(trial._coordinate_action(b,"retreat",None))
 
+        own.active.energy.clear()
+        self.assertIs(trial._coordinate_action(b,"retreat",None),incoming)
+        self.assertTrue(trial.point_trade)
+        own.energy_used = False
+        self.assertIsNone(trial._coordinate_action(b,"retreat",None))
