@@ -1626,6 +1626,10 @@ if current_view == 'Duelo':
                 elif trace:
                     st.info('A lista rival, seu deck, a IA ou a semente mudou. Rode uma nova partida para ver o replay da seleção atual.')
                 st.divider()
+                with st.expander('Comparar IAs · Recuo preditivo'):
+                    from paired_comparison import render as render_comparison
+                    render_comparison(st,player_payload,opponent_payload,game_cards,
+                                      int(technical_seed),load_compiled_deck)
                 with st.expander('Comparar Piloto de Ritmo com a Estratégica'):
                     st.caption('Só muda quem pilota Meu deck. As listas, o piloto rival, as sementes e a ordem inicial são iguais.')
                     pilot_runs=st.select_slider('Partidas por piloto',options=[32,64,128,256],value=128,key='pilot_ab_count')
