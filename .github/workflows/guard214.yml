@@ -1,0 +1,89 @@
+name: Paired validation 214
+on:
+  pull_request:
+    paths:
+      - 'tools/guard214.py'
+      - 'tests/test_guard214.py'
+      - '.github/workflows/guard214.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      reuse: ${{ steps.verify.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: verify
+        run: |
+          if [ "${{ github.event.pull_request.head.sha }}" != "" ] && git diff --quiet bb83b936621c13976e9b2f03b90b53290d9ce5b2 HEAD -- '*.py' 'requirements.txt'; then
+            echo "reuse=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "reuse=no" >> "$GITHUB_OUTPUT"
+          fi
+  replay:
+    needs: source
+    if: needs.source.outputs.reuse == 'no'
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_guard214.py' -v
+      - name: Load previous checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52375231201 -n selfplay-190 -D prior
+          gh run download 52377587949 -n model-195 -D prior
+          gh run download 52377587949 -n results-fresh -D prior
+      - run: curl -fsSL --retry 2 --max-time 60 -o prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  prior/cards.json" | sha256sum -c -
+      - run: python tools/guard214.py prior/cards.json ${{ matrix.task }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.task }}-214
+          path: part${{ matrix.task }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  aggregate:
+    needs: [source, replay]
+    if: always() && needs.source.result == 'success' && (needs.source.outputs.reuse == 'yes' || needs.replay.result == 'success')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        if: needs.source.outputs.reuse == 'no'
+        with:
+          pattern: report-*-214
+          merge-multiple: true
+      - name: Recover completed shards
+        if: needs.source.outputs.reuse == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52394986526 -p 'report-*-214' -D recovered && cp recovered/*/part*.json .
+      - name: Load original paired results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52392666206 -n paired-213 -D prior
+      - run: python3 -m tools.guard214 aggregate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-214
+          path: report214.json
+          if-no-files-found: error
