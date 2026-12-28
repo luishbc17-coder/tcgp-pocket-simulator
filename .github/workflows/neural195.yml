@@ -1,0 +1,50 @@
+name: Neural 195 integration
+on:
+  pull_request:
+    paths:
+      - 'neural195.py'
+      - 'candidate195.json'
+      - 'tools/check_neural195.py'
+      - 'tests/*neural195*'
+      - '.github/workflows/neural195.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [0,1,2,3,4,5]
+    env:
+      OPENBLAS_NUM_THREADS: 1
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_neural195.py'
+      - run: curl -fsSL --retry 2 --max-time 60 -o /tmp/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  /tmp/cards.json" | sha256sum -c -
+      - run: python -m tools.check_neural195 /tmp/cards.json ${{ matrix.panel }}
+      - if: matrix.panel == 0
+        run: |
+          python - <<'PY'
+          from streamlit.testing.v1 import AppTest
+          app=AppTest.from_file('web_app.py',default_timeout=90).run()
+          assert not app.exception, app.exception
+          app.radio(key='main_view_v0933').set_value('Duelo').run()
+          sel=app.selectbox(key='policy_choice_v09')
+          assert sel.value=='strategic'
+          sel.set_value('neural_195').run()
+          assert not app.exception and app.selectbox(key='policy_choice_v09').value=='neural_195'
+          app.radio(key='main_view_v0933').set_value('Comparar').run()
+          app.radio(key='compare_route').set_value('Matriz entre decks').run()
+          app.selectbox(key='direct_duel_a_v098').set_value('neural_195').run()
+          app.selectbox(key='direct_duel_b_v098').set_value('strategic').run()
+          assert not app.exception, app.exception
+          PY
