@@ -1,4 +1,5 @@
 """Offline paired intervention logs. Never installed as a production policy."""
+import board_features as board_obs
 import argparse
 import gzip
 import json
@@ -35,7 +36,7 @@ def collect(task, selector=None):
                     return False
                 p, foe = b.players[b.current], b.players[1-b.current]
                 def snapshot(m):
-                    return [m.max_hp-m.damage, len(m.energy), m.card.stage] if m else None
+                    return [board_obs.remaining_hp(m), board_obs.energy_count(m), m.card.stage] if m else None
                 event = dict(turn=b.turn, kind=kind, before=before, after=after,
                              own=[snapshot(m) for m in p.all_in_play()],
                              opponent=[snapshot(m) for m in foe.all_in_play()],

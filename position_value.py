@@ -1,6 +1,7 @@
 """Diagnostic position estimator. No hidden cards, card IDs, or action labels."""
 from collections import Counter
 import numpy as np
+import board_features as board_obs
 
 FEATURES = ('bias','turn','own_points','opponent_points','hand','energy_available',
             'supporter_available','retreat_available') + tuple(
@@ -9,13 +10,10 @@ FEATURES = ('bias','turn','own_points','opponent_points','hand','energy_availabl
 
 
 def features(s):
-    row=[1,s['turn']/10,s['own_points']/3,s['opponent_points']/3,len(s['hand'])/5,
+    row=[1,board_obs.turn_scale(s['turn']),board_obs.score_scale(s['own_points']),board_obs.score_scale(s['opponent_points']),len(s['hand'])/5,
          not s['energy_used'],not s['supporter_used'],not s['retreated']]
     for side in ('own','opponent'):
-        active,*bench=s[side]
-        row.extend([active['hp']/150,len(active['energy'])/3,bool(active['status']),
-                    active['points']/3,len(bench)/3,sum(b['hp'] for b in bench)/400,
-                    sum(len(b['energy']) for b in bench)/5])
+        row.extend(board_obs.position_side(s[side]))
     return row
 
 

@@ -6341,10 +6341,14 @@ class RuleAgent:
                 battle.play_trainer(speed)
             battle.retreat(target)
 
-    def play_turn(self, battle: Battle):
+    def play_turn(self, battle: Battle, *, already_started: bool = False):
         i = battle.current
         p = battle.players[i]
-        battle.begin_turn()
+        if already_started:
+            if battle.finished or not battle._in_turn:
+                raise RuleError('Cannot resume an inactive turn')
+        else:
+            battle.begin_turn()
         battle.play_c2_actions()
         if battle.finished:
             battle.end_turn()
