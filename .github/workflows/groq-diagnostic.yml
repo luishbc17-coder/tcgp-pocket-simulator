@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/groq-diagnostic.yml'
+      - 'tools/groq_ci_diagnostic.py'
   pull_request:
     paths:
       - 'tools/groq_ci_diagnostic.py'
