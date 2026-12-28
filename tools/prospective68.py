@@ -248,7 +248,7 @@ def search_depth(b):
     return max(1, min(3, len(kinds)))
 
 
-def search_turn(root, width=2, depth=3, *, fast=False, predictive=False):
+def search_turn(root, width=2, depth=3, *, fast=False, predictive=False, lean=False):
     evaluate = tactical_value if fast else board_value
     if predictive:
         evaluate = future_value
@@ -261,6 +261,10 @@ def search_turn(root, width=2, depth=3, *, fast=False, predictive=False):
         for _, path, state in frontier:
             for move in generate(state):
                 if any(step[0] == move[0] for step in path):
+                    continue
+                # At the final ply, only expand lines that can trigger a retreat.
+                if lean and len(path)+1 == depth and move[0] != "retreat" and not any(
+                        a[0] == "retreat" for a in path):
                     continue
                 branch = fork_position(state) if fast else deepcopy(state)
                 try:
@@ -278,10 +282,11 @@ def search_turn(root, width=2, depth=3, *, fast=False, predictive=False):
         frontier = sorted(children, key=lambda x: (-x[0], x[1]))[:width]
         if not frontier:
             break
-    return best[1] if best[0] > initial + .10 else ()
+    return best[1] if best[0] > initial + (.20 if lean else .10) else ()
 
 
 class Beam(Guard):
+    lean = False
     predictive = False
     fast = False
     searched = False
@@ -296,7 +301,8 @@ class Beam(Guard):
                 return super().consider(battle)
         self.searched = True
         depth = search_depth(battle) if self.predictive else 3
-        line = search_turn(battle, fast=self.fast, predictive=self.predictive, depth=depth)
+        line = search_turn(battle, fast=self.fast, predictive=self.predictive, depth=depth,
+                           width=1 if self.lean else 2, lean=self.lean)
         self.training_records.append(dict(choice="search", line=line, depth=depth))
         if not line or not any(step[0] == "retreat" for step in line):
             return super().consider(battle)
@@ -311,6 +317,10 @@ class SelectiveBeam(Beam):
 
 class PredictiveBeam(SelectiveBeam):
     predictive = True
+
+
+class LeanBeam(PredictiveBeam):
+    lean = True
 
 
 def schedule(gameplay):
@@ -332,15 +342,15 @@ def schedule(gameplay):
             if key not in used:
                 pairs.append((decks[left], decks[right]))
                 used.add(key)
-            if len(pairs) == 30:
-                return pairs
+            if len(pairs) == 60:
+                return pairs[30:] + [pairs[17]]
     raise ValueError("Insufficient unseen legal matchups")
 
 
 def run(gameplay):
     games = 280
     variants = dict(baseline=RuleAgent, protect=partial(Guard, protect=True, conserve=False))
-    variants["fast"] = partial(SelectiveBeam, protect=True, conserve=False)
+    variants["lean"] = partial(LeanBeam, protect=True, conserve=False)
     variants["predict"] = partial(PredictiveBeam, protect=True, conserve=False)
     rows = []
     for i, (a, b) in enumerate(schedule(gameplay)):
@@ -349,7 +359,7 @@ def run(gameplay):
         if ea or eb:
             raise ValueError("Deck compilation changed")
         for group in range(3):
-            seed = 98000000 + group*100000 + i*1000
+            seed = 103000000 + group*100000 + i*1000
             row = dict(left=a["slug"], right=b["slug"], seed=seed, group=group, variants={})
             samples = {}
             times = {}
@@ -378,8 +388,13 @@ def run(gameplay):
                                                 for _, notes in data.values()))
                 row["variants"][name] = stats
             rows.append(row)
-        print("MATCH98", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
+        print("MATCH103", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
               r["variants"]["baseline"]["wins"] for r in rows[-3:]) for k in variants], flush=True)
+    # Keep the original Kangaskhan pairing outside the prospective summary.
+    retest = rows[90:]
+    rows = rows[:90]
+    assert len(rows) == 90 and len(retest) == 3
+    assert "kangaskhan" in retest[0]["left"] and "lucario" in retest[0]["right"]
     summary = {}
     for name in variants:
         data = [r["variants"][name] for r in rows]
@@ -394,8 +409,8 @@ def run(gameplay):
             delta=mean(effects), matchup_ci95=[mean(effects)-margin,mean(effects)+margin],
             regressions=sum(x<0 for x in effects), worst=min(effects),
             retreat_games=sum(x["retreat_games"] for x in data), ms=mean(x["ms"] for x in data))
-        print("RESULT98", name, json.dumps(summary[name]), flush=True)
-    return dict(summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
+        print("RESULT103", name, json.dumps(summary[name]), flush=True)
+    return dict(retest=retest, retest_total=3*games*len(variants), summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
                 promoted=False, limitations=["Partial engine", "Shared decks can correlate matchup effects",
                 "Static attack utility projections, no full future turn simulation"])
 
