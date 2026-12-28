@@ -1,7 +1,7 @@
 name: Self-play 2m 215
 on:
   pull_request:
-    types: [opened]
+    types: [opened, synchronize]
     branches: [experiment/paired-214]
     paths:
       - 'tools/scale215.py'
