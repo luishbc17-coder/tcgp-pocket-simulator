@@ -1,0 +1,36 @@
+name: Energy self-play 166-170
+on:
+  pull_request:
+    paths:
+      - 'tools/energy170.py'
+      - 'tests/test_energy170.py'
+      - '.github/workflows/energy170.yml'
+permissions:
+  contents: read
+jobs:
+  holdout:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_energy170.py' -v
+      - run: curl -fsSL --retry 2 --max-time 60 -o /tmp/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  /tmp/cards.json" | sha256sum -c -
+      - run: python tools/energy170.py /tmp/cards.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selfplay-170
+          path: |
+            energy170.json
+            evaluation170.json
+          if-no-files-found: error
+          retention-days: 30
