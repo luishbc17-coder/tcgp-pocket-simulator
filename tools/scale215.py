@@ -81,12 +81,18 @@ def run(path,task):
         raise ValueError("Invalid partition")
     previous = pilot(parent,Counter(),model=model)
     if task=="preflight":
-        for index in (0,64):
-            i,j,seed = next(schedule(index))
+        examples = 0
+        for index in (0,1,9,32,47,64):
+            i,j,seed = list(schedule(index))[index%100]
             sample = play(learn[i],learn[j],seed+6000000,16,
                           pilot(parent,Counter(),rng=Random(seed)),previous)
-            if not any(records for _,records in sample.values()):
-                raise ValueError("Missing training examples")
+            for _,records in sample.values():
+                if any(len(v)!=66 or not np.isfinite(v).all() for v in records):
+                    raise ValueError("Invalid examples")
+                examples += len(records)
+        if not examples:
+            raise ValueError("Missing training examples across all six fixtures")
+        print("PREFLIGHT215",examples)
         return
     if task.isdigit():
         worker = int(task)
