@@ -1,0 +1,40 @@
+name: OpenRouter free access test
+on:
+  push:
+    branches: [diag/openrouter-free-access]
+    paths: ['.github/workflows/openrouter-access-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Test free model without exposing credentials
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request, urllib.error, sys
+          key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+          if not key:
+              print("RESULT=missing_key")
+              sys.exit(1)
+          print("KEY_PRESENT=true")
+          payload = {"model":"openrouter/free","messages":[{"role":"user","content":"Reply with OK."}],"max_tokens":256}
+          req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions",data=json.dumps(payload).encode(),headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
+          try:
+              with urllib.request.urlopen(req,timeout=45) as r:
+                  obj=json.loads(r.read(256000))
+                  ok=bool(obj.get("choices")) and not obj.get("error")
+                  print("HTTP="+str(r.status))
+                  print("RESULT="+("ok" if ok else "invalid_response"))
+                  sys.exit(0 if ok else 1)
+          except urllib.error.HTTPError as e:
+              print("HTTP="+str(e.code))
+              sys.exit(1)
+          except (OSError, ValueError):
+              print("RESULT=connection_or_format_error")
+              sys.exit(1)
+          PY
