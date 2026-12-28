@@ -74,3 +74,27 @@ class BeamTests(unittest.TestCase):
             self.assertEqual(search_turn(root, depth=1), line[:1])
             self.assertEqual(root.score, 0)
             self.assertEqual(root.rng.getstate(), before)
+
+
+class SelectiveBeamTests(unittest.TestCase):
+    def test_private_state_shared_definitions(self):
+        from tools.prospective68 import fork_position
+        from battle_engine import Card
+        from random import Random
+        card = Card(id="t", name="test", kind="pokemon")
+        player = NS(deck=[card], hand=[], all_in_play=list, energy=["water"])
+        root = NS(players=[player], rng=Random(9))
+        child = fork_position(root)
+        self.assertIs(child.players[0].deck.pop(), card)
+        child.players[0].energy.clear()
+        self.assertEqual(player.deck, [card])
+        self.assertEqual(player.energy, ["water"])
+        self.assertIsNot(root.rng, child.rng)
+
+    def test_equivalent_cards_only_collapse_on_same_target(self):
+        from tools.prospective68 import distinct_moves
+        state = NS(current=0, players=[NS(hand=["a", "a", "b"])])
+        choices = [("evolve", 0, 0), ("evolve", 0, 1), ("evolve", 1, 1),
+                   ("evolve", 0, 2), ("attach", 0, 0)]
+        with patch("tools.prospective68.moves", return_value=choices):
+            self.assertEqual(list(distinct_moves(state)), choices[:1]+choices[2:])
