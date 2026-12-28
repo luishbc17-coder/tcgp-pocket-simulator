@@ -44,7 +44,11 @@ def audit(panel, report, digest):
             matches.append(dict(pair=[a,b],net_by_side=net,pp=sum(net)/2,
                 draws=sum(r[3]=="draw" for r in block),losses=sum(r[3]=="right" for r in block)))
         require([m["pp"] for m in matches]==ref["margins_pp"])
-        result[name] = dict(transitions=edges,matches=matches,
+        by_deck = [sum(m["net_by_side"][m["pair"].index(d)] for m in matches if d in m["pair"])
+                   for d in range(8)]
+        result[name] = dict(transitions=edges,matches=matches,net_wins_by_pilot_deck=by_deck,
+            bottom_pp=[[m["pair"],m["pp"]] for m in sorted(matches,key=lambda m:m["pp"])[:4]],
+            draw_peak=max(m["draws"] for m in matches),
             worst=sorted(matches,key=lambda m:m["pp"])[:4],
             draws=sorted(matches,key=lambda m:-m["draws"])[:3],
             severe=sum(m["pp"]<=-2 for m in matches))
@@ -67,7 +71,7 @@ def analyze(folder):
 
 
 def compact(results):
-    return {panel:{name:({k:v for k,v in data.items() if k!="matches"}
+    return {panel:{name:({k:v for k,v in data.items() if k not in ("matches","draws","worst")}
                          if name!="outcomes" else data)
                    for name,data in results[panel].items()} for panel in PANELS}
 
@@ -83,8 +87,8 @@ def review(data, key, opener=request.urlopen):
               "outcomes em ordem Planejadora, rede anterior, rede 700k. left=vitória, right=derrota, "
               "draw=empate. Transições da referência para rede 700k. pp é ganho em pontos percentuais "
               "por confronto, 100 jogos por lado. IDs locais, diferentes entre painéis. "
-              "worst e draws são subconjuntos. Dados: "+json.dumps(data,separators=(",",":")))
-    payload = dict(model=MODEL,max_tokens=1200,stream=False,messages=[dict(role="user",content=prompt)])
+              "bottom_pp mostra as 4 piores duplas, draw_peak é o máximo em uma dupla. Dados: "+json.dumps(data,separators=(",",":")))
+    payload = dict(model=MODEL,max_tokens=2048,reasoning={"enabled":False},stream=False,messages=[dict(role="user",content=prompt)])
     req = request.Request(ENDPOINT,data=json.dumps(payload).encode(),
         headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
     try:
