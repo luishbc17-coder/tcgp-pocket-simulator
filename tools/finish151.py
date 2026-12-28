@@ -72,7 +72,10 @@ def trial_class(reference, counts):
                     self.verify_finish = True
                     return target(slot)
             # Isolate attacks available now, after spending this turn's energy.
-            if proposed is not None or not p.energy_used or list(b.available_attacks(p.active, board)):
+            if proposed is not None or not p.energy_used or any(
+                    b.can_pay_energy(p.active, atk, b.players[1-b.current].active,
+                                     attack_supporter=p.active_damage_supporter)
+                    for atk in b.available_attacks(p.active, board)):
                 return proposed
             counts["stranded"] += 1
             risks = {m.action_id: m.knockout_risk for m in mobility_candidates(b)}
