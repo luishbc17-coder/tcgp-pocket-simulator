@@ -63,3 +63,9 @@ class EngineBoundary(unittest.TestCase):
         self.assertTrue(trial.point_trade)
         own.energy_used = False
         self.assertIsNone(trial._coordinate_action(b,"retreat",None))
+        own.energy_used = True
+        enemy.card = mon("healthy",10,160).card
+        fresh = trial_class(MODE_AGENTS["planning"], Counter())({})
+        self.assertIs(fresh._coordinate_action(b,"retreat",None),incoming)
+        self.assertEqual(fresh._point_events[-1]["reason"],"damage")
+        self.assertIs(own.active,active)

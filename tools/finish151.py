@@ -90,6 +90,22 @@ def trial_class(reference, counts):
                         cost=a.energy_cost, unused=not p.supporter_used))
                     self.verify_finish = self.point_trade = True
                     return board[slot]
+            for a, slot in options:
+                if slot is None or a.energy_cost != 0:
+                    continue
+                counts["free_options"] += 1
+                mon = board[slot]
+                if risks[a.action_id] > risks[default[0].action_id] or mon.card.points > p.active.card.points:
+                    continue
+                counts["safe_free_options"] += 1
+                attacks = [atk for atk in b.available_attacks(mon, board)
+                           if atk.damage >= 30 and not atk.effect]
+                if any(proof.result == "ongoing" and proof.enemy_points == 0
+                       for proof in _choices(b, attacks, retreat=slot, include_default=True)):
+                    counts["damage_escape"] += 1
+                    self._point_events.append(dict(turn=b.turn, before="stay", after=a.action_id,
+                        cost=0, unused=not p.supporter_used, reason="damage"))
+                    return mon
             return proposed
 
         def _execute_attack(self, b, viable):
@@ -147,7 +163,7 @@ def run(path, mode):
     summary = dict(pairs=n, gains=gains, losses=losses, counts=dict(counts),
         changed=sum(r["changed_games"] for r in rows), reproved=sum(r["attack_reproved"] for r in rows),
         training_only=True, promoted=False, **paired_metrics(gains,losses,n))
-    print("RESULT152",json.dumps(summary),flush=True)
+    print("RESULT153",json.dumps(summary),flush=True)
     Path("finish151.json").write_text(json.dumps(dict(summary=summary,rows=rows)))
 
 
