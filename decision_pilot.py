@@ -25,6 +25,7 @@ class DecisionPilot(StrategicAgentV097):
         best={'value':0.,'damage':0.,'ko':False,'attack':None}
         if not attacker or not defender or not attacker.can_attack:
             return best
+        remaining=max(0,defender.max_hp-defender.damage)
         for a in Battle.available_attacks(attacker,[attacker,*bench]):
             if a.effect=='hexing_flight' and not promoted and attacker.entered_active_at!=b.turn:
                 continue
@@ -36,7 +37,6 @@ class DecisionPilot(StrategicAgentV097):
             if a.effect in ('water_snipe_130_discard','ice_blade','draco_meteor','supernatural_feather'):
                 # These may target other slots; don't infer Active KO from nominal damage.
                 dmg=0.
-            remaining=max(0,defender.max_hp-defender.damage)
             ko=(dmg>=remaining>0 and a.effect not in _UNCERTAIN and not attacker.mirror_shot_pending
                 and attacker.status!='confused' and not defender.disguise_ready)
             value=min(dmg,remaining)+((115+40*defender.card.points) if ko else 0)
@@ -63,6 +63,7 @@ class DecisionPilot(StrategicAgentV097):
         A KO may expose a new Active. Ignore future draws and hidden hand entirely.
         """
         attackers=foe.bench if ko else [foe.active,*foe.bench]
+        in_play=foe.all_in_play()
         damage=0.
         for m in attackers:
             if m is None: continue
@@ -76,11 +77,17 @@ class DecisionPilot(StrategicAgentV097):
                 available=len(foe.active.energy)
                 if available+1<retreat_cost: continue
                 bench_energy_allowed=available>=retreat_cost
-            bench=[x for x in foe.all_in_play() if x is not m and (not ko or x is not foe.active)]
+            bench=[x for x in in_play if x is not m and (not ko or x is not foe.active)]
             for e in ((None,*foe.energy_types) if bench_energy_allowed else (None,)):
-                projected=replace(m,energy=[*m.energy]+([e] if e else []))
-                # Sleep/paralysis might clear by next turn; conservative response.
-                if projected.status in ('asleep','paralyzed'): projected.status=''
+                # Reuse the original immutable-for-forecast board object when no
+                # energy/status projection is needed. This avoids allocating a
+                # dataclass clone for the common no-attachment threat branch.
+                if e is None and m.status not in ('asleep', 'paralyzed'):
+                    projected = m
+                else:
+                    projected=replace(m,energy=[*m.energy]+([e] if e else []))
+                    # Sleep/paralysis might clear by next turn; conservative response.
+                    if projected.status in ('asleep','paralyzed'): projected.status=''
                 hit=self._forecast(b,projected,active,bench,promoted=m is not foe.active,future=True)
                 damage=max(damage,hit['damage']+(20 if projected.ability=='snowy_terrain' else 0))
         return damage
@@ -89,13 +96,19 @@ class DecisionPilot(StrategicAgentV097):
         """Approximate next own attack after one manual energy and known evolution."""
         best=0.
         zone=p.zone_next or p.selected_energy
-        for m in [active,*bench]:
+        board=[active,*bench]
+        for m in board:
             cards=[m.card]+[c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1
                              and c.evolves_from.casefold()==m.card.name.casefold()]
-            rest=[x for x in [active,*bench] if x is not m]
+            rest=[x for x in board if x is not m]
             for c in cards:
-                future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
-                if c is not m.card: future.clear_active_effects()
+                # An unchanged card with no projected attachment can be read
+                # directly: _forecast only inspects the attacker and board.
+                if c is m.card and not zone:
+                    future=m
+                else:
+                    future=replace(m,card=c,energy=[*m.energy]+([zone] if zone else []))
+                    if c is not m.card: future.clear_active_effects()
                 f=self._forecast(b,future,foe.active,rest,promoted=m is not active,future=True)
                 # A benched attacker cannot simply become Active next turn: unless
                 # the current Active is knocked out, a legal retreat is needed.
