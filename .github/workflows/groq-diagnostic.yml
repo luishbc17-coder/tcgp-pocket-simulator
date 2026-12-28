@@ -1,4 +1,4 @@
-name: Groq CI diagnostic
+name: OpenRouter free CI diagnostic
 on:
   push:
     branches: [main]
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Failed Actions run ID (leave blank for a Groq connection check)"
+        description: "Failed Actions run ID (leave blank for a OpenRouter free connection check)"
         required: false
         type: string
   workflow_run:
@@ -52,7 +52,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
-      group: groq-diagnostic-${{ github.event.workflow_run.id || github.run_id }}
+      group: openrouter-diagnostic-${{ github.event.workflow_run.id || github.run_id }}
       cancel-in-progress: false
     env:
       SOURCE_RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
@@ -69,9 +69,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python tools/groq_ci_diagnostic.py collect --repo "$GITHUB_REPOSITORY" --run-id "$SOURCE_RUN"
-      - name: Call Groq once (no automatic write or commit)
+      - name: Call OpenRouter free once (no automatic write or commit)
         env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           if [ -n "$SOURCE_RUN" ]; then
             python tools/groq_ci_diagnostic.py diagnose --run-id "$SOURCE_RUN"
@@ -81,7 +81,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: groq-diagnostic
-          path: groq_diagnostic.json
+          name: openrouter-diagnostic
+          path: openrouter_diagnostic.json
           if-no-files-found: ignore
           retention-days: 7
