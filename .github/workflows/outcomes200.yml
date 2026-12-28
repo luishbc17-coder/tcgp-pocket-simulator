@@ -1,0 +1,44 @@
+name: Review 700k outcomes 196-200
+on:
+  push:
+    branches: [ci/outcomes-200]
+    paths: ['tools/outcomes200.py', '.github/workflows/outcomes200.yml']
+  pull_request:
+    paths: ['tools/outcomes200.py', 'tests/test_outcomes200.py', '.github/workflows/outcomes200.yml']
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m unittest discover -s tests -p 'test_outcomes200.py'
+      - name: Read fixed stage 195 reports
+        if: github.event_name != 'pull_request' && github.actor == github.repository_owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for name in model-195 results-fresh results-historical; do
+            gh run download 52377587949 -n "$name" -D reports
+          done
+          python -m tools.outcomes200 audit
+      - name: One free advisory call
+        if: github.event_name != 'pull_request' && github.actor == github.repository_owner && github.run_attempt == 1
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: python -m tools.outcomes200 review
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name != 'pull_request' && github.actor == github.repository_owner
+        with:
+          name: evidence-200
+          path: |
+            reports/*.json
+            audit200.json
+            review200.json
+          retention-days: 90
+          if-no-files-found: error
