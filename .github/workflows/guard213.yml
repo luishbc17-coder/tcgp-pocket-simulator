@@ -1,0 +1,61 @@
+name: Paired validation 213
+on:
+  pull_request:
+    paths:
+      - 'tools/guard213.py'
+      - 'tests/test_guard213.py'
+      - '.github/workflows/guard213.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_guard213.py' -v
+      - name: Load previous checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52375231201 -n selfplay-190 -D prior
+          gh run download 52377587949 -n model-195 -D prior
+          gh run download 52377587949 -n results-fresh -D prior
+      - run: curl -fsSL --retry 2 --max-time 60 -o prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  prior/cards.json" | sha256sum -c -
+      - run: python tools/guard213.py prior/cards.json ${{ matrix.task }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.task }}-213
+          path: part${{ matrix.task }}.json
+          if-no-files-found: error
+          retention-days: 30
+
+  aggregate:
+    needs: replay
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: report-*-213
+          merge-multiple: true
+      - run: python3 tools/guard213.py aggregate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-213
+          path: report213.json
+          if-no-files-found: error
