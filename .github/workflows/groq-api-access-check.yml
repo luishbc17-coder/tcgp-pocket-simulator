@@ -1,0 +1,64 @@
+name: Groq API access test
+on:
+  push:
+    branches: [diag/groq-api-access]
+    paths: ['.github/workflows/groq-api-access-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/diag/groq-api-access'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Groq models endpoint and one minimal completion
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.request, urllib.error
+          key = os.environ.get("GROQ_API_KEY", "")
+          model = "openai/gpt-oss-120b"
+          if not key.strip():
+              print("KEY_PRESENT=false")
+              sys.exit(1)
+          print("KEY_PRESENT=true")
+          print("KEY_EXPECTED_PREFIX=" + str(key.strip().startswith("gsk_")).lower())
+          print("KEY_WHITESPACE=" + str(key != key.strip()).lower())
+          def call(path, payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json", "Accept": "application/json"}
+              req = urllib.request.Request("https://api.groq.com/openai/v1/" + path, data=data, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as response:
+                      print(path + " HTTP=" + str(response.status))
+                      return json.loads(response.read(256000))
+              except urllib.error.HTTPError as e:
+                  body = e.read(16000).decode("utf-8", "replace").lower()
+                  print(path + " HTTP=" + str(e.code))
+                  print("JSON_RESPONSE=" + str("json" in e.headers.get("content-type", "").lower()).lower())
+                  print("GROQ_HEADER_PRESENT=" + str(any(x.lower().startswith("x-groq") for x in e.headers)).lower())
+                  print("CLOUDFLARE_HEADER_PRESENT=" + str("cf-ray" in e.headers).lower())
+                  print("PROXY_BLOCK_HEADER_PRESENT=" + str("x-mitmproxy-blocked-reason" in e.headers).lower())
+                  print("GENERIC_FORBIDDEN_RESPONSE=" + str(body.strip() in ("forbidden", "403 forbidden", "access denied", "403")).lower())
+                  known = ["model_permission_blocked_org", "model_permission_blocked_project", "invalid_api_key", "model_terms_not_accepted", "blocked_api_access", "country_not_supported", "account_restricted", "cloudflare", "network policy", "not allowed", "access denied"]
+                  print("KNOWN_CATEGORY=" + next((x.replace(" ", "_") for x in known if x in body), "unknown"))
+                  return None
+              except (OSError, ValueError):
+                  print(path + " CONNECTION_OR_FORMAT_ERROR")
+                  return None
+          result = call("models")
+          if result is None:
+              print("COMPLETION_SKIPPED=true")
+              sys.exit(1)
+          present = any(isinstance(m, dict) and m.get("id") == model for m in result.get("data", []))
+          print("MODEL_LISTED=" + str(present).lower())
+          if not present:
+              sys.exit(1)
+          result = call("chat/completions", {"model":model, "messages":[{"role":"user","content":"Reply with exactly GROQ_OK."}], "max_completion_tokens":512})
+          if result is None:
+              sys.exit(1)
+          answer = result["choices"][0]["message"].get("content") or ""
+          print("RESPONSE_PRESENT=" + str(bool(answer.strip())).lower())
+          sys.exit(0 if answer.strip() else 1)
+          PY
