@@ -55,19 +55,14 @@ def policy(reference, enabled):
             super().__init__(lines)
             self._point_events = []
             self._point_pending = False
-            self._point_battle = None
-            self._point_seat = None
 
-        @property
-        def training_records(self):
-            b, i = self._point_battle, self._point_seat
-            if b is None:
-                return None
-            return dict(events=self._point_events, points=b.players[i].points,
+        def final_training_record(self, b, i):
+            # Called by the runner with the authoritative final state and seat,
+            # including rounds that finish before this agent's first turn.
+            return dict(events=list(self._point_events), points=b.players[i].points,
                         opponent_points=b.players[1-i].points, turns=b.turn)
 
         def play_turn(self, b):
-            self._point_battle, self._point_seat = b, b.current
             self._point_pending = False
             return super().play_turn(b)
 

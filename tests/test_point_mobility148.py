@@ -96,3 +96,22 @@ class EngineBoundary(unittest.TestCase):
         self.assertEqual(own.active.energy,["fire"])
         self.assertEqual(b.rng.getstate(),before)
         self.assertTrue(trial._point_pending)
+
+    def test_terminal_record_before_first_turn_and_reversed_seat(self):
+        from importlib.util import find_spec
+        if find_spec("battle_engine") is None:
+            self.skipTest("engine checkout unavailable; exercised in GitHub Actions")
+        from types import SimpleNamespace
+        from batch_runner import MODE_AGENTS, _final_experience_record
+        from tools.point_mobility148 import policy
+
+        agent = policy(MODE_AGENTS["planning"], False)({})
+        battle = SimpleNamespace(players=[SimpleNamespace(points=3), SimpleNamespace(points=0)],
+                                 turn=1, finished=True, current=0)
+        # The left agent occupies seat 1 and has not played any turn.
+        record = _final_experience_record(agent, battle, 1)
+        self.assertEqual(record, dict(events=[], points=0, opponent_points=3, turns=1))
+        self.assertEqual(_final_experience_record(agent, battle, 0)["points"], 3)
+        self.assertEqual(outcome_delta({1: ("right", record)}, {1: ("right", record)})["delta"], 0)
+        legacy = SimpleNamespace(training_records=["legacy"])
+        self.assertEqual(_final_experience_record(legacy, battle, 1), ["legacy"])
