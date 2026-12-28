@@ -37,6 +37,10 @@ jobs:
           from streamlit.testing.v1 import AppTest
           app=AppTest.from_file('web_app.py',default_timeout=90).run()
           assert not app.exception, app.exception
+          from meta_decks import get_preset
+          deck=get_preset('glaceon_ex_vaporeon')
+          app.session_state['counts']=dict(deck['cards'])
+          app.session_state['energy']=list(deck['energy_types'])
           app.radio(key='main_view_v0933').set_value('Duelo').run()
           sel=app.selectbox(key='policy_choice_v09')
           assert sel.value=='strategic'
