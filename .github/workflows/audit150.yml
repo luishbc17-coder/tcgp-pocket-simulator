@@ -1,0 +1,40 @@
+name: Audit paired results 150
+on:
+  pull_request:
+    paths:
+      - 'tools/audit150.py'
+      - 'tests/test_audit150.py'
+      - '.github/workflows/audit150.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m unittest discover -s tests -p 'test_audit150.py' -v
+      - name: Wait for completed replication and retrieve fixed reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for attempt in {1..30}; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/52310853450" --jq '.conclusion // .status')
+            case "$status" in
+              success) break ;;
+              in_progress|queued|pending) sleep 30 ;;
+              *) echo "Replication unavailable ($status)"; exit 1 ;;
+            esac
+          done
+          test "$status" = success
+          gh run download 52306861158 -n point-mobility148-planning -D reports/148
+          gh run download 52310853450 -n point-mobility149-planning -D reports/149
+      - run: python tools/audit150.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit150
+          path: audit150.json
