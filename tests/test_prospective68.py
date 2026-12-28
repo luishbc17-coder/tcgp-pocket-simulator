@@ -24,3 +24,29 @@ class PlanningTests(unittest.TestCase):
             self.assertIs(target(True, True), active)
             player.energy_types.append("water")
             self.assertIs(target(False, True), active)
+
+
+class RetreatContextTests(unittest.TestCase):
+    def test_points_and_finish(self):
+        from tools.prospective68 import defer_switch
+        active = NS(card=NS(points=1, stage=0), energy=[])
+        incoming = NS(card=NS(points=2))
+        player = NS(active=active, points=0)
+        foe = NS(active=active, points=1, bench=[incoming])
+        args = player, foe, incoming
+        self.assertTrue(defer_switch("shield", *args, .1, .9, 0))
+        self.assertTrue(defer_switch("context", *args, .1, .9, 0))
+        player.points = 2
+        self.assertFalse(defer_switch("context", *args, .1, 1, 1))
+        self.assertFalse(defer_switch("context", *args, 0, .8, 1))
+
+    def test_investment_and_margin(self):
+        from tools.prospective68 import defer_switch
+        active = NS(card=NS(points=1, stage=1), energy=["fire", "fire"])
+        player = NS(active=active, points=0)
+        foe = NS(active=active, points=0, bench=[active])
+        args = player, foe, NS(card=NS(points=1))
+        self.assertTrue(defer_switch("invested", *args, .4, .7, 1))
+        self.assertTrue(defer_switch("context", *args, .4, .7, 1))
+        active.energy.pop()
+        self.assertFalse(defer_switch("context", *args, .4, .7, 1))
