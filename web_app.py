@@ -475,8 +475,11 @@ def neural_summary():
     st.caption('Vitórias contra os mesmos adversários com as mesmas sementes, 250.000 partidas por IA. '
                'Neural 51,79% · Planejadora v0.9.14 49,63% · diferença +2,16 p.p. '
                'Em 168 confrontos, a Neural melhorou em 130, empatou em 20 e piorou em 18. '
-               'A referência desse teste foi a Planejadora. Selecione a Estratégica no comparador '
-               'para testar a IA padrão com seu deck.')
+               'A referência desse teste foi a Planejadora.')
+    st.caption('Contra a Estratégica (padrão), em 4.800 duelos com decks iguais, a Neural teve '
+               '2.458 vitórias, 2.248 derrotas e 94 empates. O resultado varia por deck. '
+               'Em uma lista de Mega Mewtwo X ex, venceu apenas 22 de 100. '
+               'Use Comparar IAs (A/B) para verificar seu deck.')
     st.markdown('[Ver validação no GitHub](https://github.com/luishbc17-coder/tcgp-pocket-simulator/actions/runs/52398155388)')
 
 
