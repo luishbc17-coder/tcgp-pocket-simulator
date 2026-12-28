@@ -221,8 +221,37 @@ def tactical_value(b):
     return board_value(b) - risk*exposure
 
 
-def search_turn(root, width=2, depth=3, *, fast=False):
+def forecast(b):
+    """Worst public attack readiness after one possible opponent attachment."""
+    p, foe = b.players[b.current], b.players[1-b.current]
+    current = _ko_risk(b, p.active, foe.active)
+    if current >= 1:
+        return current
+    return max([current] + [power(b, foe.active, p.active, foe, [e])
+                            for e in foe.energy_types])
+
+
+def future_value(b):
+    p, foe = b.players[b.current], b.players[1-b.current]
+    attack = _attack_readiness(b, p.active, foe.active, p.all_in_play())
+    risk = forecast(b)
+    closing = p.points + foe.active.card.points >= 3 or not foe.bench
+    exposed = foe.points + p.active.card.points >= 3
+    return (attack + .45*(closing and attack >= 1)
+            - risk*(.55 + .35*exposed + .08*(p.active.card.points-1))
+            + .04*sum(m.card.stage for m in p.all_in_play())
+            + .025*sum(len(m.energy) for m in p.all_in_play()))
+
+
+def search_depth(b):
+    kinds = {m[0] for m in distinct_moves(b)}
+    return max(1, min(3, len(kinds)))
+
+
+def search_turn(root, width=2, depth=3, *, fast=False, predictive=False):
     evaluate = tactical_value if fast else board_value
+    if predictive:
+        evaluate = future_value
     generate = distinct_moves if fast else moves
     initial = evaluate(root)
     best = (initial, ())
@@ -253,6 +282,7 @@ def search_turn(root, width=2, depth=3, *, fast=False):
 
 
 class Beam(Guard):
+    predictive = False
     fast = False
     searched = False
 
@@ -262,11 +292,12 @@ class Beam(Guard):
         if self.fast:
             p, foe = battle.players[battle.current], battle.players[1-battle.current]
             if (foe.points + p.active.card.points < 3 or
-                    _ko_risk(battle, p.active, foe.active) < .8):
+                    (forecast(battle) if self.predictive else _ko_risk(battle, p.active, foe.active)) < .8):
                 return super().consider(battle)
         self.searched = True
-        line = search_turn(battle, fast=self.fast)
-        self.training_records.append(dict(choice="search", line=line))
+        depth = search_depth(battle) if self.predictive else 3
+        line = search_turn(battle, fast=self.fast, predictive=self.predictive, depth=depth)
+        self.training_records.append(dict(choice="search", line=line, depth=depth))
         if not line or not any(step[0] == "retreat" for step in line):
             return super().consider(battle)
         for move in line:
@@ -276,6 +307,10 @@ class Beam(Guard):
 
 class SelectiveBeam(Beam):
     fast = True
+
+
+class PredictiveBeam(SelectiveBeam):
+    predictive = True
 
 
 def schedule(gameplay):
@@ -303,10 +338,10 @@ def schedule(gameplay):
 
 
 def run(gameplay):
-    games = 64
+    games = 280
     variants = dict(baseline=RuleAgent, protect=partial(Guard, protect=True, conserve=False))
     variants["fast"] = partial(SelectiveBeam, protect=True, conserve=False)
-    variants["beam"] = partial(Beam, protect=True, conserve=False)
+    variants["predict"] = partial(PredictiveBeam, protect=True, conserve=False)
     rows = []
     for i, (a, b) in enumerate(schedule(gameplay)):
         left, ea = compile_deck(a["cards"], gameplay)
@@ -314,7 +349,7 @@ def run(gameplay):
         if ea or eb:
             raise ValueError("Deck compilation changed")
         for group in range(3):
-            seed = 93000000 + group*100000 + i*1000
+            seed = 98000000 + group*100000 + i*1000
             row = dict(left=a["slug"], right=b["slug"], seed=seed, group=group, variants={})
             samples = {}
             times = {}
@@ -333,14 +368,17 @@ def run(gameplay):
                     raise RuntimeError((i, group, name, result["errors"][:2]))
             for name, data in samples.items():
                 stats = paired(samples["baseline"], data, games, seed)
-                stats.update(lines=[d["line"] for _, notes in data.values() for d in notes if d["choice"]=="search"],
+                flips = paired(samples["protect"], data, games, seed)
+                stats.update(vs_protect={k: flips[k] for k in ("gains","losses")},
+                             depths=[d["depth"] for _, notes in data.values() for d in notes if d["choice"]=="search"],
+                             lines=[d["line"] for _, notes in data.values() for d in notes if d["choice"]=="search"],
                              deferred=sum(any(d.get("choice")=="defer" for d in notes)
                                           for _, notes in data.values()), ms=times[name], wins=sum(o=="left" for o,_ in data.values()),
                              retreat_games=sum(any(d.get("choice","").startswith("retreat:") for d in notes)
                                                 for _, notes in data.values()))
                 row["variants"][name] = stats
             rows.append(row)
-        print("MATCH93", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
+        print("MATCH98", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
               r["variants"]["baseline"]["wins"] for r in rows[-3:]) for k in variants], flush=True)
     summary = {}
     for name in variants:
@@ -349,12 +387,14 @@ def run(gameplay):
         effects = [mean(d["delta"] for d in data[i:i+3]) for i in range(0,90,3)]
         margin = 2.045*stdev(effects)/30**.5
         lines = [line for x in data for line in x["lines"]]
-        summary[name] = dict(searches=len(lines), multi=sum(len(line)>1 and any(
+        summary[name] = dict(vs_protect=[sum(len(x["vs_protect"][k]) for x in data)
+                                         for k in ("gains","losses")],
+            depths=[sum(x["depths"].count(i) for x in data) for i in (1,2,3)], searches=len(lines), multi=sum(len(line)>1 and any(
             step[0]=="retreat" for step in line) for line in lines), deferred=sum(x["deferred"] for x in data), wins=sum(x["wins"] for x in data), groups=grouped,
             delta=mean(effects), matchup_ci95=[mean(effects)-margin,mean(effects)+margin],
             regressions=sum(x<0 for x in effects), worst=min(effects),
             retreat_games=sum(x["retreat_games"] for x in data), ms=mean(x["ms"] for x in data))
-        print("RESULT93", name, json.dumps(summary[name]), flush=True)
+        print("RESULT98", name, json.dumps(summary[name]), flush=True)
     return dict(summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
                 promoted=False, limitations=["Partial engine", "Shared decks can correlate matchup effects",
                 "Static attack utility projections, no full future turn simulation"])
