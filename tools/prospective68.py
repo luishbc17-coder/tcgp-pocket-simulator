@@ -79,8 +79,9 @@ def veto(stay, incoming, cost, projected, protect, conserve):
 
 
 class Guard(RuleAgent):
-    def __init__(self, lines, *, protect, conserve):
+    def __init__(self, lines, *, protect, conserve, strategy="reference"):
         super().__init__(lines)
+        self.strategy = strategy
         self.protect, self.conserve = protect, conserve
         self.training_records = []
 
@@ -114,6 +115,19 @@ class Guard(RuleAgent):
         attack = chosen.offensive_readiness
         if attack <= keep:
             attack = preview_attachment(battle, [move], [chosen])[chosen.action_id]
+        if attack > keep and self.strategy != "reference":
+            p = battle.players[battle.current]
+            # Defer to normal turn sequencing if an active evolution is in hand.
+            if self.strategy in ("evolve", "selective") and any(
+                c.kind == "pokemon" and c.stage == p.active.card.stage + 1
+                and c.evolves_from.casefold() == p.active.hand_parent() for c in p.hand
+            ):
+                return
+            if self.strategy == "ready" and keep > 0:
+                return
+            if self.strategy == "selective" and keep > 0 and (
+                    move.energy_cost or attack < 1):
+                return
         if attack > keep:
             self.training_records.append(dict(choice=move.action_id, cost=move.energy_cost,
                                               stay=keep, incoming=attack, risk=chosen.knockout_risk))
@@ -146,22 +160,21 @@ def schedule(gameplay):
 
 def run(gameplay):
     games = 224
-    variants = dict(baseline=RuleAgent, project=partial(Probe, risk=0, energy=.15, mode="project"),
-                    conserve=partial(Guard, protect=False, conserve=True),
-                    protect=partial(Guard, protect=True, conserve=False),
-                    both=partial(Guard, protect=True, conserve=True))
+    variants = dict(baseline=RuleAgent, protect=partial(Guard, protect=True, conserve=False))
+    for strategy in ("ready", "evolve", "selective"):
+        variants[strategy] = partial(Guard, protect=True, conserve=False, strategy=strategy)
     rows = []
     for i, (a, b) in enumerate(schedule(gameplay)):
         left, ea = compile_deck(a["cards"], gameplay)
         right, eb = compile_deck(b["cards"], gameplay)
         if ea or eb:
             raise ValueError("Deck compilation changed")
-        for group in range(3):
-            seed = 73000000 + group*100000 + i*1000
+        for group in ([-3,-2,-1,0,1,2] if i == 0 else range(3)):
+            seed = (73000000 + (group+3)*100000 if group < 0 else 78000000 + group*100000) + i*1000
             row = dict(left=a["slug"], right=b["slug"], seed=seed, group=group, variants={})
             samples = {}
             times = {}
-            names = list(variants)
+            names = list(variants)[:2] if group < 0 else list(variants)
             offset = (i+group) % len(names)
             for name in names[offset:] + names[:offset]:
                 data = samples[name] = {}
@@ -174,6 +187,13 @@ def run(gameplay):
                 times[name] = (perf_counter()-start)*1000/games
                 if result["failed"] or result["completed"] != games:
                     raise RuntimeError((i, group, name, result["errors"][:2]))
+            if group < 0:
+                flips = paired(samples["baseline"], samples["protect"], games, seed)
+                moves = [samples["protect"][s][1][0] for s in flips["losses"]]
+                print("REPLAY78", group, len(flips["gains"]), len(moves),
+                      sum(x["stay"] > 0 for x in moves), sum(x["cost"] > 0 for x in moves),
+                      sum(x["incoming"] < 1 for x in moves), flush=True)
+                continue
             for name, data in samples.items():
                 stats = paired(samples["baseline"], data, games, seed)
                 stats.update(ms=times[name], wins=sum(o=="left" for o,_ in data.values()),
@@ -181,7 +201,7 @@ def run(gameplay):
                                                 for _, notes in data.values()))
                 row["variants"][name] = stats
             rows.append(row)
-        print("MATCH73", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
+        print("MATCH78", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
               r["variants"]["baseline"]["wins"] for r in rows[-3:]) for k in variants], flush=True)
     summary = {}
     for name in variants:
@@ -193,7 +213,7 @@ def run(gameplay):
             delta=mean(effects), matchup_ci95=[mean(effects)-margin,mean(effects)+margin],
             regressions=sum(x<0 for x in effects), worst=min(effects),
             retreat_games=sum(x["retreat_games"] for x in data), ms=mean(x["ms"] for x in data))
-        print("RESULT73", name, json.dumps(summary[name]), flush=True)
+        print("RESULT78", name, json.dumps(summary[name]), flush=True)
     return dict(summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
                 promoted=False, limitations=["Partial engine", "Shared decks can correlate matchup effects",
                 "Static attack utility projections, no full future turn simulation"])
