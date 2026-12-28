@@ -1,0 +1,64 @@
+name: IA - regressao e validacao
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.py'
+      - '**/*.json'
+      - '**/*.csv'
+      - '**/*.toml'
+      - '**/*.yaml'
+      - '**/*.yml'
+      - 'requirements*.txt'
+      - '**/*.lock'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ia-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-regression:
+    name: Unitarios e regressao (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+      - name: Executar testes do repositorio
+        env:
+          PYTHONPATH: tests:.:tools
+        run: python -P -m unittest discover -s tests -v 2>&1 | tee unittest-results.log; exit ${PIPESTATUS[0]}
+        shell: bash
+      - name: Resumo de regressao
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### Python ${{ matrix.python-version }} — ${{ job.status }}"
+            if [[ -f unittest-results.log ]]; then
+              grep -E '^(Ran [0-9]+ tests?|OK|FAILED|FAIL: |ERROR: )' unittest-results.log | tail -n 8 | cut -c1-160 | sed 's/^/    /' || true
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Preservar log dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unittest-python-${{ matrix.python-version }}
+          path: unittest-results.log
+          if-no-files-found: warn
+          retention-days: 14
