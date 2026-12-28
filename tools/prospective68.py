@@ -153,6 +153,91 @@ class Guard(RuleAgent):
             apply_direct_mobility(battle, move)
 
 
+from copy import deepcopy
+from battle_engine import RuleError
+from experimental_mobility_policy import _ko_risk
+
+
+def moves(b):
+    p = b.players[b.current]
+    for j, m in enumerate(p.all_in_play()):
+        for k, c in enumerate(p.hand):
+            if (c.kind == "pokemon" and c.stage == m.card.stage+1
+                    and c.evolves_from.casefold() == m.hand_parent()):
+                yield ("evolve", j, k)
+        if not p.energy_used and p.selected_energy and (b.turn or b.current != b.first):
+            yield ("attach", j, 0)
+    for action in enumerate_direct_mobility(b)[1:]:
+        yield ("retreat", action.bench_index, 0)
+
+
+def enact(b, move):
+    kind, j, k = move
+    p = b.players[b.current]
+    if kind == "retreat":
+        b.retreat(p.bench[j])
+    elif kind == "attach":
+        b.attach(p.all_in_play()[j])
+    elif kind == "evolve":
+        b.evolve(p.all_in_play()[j], p.hand[k])
+    else:
+        raise ValueError(kind)
+
+
+def board_value(b):
+    p = b.players[b.current]
+    enemy = b.players[1-b.current].active
+    return (_attack_readiness(b, p.active, enemy, p.all_in_play())
+            - .55*_ko_risk(b, p.active, enemy)
+            + .04*sum(m.card.stage for m in p.all_in_play())
+            + .025*sum(len(m.energy) for m in p.all_in_play()))
+
+
+def search_turn(root, width=2, depth=3):
+    initial = board_value(root)
+    best = (initial, ())
+    frontier = [(initial, (), root)]
+    for _ in range(depth):
+        children = []
+        for _, path, state in frontier:
+            for move in moves(state):
+                if any(step[0] == move[0] for step in path):
+                    continue
+                branch = deepcopy(state)
+                try:
+                    enact(branch, move)
+                except RuleError:
+                    continue
+                if (branch.finished or not branch._in_turn or branch.current != root.current
+                        or branch.rng.getstate() != root.rng.getstate()):
+                    continue
+                score = board_value(branch)
+                line = path + (move,)
+                children.append((score, line, branch))
+                if score > best[0]:
+                    best = score, line
+        frontier = sorted(children, key=lambda x: (-x[0], x[1]))[:width]
+        if not frontier:
+            break
+    return best[1] if best[0] > initial + .10 else ()
+
+
+class Beam(Guard):
+    searched = False
+
+    def consider(self, battle):
+        if self.searched or len(enumerate_direct_mobility(battle)) < 2:
+            return super().consider(battle)
+        self.searched = True
+        line = search_turn(battle)
+        self.training_records.append(dict(choice="search", line=line))
+        if not line or not any(step[0] == "retreat" for step in line):
+            return super().consider(battle)
+        for move in line:
+            enact(battle, move)
+        self.training_records.append(dict(choice="retreat:beam", length=len(line)))
+
+
 def schedule(gameplay):
     decks = eligible_decks()
     audit = audit_registered_decks(gameplay, 12, diverse=True)
@@ -178,10 +263,9 @@ def schedule(gameplay):
 
 
 def run(gameplay):
-    games = 224
+    games = 64
     variants = dict(baseline=RuleAgent, protect=partial(Guard, protect=True, conserve=False))
-    for strategy in ("shield", "invested", "context"):
-        variants[strategy] = partial(Guard, protect=True, conserve=False, strategy=strategy)
+    variants["beam"] = partial(Beam, protect=True, conserve=False)
     rows = []
     for i, (a, b) in enumerate(schedule(gameplay)):
         left, ea = compile_deck(a["cards"], gameplay)
@@ -189,7 +273,7 @@ def run(gameplay):
         if ea or eb:
             raise ValueError("Deck compilation changed")
         for group in range(3):
-            seed = 83000000 + group*100000 + i*1000
+            seed = 88000000 + group*100000 + i*1000
             row = dict(left=a["slug"], right=b["slug"], seed=seed, group=group, variants={})
             samples = {}
             times = {}
@@ -208,13 +292,14 @@ def run(gameplay):
                     raise RuntimeError((i, group, name, result["errors"][:2]))
             for name, data in samples.items():
                 stats = paired(samples["baseline"], data, games, seed)
-                stats.update(deferred=sum(any(d.get("choice")=="defer" for d in notes)
+                stats.update(lines=[d["line"] for _, notes in data.values() for d in notes if d["choice"]=="search"],
+                             deferred=sum(any(d.get("choice")=="defer" for d in notes)
                                           for _, notes in data.values()), ms=times[name], wins=sum(o=="left" for o,_ in data.values()),
                              retreat_games=sum(any(d.get("choice","").startswith("retreat:") for d in notes)
                                                 for _, notes in data.values()))
                 row["variants"][name] = stats
             rows.append(row)
-        print("MATCH83", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
+        print("MATCH88", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
               r["variants"]["baseline"]["wins"] for r in rows[-3:]) for k in variants], flush=True)
     summary = {}
     for name in variants:
@@ -222,11 +307,13 @@ def run(gameplay):
         grouped = [mean(d["delta"] for d in data[j::3]) for j in range(3)]
         effects = [mean(d["delta"] for d in data[i:i+3]) for i in range(0,90,3)]
         margin = 2.045*stdev(effects)/30**.5
-        summary[name] = dict(deferred=sum(x["deferred"] for x in data), wins=sum(x["wins"] for x in data), groups=grouped,
+        lines = [line for x in data for line in x["lines"]]
+        summary[name] = dict(searches=len(lines), multi=sum(len(line)>1 and any(
+            step[0]=="retreat" for step in line) for line in lines), deferred=sum(x["deferred"] for x in data), wins=sum(x["wins"] for x in data), groups=grouped,
             delta=mean(effects), matchup_ci95=[mean(effects)-margin,mean(effects)+margin],
             regressions=sum(x<0 for x in effects), worst=min(effects),
             retreat_games=sum(x["retreat_games"] for x in data), ms=mean(x["ms"] for x in data))
-        print("RESULT83", name, json.dumps(summary[name]), flush=True)
+        print("RESULT88", name, json.dumps(summary[name]), flush=True)
     return dict(summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
                 promoted=False, limitations=["Partial engine", "Shared decks can correlate matchup effects",
                 "Static attack utility projections, no full future turn simulation"])
