@@ -1,0 +1,99 @@
+name: Parallel self-play 186-190
+on:
+  pull_request:
+    paths:
+      - 'tools/neural190.py'
+      - 'tests/test_neural190.py'
+      - '.github/workflows/neural190.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_neural190.py' -v
+      - name: Load previous checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52362024337 -n selfplay-185 -D prior
+      - run: curl -fsSL --retry 2 --max-time 60 -o prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  prior/cards.json" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-190
+          path: prior/
+          retention-days: 1
+  train:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        worker: [0, 1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-190
+          path: prior
+      - run: python tools/neural190.py prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.worker }}
+          path: part-*.json
+          if-no-files-found: error
+          retention-days: 7
+  evaluate:
+    needs: train
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-190
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/neural190.py prior/cards.json evaluate
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selfplay-190
+          path: |
+            candidate190.json
+            evaluation190.json
+            replay190.json
+          if-no-files-found: error
+          retention-days: 30
