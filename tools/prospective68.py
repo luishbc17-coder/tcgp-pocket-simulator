@@ -193,17 +193,47 @@ def board_value(b):
             + .025*sum(len(m.energy) for m in p.all_in_play()))
 
 
-def search_turn(root, width=2, depth=3):
-    initial = board_value(root)
+def fork_position(state):
+    # Card definitions are frozen. Mutable containers, actors and RNG stay private.
+    memo = {}
+    for p in state.players:
+        for card in (*p.deck, *p.hand, *(m.card for m in p.all_in_play())):
+            memo[id(card)] = card
+    return deepcopy(state, memo)
+
+
+def distinct_moves(state):
+    seen = []
+    for move in moves(state):
+        kind, j, k = move
+        if kind == "evolve":
+            key = (j, state.players[state.current].hand[k])
+            if key in seen:
+                continue
+            seen.append(key)
+        yield move
+
+
+def tactical_value(b):
+    p, foe = b.players[b.current], b.players[1-b.current]
+    risk = _ko_risk(b, p.active, foe.active)
+    exposure = .10*(p.active.card.points-1) + .25*(foe.points+p.active.card.points >= 3)
+    return board_value(b) - risk*exposure
+
+
+def search_turn(root, width=2, depth=3, *, fast=False):
+    evaluate = tactical_value if fast else board_value
+    generate = distinct_moves if fast else moves
+    initial = evaluate(root)
     best = (initial, ())
     frontier = [(initial, (), root)]
     for _ in range(depth):
         children = []
         for _, path, state in frontier:
-            for move in moves(state):
+            for move in generate(state):
                 if any(step[0] == move[0] for step in path):
                     continue
-                branch = deepcopy(state)
+                branch = fork_position(state) if fast else deepcopy(state)
                 try:
                     enact(branch, move)
                 except RuleError:
@@ -211,7 +241,7 @@ def search_turn(root, width=2, depth=3):
                 if (branch.finished or not branch._in_turn or branch.current != root.current
                         or branch.rng.getstate() != root.rng.getstate()):
                     continue
-                score = board_value(branch)
+                score = evaluate(branch)
                 line = path + (move,)
                 children.append((score, line, branch))
                 if score > best[0]:
@@ -223,19 +253,29 @@ def search_turn(root, width=2, depth=3):
 
 
 class Beam(Guard):
+    fast = False
     searched = False
 
     def consider(self, battle):
         if self.searched or len(enumerate_direct_mobility(battle)) < 2:
             return super().consider(battle)
+        if self.fast:
+            p, foe = battle.players[battle.current], battle.players[1-battle.current]
+            if (foe.points + p.active.card.points < 3 or
+                    _ko_risk(battle, p.active, foe.active) < .8):
+                return super().consider(battle)
         self.searched = True
-        line = search_turn(battle)
+        line = search_turn(battle, fast=self.fast)
         self.training_records.append(dict(choice="search", line=line))
         if not line or not any(step[0] == "retreat" for step in line):
             return super().consider(battle)
         for move in line:
             enact(battle, move)
         self.training_records.append(dict(choice="retreat:beam", length=len(line)))
+
+
+class SelectiveBeam(Beam):
+    fast = True
 
 
 def schedule(gameplay):
@@ -265,6 +305,7 @@ def schedule(gameplay):
 def run(gameplay):
     games = 64
     variants = dict(baseline=RuleAgent, protect=partial(Guard, protect=True, conserve=False))
+    variants["fast"] = partial(SelectiveBeam, protect=True, conserve=False)
     variants["beam"] = partial(Beam, protect=True, conserve=False)
     rows = []
     for i, (a, b) in enumerate(schedule(gameplay)):
@@ -273,7 +314,7 @@ def run(gameplay):
         if ea or eb:
             raise ValueError("Deck compilation changed")
         for group in range(3):
-            seed = 88000000 + group*100000 + i*1000
+            seed = 93000000 + group*100000 + i*1000
             row = dict(left=a["slug"], right=b["slug"], seed=seed, group=group, variants={})
             samples = {}
             times = {}
@@ -299,7 +340,7 @@ def run(gameplay):
                                                 for _, notes in data.values()))
                 row["variants"][name] = stats
             rows.append(row)
-        print("MATCH88", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
+        print("MATCH93", i, a["slug"], b["slug"], [sum(r["variants"][k]["wins"] -
               r["variants"]["baseline"]["wins"] for r in rows[-3:]) for k in variants], flush=True)
     summary = {}
     for name in variants:
@@ -313,7 +354,7 @@ def run(gameplay):
             delta=mean(effects), matchup_ci95=[mean(effects)-margin,mean(effects)+margin],
             regressions=sum(x<0 for x in effects), worst=min(effects),
             retreat_games=sum(x["retreat_games"] for x in data), ms=mean(x["ms"] for x in data))
-        print("RESULT88", name, json.dumps(summary[name]), flush=True)
+        print("RESULT93", name, json.dumps(summary[name]), flush=True)
     return dict(summary=summary, rows=rows, games_per_arm=games, total=games*len(rows)*len(variants),
                 promoted=False, limitations=["Partial engine", "Shared decks can correlate matchup effects",
                 "Static attack utility projections, no full future turn simulation"])
