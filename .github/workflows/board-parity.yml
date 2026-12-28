@@ -1,0 +1,16 @@
+name: Board feature parity
+on:
+  pull_request:
+    paths: ['board_features.py', 'position_value.py', 'action_learning.py', 'decision_events.py', 'training_agent.py', 'decision_selector.py', 'tests/test_board_features.py', '.github/workflows/board-parity.yml']
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_board_features.py' -v
