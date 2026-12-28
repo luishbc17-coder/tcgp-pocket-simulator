@@ -1,5 +1,9 @@
 name: Groq CI diagnostic
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/groq-diagnostic.yml'
   pull_request:
     paths:
       - 'tools/groq_ci_diagnostic.py'
@@ -37,6 +41,7 @@ jobs:
     # Trusted repository-owned runs only. Never check out the triggering PR;
     # workflow_run can access secrets even if its predecessor could not.
     if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner) ||
       (github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner) ||
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'failure' &&
