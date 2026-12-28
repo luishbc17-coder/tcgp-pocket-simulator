@@ -6,14 +6,16 @@ import sys
 
 from batch_runner import run_technical_batch
 from gameplay_catalog import compile_deck, evolution_line_map
-from meta_decks import DECKS
+from tools.registered_deck_cohorts import eligible_decks
 from policy_duel import duel_policies
 
 
 def run(catalog, index):
     lines = evolution_line_map(catalog)
     names, rows = json.loads(Path('tests/neural195_cases.json').read_text())[index]
-    payloads = [DECKS[name] for name in names]
+    # Preserve the canonical pre-shuffle order used in 214.
+    pool = eligible_decks()
+    payloads = [pool[name] for name in names]
     cards = []
     outcomes = Counter()
     for i,p in enumerate(payloads):
