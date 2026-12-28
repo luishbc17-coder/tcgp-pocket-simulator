@@ -1,0 +1,44 @@
+name: IA - regressao e validacao
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ia-validation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-regression:
+    name: Unitarios e regressao (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+      - name: Executar testes do repositorio
+        run: python -m unittest discover -s tests -v 2>&1 | tee unittest-results.log; exit ${PIPESTATUS[0]}
+        shell: bash
+      - name: Preservar log dos testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unittest-python-${{ matrix.python-version }}
+          path: unittest-results.log
+          if-no-files-found: warn
+          retention-days: 14
