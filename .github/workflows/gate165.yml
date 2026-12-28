@@ -1,0 +1,37 @@
+name: Paired approval audit 161-165
+on:
+  pull_request:
+    paths:
+      - 'tools/gate165.py'
+      - 'tests/test_gate165.py'
+      - 'tools/audit150.py'
+      - '.github/workflows/gate165.yml'
+permissions:
+  actions: read
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python -m unittest discover -s tests -p 'test_audit150.py'
+          python -m unittest discover -s tests -p 'test_gate165.py'
+      - name: Read completed paired reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52306861158 -n point-mobility148-planning -D reports/148
+          gh run download 52310853450 -n point-mobility149-planning -D reports/149
+      - name: Audit integrity and check historical rejection
+        run: |
+          python -m tools.gate165
+          python -c 'import json; data=json.load(open("gate165.json")); assert data["eligible_for_review"] is False'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobility-approval-165
+          path: gate165.json
+          retention-days: 30
