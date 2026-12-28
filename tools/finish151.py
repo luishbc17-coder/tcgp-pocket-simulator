@@ -123,6 +123,42 @@ def trial_class(reference, counts):
     return Finish152
 
 
+def attack_class(reference, counts, allow_points):
+    from tactical_finish import _choices, _one, _TARGETED
+
+    class AttackTrial(policy(reference, False)):
+        def _execute_attack(self, b, viable):
+            viable = list(viable)
+            counts["attacks"] += 1
+            if len(viable) < 2 and not any(a.effect in _TARGETED for a in viable):
+                return super()._execute_attack(b, viable)
+            counts["choices"] += 1
+            p = b.players[b.current]
+            if not p.supporter_used and any(c.kind == "supporter" for c in p.playable_hand()):
+                return super()._execute_attack(b, viable)
+            default = self._choose_attack(b, viable)
+            base = _one(b, default)
+            options = list(_choices(b, viable, include_default=True))
+            best = max(options, key=lambda proof: proof.rank(), default=None)
+            if not better_attack(base, best, allow_points):
+                return super()._execute_attack(b, viable)
+            self._point_events.append(dict(turn=b.turn, before=default.name, after=best.attack.name,
+                slot=best.target_slot, attack_reproved=True, result=best.result))
+            if best.target_slot is None:
+                return self._execute_selected(b, best.attack)
+            return b.attack(best.attack, target=b.players[1-b.current].all_in_play()[best.target_slot])
+    return AttackTrial
+
+
+def better_attack(base, best, allow_points):
+    if best is None or (base is not None and base.result == "win"):
+        return False
+    if best.result == "win":
+        return True
+    return (allow_points and base is not None and base.result == best.result == "ongoing"
+            and best.own_points > base.own_points and best.enemy_points <= base.enemy_points)
+
+
 def run(path, mode):
     from tools.preference143 import split, paired_metrics
     from batch_runner import MODE_AGENTS, run_technical_batch
@@ -133,8 +169,9 @@ def run(path, mode):
     lines = evolution_line_map(catalog)
     reference = MODE_AGENTS[mode]
     counts = Counter()
-    arms = (policy(reference, False), trial_class(reference, counts))
-    rows = []
+    point_counts = Counter()
+    arms = (policy(reference, False), attack_class(reference, counts, False), attack_class(reference, point_counts, True))
+    panels = ([], [])
     games = 20
     for i, a in enumerate(train):
         b = train[(i+1) % len(train)]
@@ -156,15 +193,17 @@ def run(path, mode):
                 if result["failed"] or set(data) != set(range(start,start+games)):
                     raise RuntimeError(result["errors"][:2])
                 records.append(data)
-            rows.append(dict(seed=start, **outcome_delta(*records)))
-    gains = sum(len(r["gains"]) for r in rows)
-    losses = sum(len(r["losses"]) for r in rows)
-    n = games*len(rows)
-    summary = dict(pairs=n, gains=gains, losses=losses, counts=dict(counts),
-        changed=sum(r["changed_games"] for r in rows), reproved=sum(r["attack_reproved"] for r in rows),
-        training_only=True, promoted=False, **paired_metrics(gains,losses,n))
-    print("RESULT153",json.dumps(summary),flush=True)
-    Path("finish151.json").write_text(json.dumps(dict(summary=summary,rows=rows)))
+            for rows, arm in zip(panels, records[1:]):
+                rows.append(dict(seed=start, **outcome_delta(records[0], arm)))
+    for stage, rows in enumerate(panels,154):
+        gains = sum(len(r["gains"]) for r in rows)
+        losses = sum(len(r["losses"]) for r in rows)
+        n = games*len(rows)
+        summary = dict(pairs=n, gains=gains, losses=losses, counts=dict(counts if stage == 154 else point_counts),
+            changed=sum(r["changed_games"] for r in rows), reproved=sum(r["attack_reproved"] for r in rows),
+            training_only=True, promoted=False, **paired_metrics(gains,losses,n))
+        print(f"RESULT{stage}",json.dumps(summary),flush=True)
+        Path(f"finish{stage}.json").write_text(json.dumps(dict(summary=summary,rows=rows)))
 
 
 if __name__ == "__main__":

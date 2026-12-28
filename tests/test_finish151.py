@@ -69,3 +69,16 @@ class EngineBoundary(unittest.TestCase):
         self.assertIs(fresh._coordinate_action(b,"retreat",None),incoming)
         self.assertEqual(fresh._point_events[-1]["reason"],"damage")
         self.assertIs(own.active,active)
+
+
+class AttackGuards(unittest.TestCase):
+    def test_outcome_order(self):
+        from tools.finish151 import better_attack
+        base = SimpleNamespace(result="ongoing",own_points=0,enemy_points=0)
+        point = SimpleNamespace(result="ongoing",own_points=1,enemy_points=0)
+        win = SimpleNamespace(result="win")
+        self.assertTrue(better_attack(None,win,False))
+        self.assertFalse(better_attack(win,point,True))
+        self.assertFalse(better_attack(base,point,False))
+        self.assertTrue(better_attack(base,point,True))
+        self.assertFalse(better_attack(None,point,True))
