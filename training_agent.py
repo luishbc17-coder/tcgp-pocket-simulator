@@ -1,4 +1,5 @@
 """Opt-in parameterized pilot. Does not change any previous agent."""
+import board_features as board_obs
 from dataclasses import dataclass, asdict
 from pilot_ablation_agents import AblationPilot
 from decision_pilot import DecisionPilot
@@ -44,7 +45,7 @@ def effective_key(p):
 def public_state(b):
     p,foe=b.players[b.current],b.players[1-b.current]
     def board(x):
-        return [dict(id=m.card.id,hp=m.max_hp-m.damage,energy=list(m.energy),status=m.status,points=m.card.points) for m in x.all_in_play()]
+        return [dict(id=m.card.id,hp=board_obs.remaining_hp(m),energy=list(m.energy),status=m.status,points=m.card.points) for m in x.all_in_play()]
     return dict(turn=b.turn,own=board(p),opponent=board(foe),own_points=p.points,opponent_points=foe.points,
                 hand=[c.id for c in p.hand],selected_energy=p.selected_energy,energy_used=p.energy_used,
                 supporter_used=p.supporter_used,retreated=p.retreated,retreat_discount=p.retreat_discount,

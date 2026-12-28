@@ -4,6 +4,7 @@ contain no card identifiers, opponent hand, deck order, seed or final outcome.
 A learned decision is limited to the historical and experimental legal proposals.
 """
 from dataclasses import replace
+import board_features as board_obs
 from math import exp, isfinite
 from random import Random
 from collections import Counter
@@ -44,12 +45,12 @@ def vector(pilot,b,p,kind,m):
         projected=list(board)
         if ix is not None:projected[ix]=replace(m,energy=[*m.energy,p.selected_energy])
         row=pilot._best_route(pilot._routes(b,p,foe,projected,cards=False))
-    hp=max(0,target.max_hp-target.damage)/max(1,target.max_hp)
+    hp=max(0,board_obs.remaining_hp(target))/max(1,target.max_hp)
     damage=min(row['damage'],max(0,foe.active.max_hp-foe.active.damage))/150
     danger=float(row['danger']); active=float(target is p.active); ready=float(row['attack'] is not None)
-    en=(len(target.energy)+(kind=='energy' and m is not None))/4
+    en=(board_obs.energy_count(target)+(kind=='energy' and m is not None))/4
     future=row['next_turn']/105; behind=float(p.points<foe.points)
-    return [_clip(x) for x in (active,hp,en,target.card.points/3,damage,float(row['ko']),float(row['finish']),row['threat']/150,danger,future,row['cost']/3,ready,float(kind=='energy' and m is None),(3-p.points)/3,foe.points/3,len(p.bench)/3,len(p.hand)/10,float(bool(target.status)),damage*behind,danger*float(foe.points+target.card.points>=3),en*ready,future*(1-min(1,damage)),active*damage,active*danger)]
+    return [_clip(x) for x in (active,hp,en,board_obs.stakes_scale(target.card.points),damage,float(row['ko']),float(row['finish']),row['threat']/150,danger,future,row['cost']/3,ready,float(kind=='energy' and m is None),(3-p.points)/3,board_obs.score_scale(foe.points),board_obs.bench_scale(p.bench),len(p.hand)/10,float(board_obs.status_flag(target.status)),damage*behind,danger*float(foe.points+target.card.points>=3),en*ready,future*(1-min(1,damage)),active*damage,active*danger)]
 
 def difference(a,b):return [x-y for x,y in zip(a,b)]
 

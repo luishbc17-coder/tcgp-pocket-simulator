@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
+import board_features as board_obs
 import decision_events as events
 
 KINDS = ('retreat','evolution','candy','attack')
@@ -17,9 +18,9 @@ def features(e):
     own, foe = e['own'], e['opponent']
     focus = own[e['before']] if e['kind'] != 'attack' else own[0]
     def stats(m):
-        return [m[0]/100, m[1]/3, m[2]/2]
+        return [m[0]/100, board_obs.energy_scale(m[1]), m[2]/2]
     return [int(e['kind']==k) for k in KINDS] + [
-        e['turn']/10, *e['points'],len(own),len(foe),int(e['before']==0),
+        board_obs.turn_scale(e['turn']), *e['points'],len(own),len(foe),int(e['before']==0),
         *stats(own[0]), *stats(foe[0]), *stats(focus),
         sum(m[1] for m in own[1:])/4, sum(m[1] for m in foe[1:])/4]
 
