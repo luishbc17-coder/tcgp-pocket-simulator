@@ -50,3 +50,27 @@ class RetreatContextTests(unittest.TestCase):
         self.assertTrue(defer_switch("context", *args, .4, .7, 1))
         active.energy.pop()
         self.assertFalse(defer_switch("context", *args, .4, .7, 1))
+
+
+class BeamTests(unittest.TestCase):
+    def test_branch_isolation_and_random_rejection(self):
+        from random import Random
+        from tools.prospective68 import search_turn
+        root = NS(current=0, finished=False, _in_turn=True, rng=Random(7), score=0)
+        before = root.rng.getstate()
+        def apply(state, move):
+            if move[0] == "evolve":
+                state.rng.random()
+                state.score += 10
+            else:
+                state.score += 1
+        with patch("tools.prospective68.moves", return_value=[
+                ("attach",0,0), ("retreat",0,0), ("evolve",0,0)]), patch(
+                "tools.prospective68.enact", side_effect=apply), patch(
+                "tools.prospective68.board_value", side_effect=lambda b:b.score):
+            line = search_turn(root)
+            self.assertEqual({m[0] for m in line}, {"attach", "retreat"})
+            self.assertEqual(len(line), 2)
+            self.assertEqual(search_turn(root, depth=1), line[:1])
+            self.assertEqual(root.score, 0)
+            self.assertEqual(root.rng.getstate(), before)
