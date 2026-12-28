@@ -33,8 +33,8 @@ jobs:
         run: python -m pip install -r requirements.txt
       - name: Executar testes do repositorio
         env:
-          PYTHONPATH: .:tools:tests
-        run: python -m unittest discover -s tests -v 2>&1 | tee unittest-results.log; exit ${PIPESTATUS[0]}
+          PYTHONPATH: tests:.:tools
+        run: python -P -m unittest discover -s tests -v 2>&1 | tee unittest-results.log; exit ${PIPESTATUS[0]}
         shell: bash
       - name: Preservar log dos testes
         if: always()
