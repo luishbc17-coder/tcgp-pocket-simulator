@@ -22,8 +22,10 @@ from battle_metrics import count_logged_actions, new_telemetry, serialize_teleme
 from matrix_insights import score_interval
 from duel_insights import duel_efficiency
 
+from neural195 import Neural195
+
 POLICIES = {'decision_v0921':DecisionPilot, 'tempo_pilot':TempoPilot, 'baseline':RuleAgent, 'tactical':TacticalAgent,
-            'strategic':StrategicAgentV097, 'strategic_v096':StrategicAgent, 'planning':PlanningAgentV0914, 'planning_v0915':TacticalFinishAgent, 'planning_v0913':PlanningAgentV0913, 'planning_v09121':PlanningAgentV09121, 'planning_v0912':PlanningAgentV0912, 'planning_v0911':PlanningAgentV0911, 'planning_v0910':PlanningAgentV0910, 'planning_v099':PlanningAgentV099, 'planning_v098':PlanningAgentV098}
+            'strategic':StrategicAgentV097, 'strategic_v096':StrategicAgent, 'planning':PlanningAgentV0914, 'planning_v0915':TacticalFinishAgent, 'planning_v0913':PlanningAgentV0913, 'planning_v09121':PlanningAgentV09121, 'planning_v0912':PlanningAgentV0912, 'planning_v0911':PlanningAgentV0911, 'planning_v0910':PlanningAgentV0910, 'planning_v099':PlanningAgentV099, 'planning_v098':PlanningAgentV098, 'neural_195': Neural195}
 MAX_HEAD_TO_HEAD_GAMES = 400
 
 
