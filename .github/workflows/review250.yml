@@ -1,0 +1,30 @@
+name: Review 250
+on:
+  pull_request:
+    branches: [experiment/strategies250]
+    paths: ['tools/review250.py', '.github/workflows/review250.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  reviews:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/review250' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: metrics250
+          github-token: ${{ github.token }}
+          run-id: 52449815779
+      - run: python3 -I tools/review250.py
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviews250
+          path: reviews250.json
+          retention-days: 7
