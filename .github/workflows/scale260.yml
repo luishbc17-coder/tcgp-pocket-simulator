@@ -1,0 +1,524 @@
+name: Self-play 5m 260
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [experiment/strategies255]
+    paths:
+      - 'tools/*260.py'
+      - 'tests/*260.py'
+      - '.github/workflows/scale260.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/neural-5m-260'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_*260.py' -v
+      - name: Load previous checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52404739514 -n model-215 -D prior
+      - run: curl -fsSL --retry 2 --max-time 60 -o prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  prior/cards.json" | sha256sum -c -
+      - run: python tools/scale260.py prior/cards.json preflight
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-260
+          path: prior/
+          retention-days: 7
+  train25:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - run: python tools/scale260.py prior/cards.json train-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples260-25-${{ matrix.worker }}
+          path: part-*.npz
+          if-no-files-found: error
+          retention-days: 2
+  fit25:
+    needs: train25
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples260-25-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/scale260.py prior/cards.json fit-25
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint260-25
+          path: candidate260-25.json
+          if-no-files-found: error
+          retention-days: 30
+  train50:
+    needs: fit25
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-25
+          merge-multiple: true
+          path: .
+      - run: python tools/scale260.py prior/cards.json train-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples260-50-${{ matrix.worker }}
+          path: part-*.npz
+          if-no-files-found: error
+          retention-days: 2
+  fit50:
+    needs: train50
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-25
+          merge-multiple: true
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples260-50-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/scale260.py prior/cards.json fit-50
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint260-50
+          path: candidate260-50.json
+          if-no-files-found: error
+          retention-days: 30
+  train100:
+    needs: fit50
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-50
+          merge-multiple: true
+          path: .
+      - run: python tools/scale260.py prior/cards.json train-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples260-100-${{ matrix.worker }}
+          path: part-*.npz
+          if-no-files-found: error
+          retention-days: 2
+  fit100:
+    needs: train100
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-50
+          merge-multiple: true
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples260-100-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/scale260.py prior/cards.json fit-100
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint260-100
+          path: candidate260-100.json
+          if-no-files-found: error
+          retention-days: 30
+  train150:
+    needs: fit100
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-100
+          merge-multiple: true
+          path: .
+      - run: python tools/scale260.py prior/cards.json train-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples260-150-${{ matrix.worker }}
+          path: part-*.npz
+          if-no-files-found: error
+          retention-days: 2
+  fit150:
+    needs: train150
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-100
+          merge-multiple: true
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples260-150-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/scale260.py prior/cards.json fit-150
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint260-150
+          path: candidate260-150.json
+          if-no-files-found: error
+          retention-days: 30
+  train190:
+    needs: fit150
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-150
+          merge-multiple: true
+          path: .
+      - run: python tools/scale260.py prior/cards.json train-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples260-190-${{ matrix.worker }}
+          path: part-*.npz
+          if-no-files-found: error
+          retention-days: 2
+  fit190:
+    needs: train190
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-150
+          merge-multiple: true
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples260-190-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/scale260.py prior/cards.json fit-190
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint260-190
+          path: candidate260-190.json
+          if-no-files-found: error
+          retention-days: 30
+  train225:
+    needs: fit190
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-190
+          merge-multiple: true
+          path: .
+      - run: python tools/scale260.py prior/cards.json train-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples260-225-${{ matrix.worker }}
+          path: part-*.npz
+          if-no-files-found: error
+          retention-days: 2
+  fit225:
+    needs: train225
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-190
+          merge-multiple: true
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples260-225-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/scale260.py prior/cards.json fit-225
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint260-225
+          path: candidate260-225.json
+          if-no-files-found: error
+          retention-days: 30
+  evaluate:
+    needs: fit225
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-260
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint260-*
+          merge-multiple: true
+          path: .
+      - run: python tools/scale260.py prior/cards.json eval-${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: eval260-${{ matrix.worker }}
+          path: eval-*.json
+          if-no-files-found: error
+          retention-days: 14
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: eval260-*
+          merge-multiple: true
+      - run: python -m tools.report260
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics260
+          path: metrics260.json
+          if-no-files-found: error
+  reviews:
+    needs: report
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/neural-5m-260' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: metrics260
+      - run: python3 -I tools/review260.py
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviews260
+          path: reviews260.json
+          retention-days: 7
