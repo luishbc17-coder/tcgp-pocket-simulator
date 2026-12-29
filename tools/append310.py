@@ -31,7 +31,7 @@ def load_turn_memory(root):
     return fit,dev
 
 
-def append(root,source,run):
+def append(root,source,run,report_run=None):
     m=manifest_at(root)
     runs=m.setdefault("turn_value_runs",[])
     if any(x["run"]==run for x in runs):raise ValueError("Duplicate turn source")
@@ -60,12 +60,12 @@ def append(root,source,run):
                  run=run,compress=True,artifact_name=f"turn310-{w}")
         files.append(item["path"])
     add(root,m,source/"metrics310.json",f"diagnostics/310/{run}/metrics310.json.gz",
-        "diagnostic_only",310,run=run,compress=True,artifact_name="metrics310")
-    runs.append(dict(run=run,stage=310,schema=SCHEMA,reference=REFERENCE,states=state_count,
+        "diagnostic_only",310,run=report_run or run,compress=True,artifact_name="metrics310")
+    runs.append(dict(run=run,report_run=report_run or run,stage=310,schema=SCHEMA,reference=REFERENCE,states=state_count,
                      world_count=report["continuations"],files=files,partition_rule="seed % 5 == 0 development only"))
     write_manifest(root,m)
     fit,dev=load_turn_memory(root)
     print("TURN_MEMORY310",json.dumps(dict(states=state_count,fit=len(fit),development=len(dev),run=run)))
 
 if __name__=="__main__":
-    append(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]))
+    append(Path(sys.argv[1]),Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]) if len(sys.argv)>4 else None)

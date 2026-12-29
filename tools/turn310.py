@@ -30,7 +30,8 @@ def hit(n,k,d):
 def joint(n,a,b,d):
     if a+b>n:raise ValueError("Overlapping target groups")
     miss=lambda k:comb(n-k,d)/comb(n,d) if n-k>=d else 0
-    return 1-miss(a)-miss(b)+miss(a+b)
+    # Inclusion-exclusion can produce -1e-16 when the exact result is 0.
+    return min(1.,max(0.,1-miss(a)-miss(b)+miss(a+b)))
 
 
 def options(b):

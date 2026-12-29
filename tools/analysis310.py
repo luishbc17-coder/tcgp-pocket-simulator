@@ -32,7 +32,7 @@ def validate_state(row):
     ctx=row["context"];opts=ctx["options"];probs=ctx["completion_probability"]
     if (not 2<=len(opts)<=len(ACTIONS) or opts[0]!=DELEGATE or len(set(opts))!=len(opts)
         or not set(opts)<=set(ACTIONS) or set(probs)!=set(opts)-{DELEGATE}
-        or any(not isinstance(v,(float,int)) or not 0<=v<=1 for v in probs.values())
+        or any(not isinstance(v,(float,int)) or not math.isfinite(v) or not -1e-12<=v<=1+1e-12 for v in probs.values())
         or ctx["heuristic"]!=heuristic(probs) or not ctx["goal"]["targets"]):
         raise ValueError("Invalid public decision options")
     if [w["world"] for w in row["worlds"]]!=list(range(WORLDS)):raise ValueError("Missing worlds")

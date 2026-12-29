@@ -70,6 +70,22 @@ class TestTurn(unittest.TestCase):
         a.log.append("Player reorders 3 top cards")
         self.assertFalse(order_safe(a))
 
+    def test_numerical_boundary_from_completed_run(self):
+        b=fixture();g=find_goal(b,{"stage1":"basic"});o=options(b)
+        ctx=public_context(b,g,o,probabilities(b,g,o))
+        ctx["options"]=["delegate","copycat"]
+        ctx["completion_probability"]={"copycat":-1.1102230246251565e-16}
+        ctx["heuristic"]="delegate"
+        result=dict(outcome="draw",goal_complete=0,evolved=0,point_diff=0,energy=0,own_stage2=0)
+        row=dict(seed=START,context=ctx,worlds=[dict(world=w,results={a:result for a in ctx["options"]}) for w in range(WORLDS)])
+        validate_state(row)
+        ctx["completion_probability"]["copycat"]=-1e-6
+        with self.assertRaises(ValueError):validate_state(row)
+        for n in range(2,20):
+            for d in range(n+1):
+                self.assertGreaterEqual(joint(n,1,1,d),0.)
+                self.assertLessEqual(joint(n,1,1,d),1.)
+
     def test_independent_confirmation_and_quality(self):
         b=fixture();g=find_goal(b,{"stage1":"basic"});o=options(b)
         ctx=public_context(b,g,o,probabilities(b,g,o))

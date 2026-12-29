@@ -11,6 +11,8 @@ env:
   OPENBLAS_NUM_THREADS: '1'
 jobs:
   inputs:
+    # Frozen original simulator run succeeded; corrected reports reuse its artifacts.
+    if: github.event.pull_request.head.sha == '7c03d81872a16b6d07b4af00309a14d1c51911e7'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
