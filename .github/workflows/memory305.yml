@@ -1,0 +1,97 @@
+name: Persistent cumulative AI memory 301-305
+on:
+  pull_request:
+    branches: [experiment/teach300]
+    paths: ['tools/memory305.py','tests/test_memory305.py','.github/workflows/memory305.yml','docs/ai-memory.md']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ai-memory-bootstrap
+  cancel-in-progress: false
+jobs:
+  archive:
+    # The write-enabled task is restricted to the requested same-repo branch.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'experiment/memory305'
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      contents: write
+      actions: read
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*305.py'
+      - name: Retrieve completed run artifacts without rerunning simulations
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$RUNNER_TEMP/memory305-inputs"
+          mkdir -p "$raw"
+          gh run download 52375231201 -p 'part-*' -p 'selfplay-190' -D "$raw/190" &
+          p190=$!
+          gh run download 52377587949 -p 'part-*' -p 'model-195' -p 'results-*' -D "$raw/195" &
+          p195=$!
+          gh run download 52404739514 -p 'part-*' -p 'model-215' -p 'results-*' -D "$raw/215" &
+          p215=$!
+          gh run download 52454327448 -p 'samples260-*' -p 'checkpoint260-*' -p 'eval260-*' -p 'metrics260' -p 'reviews260' -D "$raw/260" &
+          p260=$!
+          gh run download 52477742207 -p 'metrics265' -p 'reviews265' -D "$raw/265"
+          gh run download 52478329790 -p 'paired270-*' -p 'metrics270' -p 'reviews270' -D "$raw/270"
+          gh run download 52518903434 -p 'replicate275-*' -p 'metrics275' -D "$raw/275"
+          gh run download 52538029681 -p 'boundary280-*' -p 'metrics280' -D "$raw/280"
+          gh run download 52544916964 -p 'gate285-*' -p 'metrics285' -D "$raw/285"
+          gh run download 52546194295 -p 'validate290-*' -p 'metrics290' -D "$raw/290"
+          gh run download 52554333644 -p 'oracle295-*' -p 'metrics295' -D "$raw/295"
+          gh run download 52558470587 -p 'teach300-*' -p 'teachval300-*' -p 'candidate300' -p 'metrics300' -D "$raw/300"
+          wait "$p190"
+          wait "$p195"
+          wait "$p215"
+          wait "$p260"
+          du -sh "$raw"
+      - name: Validate source provenance, rebuild model and prepare immutable archive
+        run: |
+          python -m tools.memory305 archive "$RUNNER_TEMP/memory305-inputs" "$RUNNER_TEMP/memory305-archive"
+      - name: Publish memory to a dedicated data-only branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=memory/experience-v1
+          archive="$RUNNER_TEMP/memory305-archive"
+          # An existing branch is never force-pushed or replaced. Same archive
+          # is idempotent; another archive requires an explicit append commit.
+          remote="$(git ls-remote --heads origin "refs/heads/$branch")"
+          if [ -n "$remote" ]; then
+            git fetch --depth=1 origin "refs/heads/$branch"
+            git show FETCH_HEAD:manifest.json > "$RUNNER_TEMP/old-manifest.json"
+            cmp "$RUNNER_TEMP/old-manifest.json" "$archive/manifest.json"
+            echo "MEMORY_BRANCH_EXISTS $remote"
+            exit 0
+          fi
+          git switch --orphan "$branch"
+          cp -a "$archive/." .
+          git add -- README.md manifest.json training models diagnostics evaluation
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -c gc.auto=0 commit -m "Archive cumulative AI experiences and frozen checkpoints through 300"
+          sha="$(git rev-parse HEAD)"
+          git -c pack.threads=2 push origin "HEAD:refs/heads/$branch"
+          test "$(git ls-remote --heads origin "refs/heads/$branch" | cut -f1)" = "$sha"
+          echo "MEMORY_BRANCH_PUBLISHED $sha"
+      - name: Publish compact manifest for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: manifest305
+          path: ${{ runner.temp }}/memory305-archive/manifest.json
+          if-no-files-found: error
