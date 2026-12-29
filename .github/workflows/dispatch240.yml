@@ -1,7 +1,7 @@
 name: Dispatch 240
 on:
   pull_request:
-    branches: [experiment/dispatch240]
+    branches: [experiment/dispatch236]
     paths: ['tools/dispatch240.py', '.github/workflows/dispatch240.yml', 'planning_agent.py', 'neural195.py']
 permissions:
   contents: read
