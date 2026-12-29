@@ -1,0 +1,130 @@
+name: Decision replay 221-225
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [experiment/board-220]
+    paths:
+      - 'tools/replay225.py'
+      - '.github/workflows/replay225.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/replay-225'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_replay225.py' -v
+      - name: Load previous checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52404739514 -n model-215 -D prior
+      - run: curl -fsSL --retry 2 --max-time 60 -o prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  prior/cards.json" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-225
+          path: prior/
+          retention-days: 7
+  train:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11]
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-225
+          path: prior
+      - run: python tools/replay225.py prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay-${{ matrix.worker }}
+          path: replay-*.json
+          if-no-files-found: error
+          retention-days: 7
+  fit:
+    needs: train
+    runs-on: ubuntu-latest
+    timeout-minutes: 95
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-225
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: replay-*
+          merge-multiple: true
+          path: parts
+      - run: python tools/replay225.py train
+      - uses: actions/upload-artifact@v4
+        with:
+          name: weights-225
+          path: weights225.json
+          if-no-files-found: error
+          retention-days: 30
+  evaluate:
+    needs: fit
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [fresh, replica]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-225
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: weights-225
+      - run: python tools/replay225.py prior/cards.json ${{ matrix.panel }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validation-${{ matrix.panel }}
+          path: replay-${{ matrix.panel }}.json
+          if-no-files-found: error
+          retention-days: 30
