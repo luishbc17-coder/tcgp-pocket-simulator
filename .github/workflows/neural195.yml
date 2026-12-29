@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'neural195.py'
+      - 'planning_agent.py'
       - 'candidate195.json'
       - 'tools/check_neural195.py'
       - 'tests/*neural195*'
@@ -44,11 +45,11 @@ jobs:
           app.radio(key='main_view_v0933').set_value('Duelo').run()
           sel=app.selectbox(key='policy_choice_v09')
           assert sel.value=='strategic'
-          sel.set_value('neural_195').run()
-          assert not app.exception and app.selectbox(key='policy_choice_v09').value=='neural_195'
+          sel.set_value('neural_195_direct').run()
+          assert not app.exception and app.selectbox(key='policy_choice_v09').value=='neural_195_direct'
           app.radio(key='main_view_v0933').set_value('Comparar').run()
           app.radio(key='compare_route').set_value('Matriz entre decks').run()
-          app.selectbox(key='direct_duel_a_v098').set_value('neural_195').run()
+          app.selectbox(key='direct_duel_a_v098').set_value('neural_195_direct').run()
           app.selectbox(key='direct_duel_b_v098').set_value('strategic').run()
           assert not app.exception, app.exception
           PY

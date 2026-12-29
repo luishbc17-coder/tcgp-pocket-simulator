@@ -458,29 +458,30 @@ if current_view == 'Meu deck':
 
 
 # Keep internal IDs stable so the engine and historical replays stay compatible.
-SIMULATION_MODES = ('strategic', 'planning_v0915', 'tempo_pilot', 'decision_v0921', 'neural_195')
+SIMULATION_MODES = ('strategic', 'planning_v0915', 'tempo_pilot', 'decision_v0921', 'neural_195_direct', 'neural_195')
 POLICY_LABELS = {
-    'neural_195': 'Neural 195 (experimental)',
+    'neural_195_direct': 'Neural 195 direta (experimental)',
+    'neural_195': '195 histórica (Planejadora v0.9.9 em decks só de básicos)',
     'decision_v0921': 'Planejamento tático v0.9.21 (experimental)',
     'tempo_pilot': 'Piloto de Ritmo (experimental)',
     'strategic': 'Estratégica v0.9.7',
     'planning_v0915': 'Planejadora v0.9.15',
     'planning': 'Planejadora v0.9.14 (referência)',
 }
-AB_MODES = ('planning_v0915', 'planning', 'strategic', 'tempo_pilot', 'decision_v0921', 'neural_195')
+AB_MODES = ('planning_v0915', 'planning', 'strategic', 'tempo_pilot', 'decision_v0921', 'neural_195_direct', 'neural_195')
 
-def neural_summary():
-    st.caption('Neural 195 avalia energia e recuo. O modelo fica fixo durante as partidas.')
-    st.markdown('**Validação em 48 decks** · 500.000 simulações pareadas')
-    st.caption('Vitórias contra os mesmos adversários com as mesmas sementes, 250.000 partidas por IA. '
-               'Neural 51,79% · Planejadora v0.9.14 49,63% · diferença +2,16 p.p. '
-               'Em 168 confrontos, a Neural melhorou em 130, empatou em 20 e piorou em 18. '
-               'A referência desse teste foi a Planejadora.')
-    st.caption('Contra a Estratégica (padrão), em 4.800 duelos com decks iguais, a Neural teve '
-               '2.458 vitórias, 2.248 derrotas e 94 empates. O resultado varia por deck. '
-               'Em uma lista de Mega Mewtwo X ex, venceu apenas 22 de 100. '
-               'Use Comparar IAs (A/B) para verificar seu deck.')
-    st.markdown('[Ver validação no GitHub](https://github.com/luishbc17-coder/tcgp-pocket-simulator/actions/runs/52398155388)')
+def neural_summary(*modes):
+    if 'neural_195_direct' in modes:
+        st.caption('A Neural 195 direta avalia energia e recuo também nos decks sem evoluções. '
+                   'Os pesos são fixos durante a simulação.')
+        st.caption('Em 83 decks só de básicos contra a Estratégica, com o mesmo deck dos dois lados, '
+                   'a taxa média de vitória por deck foi 53,04% na direta e 40,50% na histórica. '
+                   'A direta melhorou em 74 listas, empatou em uma e piorou em oito. '
+                   'Em uma lista de Hoopa ex/Mega Absol ex, a queda foi de 8,25 pontos percentuais.')
+        st.markdown('[Ver comparação no GitHub](https://github.com/luishbc17-coder/tcgp-pocket-simulator/actions/runs/52434557981)')
+    if 'neural_195' in modes:
+        st.info('A versão histórica usa a Planejadora v0.9.9 em decks só de básicos. '
+                'Para usar a rede nesses decks, selecione Neural 195 direta.')
 
 
 def render_pilot_notes(trace):
@@ -580,8 +581,7 @@ if current_view == 'Matriz entre decks':
     matrix_policy = st.selectbox('Política usada pelos dois jogadores',
         SIMULATION_MODES, format_func=POLICY_LABELS.__getitem__,
         key='matrix_policy_v094')
-    if matrix_policy == 'neural_195':
-        neural_summary()
+    neural_summary(matrix_policy)
     if compact_matrix and matrix_policy=='planning_v0915':
         st.warning('Em um campo grande, a Planejadora demora mais. Prefira a Estratégica para triagem.')
     matrix_seed = st.number_input('Semente da matriz', min_value=0, max_value=2_000_000_000,
@@ -840,8 +840,7 @@ if current_view == 'Matriz entre decks':
         with duel_col2:
             ai_b = st.selectbox('IA B', AB_MODES, index=1,
                 format_func=POLICY_LABELS.__getitem__, key='direct_duel_b_v098')
-        if 'neural_195' in (ai_a, ai_b):
-            neural_summary()
+        neural_summary(ai_a, ai_b)
         duel_games = st.select_slider('Partidas do confronto entre IAs',
             options=[20,100,200,400],value=100,key='direct_duel_n_v098')
         duel_seed = st.number_input('Semente para comparação direta', min_value=0,
@@ -1210,8 +1209,7 @@ def simulation_policy():
             format_func=POLICY_LABELS.__getitem__,
             help='A mesma IA joga dos dois lados. A Estratégica prioriza recursos e '
                  'sobrevivência; a Planejadora calcula sequências e confirma nocautes possíveis.')
-        if mode == 'neural_195':
-            neural_summary()
+        neural_summary(mode)
     st.session_state['_policy_saved'] = mode
     return mode
 
