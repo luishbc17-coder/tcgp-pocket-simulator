@@ -1,0 +1,83 @@
+name: Network 226-230
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [experiment/replay-225]
+    paths:
+      - 'tools/wide230.py'
+      - '.github/workflows/wide230.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/wide-230'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest discover -s tests -p 'test_wide230.py' -v
+      - name: Load previous checkpoint
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52404739514 -n model-215 -D prior
+          gh run download 52377587949 -n model-195 -D prior
+          gh run download 52414280466 -n weights-225 -D prior
+          gh run download 52412684788 -p 'board-[0-7]' -D samples
+          mkdir parts
+          cp samples/*/board-*.npz parts/
+      - run: python tools/wide230.py train
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model-230
+          path: candidate230.json
+          if-no-files-found: error
+          retention-days: 30
+      - run: curl -fsSL --retry 2 --max-time 60 -o prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - run: echo "8ef44d1a0d43ce2dbcce25d602617ce22432962216cd2bb2700482fc4232bed5  prior/cards.json" | sha256sum -c -
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-230
+          path: prior/
+          retention-days: 7
+  evaluate:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        panel: [fresh, replica, mirror]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-230
+          path: prior
+      - uses: actions/download-artifact@v4
+        with:
+          name: model-230
+      - run: python tools/wide230.py prior/cards.json ${{ matrix.panel }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validation-${{ matrix.panel }}
+          path: ${{ matrix.panel }}230.json
+          if-no-files-found: error
+          retention-days: 30
