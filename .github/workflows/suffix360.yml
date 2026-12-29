@@ -1,0 +1,105 @@
+name: Fixed-root suffix quality 356-360
+on:
+  pull_request:
+    branches: [experiment/ismcts355]
+    paths: ['tools/*360.py','tests/*360.py','.github/workflows/suffix360.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*360.py'
+          echo '8614a608e6c9c7e0fd10abc8aabf764edf338d5c4d5c01ded3fab665bb586671  tools/teacher350.py' | sha256sum -c -
+          echo '42cc1dc8f1519630b78b7899c92aca40399118f3f4d9bbb510dff887bc5740b8  tools/ismcts355.py' | sha256sum -c -
+      - uses: actions/checkout@v4
+        with:
+          ref: 5a082359fe399b2974c68e46455ee510c7284a4c
+          path: memory
+          sparse-checkout: |
+            models/candidate215.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d74945551154d2b45a008dce38108ec22fa71871
+          path: production-ref
+          sparse-checkout: |
+            candidate195.json
+          sparse-checkout-cone-mode: false
+      - name: Verify pinned production policy and engine source identity
+        run: |
+          test "$(git -C production-ref rev-parse HEAD)" = d74945551154d2b45a008dce38108ec22fa71871
+          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py; do
+            test "$(git rev-parse HEAD:$f)" = "$(git -C production-ref rev-parse HEAD:$f)"
+          done
+          echo '096a16eec4e606988e59682a71d703f0dc5b5f2294a1f351d0b3a5c5c31cf74c  production-ref/candidate195.json' | sha256sum -c -
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C memory rev-parse HEAD)" = 5a082359fe399b2974c68e46455ee510c7284a4c
+          gh run download 52454327448 -n inputs-260 -D data/prior
+          mkdir -p data/memory/models
+          cp memory/models/candidate215.json data/memory/models/
+          cp production-ref/candidate195.json data/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs360
+          path: data/
+  evaluate:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs360
+      - run: python -m tools.experiment360 prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suffix360-${{ matrix.worker }}
+          path: suffix-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: suffix360-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.analysis360
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics360
+          path: |
+            metrics360.json
+            suffix-*.json
+          if-no-files-found: error
