@@ -1,0 +1,72 @@
+name: Dispatch 236
+on:
+  pull_request:
+    branches: [experiment/routing-235]
+    paths: ['tools/dispatch236.py', '.github/workflows/dispatch236.yml', 'planning_agent.py', 'neural195.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data/prior
+          gh run download 52377587949 -n model-195 -D data
+          gh run download 52404739514 -n model-215 -D data/prior
+          gh run download 52417169865 -n model-230 -D data
+          curl -fsSL --retry 2 --max-time 60 -o data/prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-236
+          path: data/
+  play:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-236
+      - run: python -m tools.dispatch236 prior/cards.json ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part236-${{ matrix.shard }}
+          path: dispatch-*.json
+          if-no-files-found: error
+  aggregate:
+    needs: play
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part236-*
+          merge-multiple: true
+      - run: python -m tools.dispatch236 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: report-236
+          path: report236.json
+          if-no-files-found: error
