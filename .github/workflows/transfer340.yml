@@ -1,0 +1,143 @@
+name: Frozen strategy transfer to Neural195Direct 336-340
+on:
+  pull_request:
+    branches: [experiment/release335]
+    paths: ['tools/*340.py','tests/*340.py','.github/workflows/transfer340.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*340.py'
+      - uses: actions/checkout@v4
+        with:
+          ref: 0ad0ec2fe08c26425a26aa8616b1d79cb2c44ba5
+          path: memory
+          sparse-checkout: |
+            models/candidate215.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d74945551154d2b45a008dce38108ec22fa71871
+          path: production-ref
+          sparse-checkout: |
+            candidate195.json
+          sparse-checkout-cone-mode: false
+      - name: Verify pinned production policy and engine source identity
+        run: |
+          test "$(git -C production-ref rev-parse HEAD)" = d74945551154d2b45a008dce38108ec22fa71871
+          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py; do
+            test "$(git rev-parse HEAD:$f)" = "$(git -C production-ref rev-parse HEAD:$f)"
+          done
+          echo '096a16eec4e606988e59682a71d703f0dc5b5f2294a1f351d0b3a5c5c31cf74c  production-ref/candidate195.json' | sha256sum -c -
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C memory rev-parse HEAD)" = 0ad0ec2fe08c26425a26aa8616b1d79cb2c44ba5
+          gh run download 52454327448 -n inputs-260 -D data/prior
+          mkdir -p data/memory/models
+          cp memory/models/candidate215.json data/memory/models/
+          cp production-ref/candidate195.json data/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs340
+          path: data/
+  evaluate:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs340
+      - run: python -m tools.experiment340 prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: transfer340-${{ matrix.worker }}
+          path: transfer-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: transfer340-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.analysis340
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics340
+          path: metrics340.json
+          if-no-files-found: error
+  archive:
+    needs: report
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'experiment/transfer340'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ai-memory-bootstrap
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/checkout@v4
+        with:
+          ref: memory/experience-v1
+          path: memory-archive
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: transfer340-*
+          merge-multiple: true
+          path: transfer-data
+      - uses: actions/download-artifact@v4
+        with:
+          name: metrics340
+          path: transfer-data
+      - name: Archive frozen transfer evaluation only
+        run: |
+          python -m tools.archive340 memory-archive transfer-data "${{ github.run_id }}"
+          git -C memory-archive config user.name "github-actions[bot]"
+          git -C memory-archive config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C memory-archive add -- manifest.json evaluation/340
+          git -C memory-archive commit -m "Archive frozen transfer evaluation 340 (no promotion)"
+          git -C memory-archive push origin HEAD:refs/heads/memory/experience-v1
+          sha="$(git -C memory-archive rev-parse HEAD)"
+          test "$(git -C memory-archive ls-remote --heads origin refs/heads/memory/experience-v1 | cut -f1)" = "$sha"
+          echo "TRANSFER340_ARCHIVE_PUBLISHED $sha"
