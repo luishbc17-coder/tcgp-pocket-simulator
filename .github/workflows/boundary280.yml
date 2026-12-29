@@ -1,0 +1,69 @@
+name: Training-only exact action replay 276-280
+on:
+  pull_request:
+    branches: [experiment/replicate275]
+    paths: ['tools/*280.py','tests/*280.py','.github/workflows/boundary280.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 -m py_compile tools/experiment280.py tools/analysis280.py tools/boundary280.py
+          python3 -m unittest discover -s tests -p 'test_*280.py'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52454327448 -n inputs-260 -D data/prior
+          gh run download 52454327448 -n checkpoint260-225 -D data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs280
+          path: data/
+  evaluate:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs280
+      - run: python -m tools.experiment280 prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: boundary280-${{ matrix.worker }}
+          path: boundary-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: boundary280-*
+          merge-multiple: true
+      - run: python3 -m tools.analysis280
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics280
+          path: metrics280.json
+          if-no-files-found: error
+
