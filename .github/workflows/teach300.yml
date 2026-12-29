@@ -1,0 +1,129 @@
+name: Paired decision teaching 296-300
+on:
+  pull_request:
+    branches: [experiment/oracle295]
+    paths: ['tools/*300.py','tests/*300.py','.github/workflows/teach300.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m py_compile tools/teach300.py tools/experiment300.py tools/analysis300.py
+          python -m unittest discover -s tests -p 'test_*300.py'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52454327448 -n inputs-260 -D data/prior
+          touch data/layout300.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs300
+          path: data/
+  collect:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs300
+      - run: python -m tools.experiment300 prior/cards.json collect ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teach300-${{ matrix.worker }}
+          path: teach-*.json
+          if-no-files-found: error
+  fit:
+    needs: collect
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: teach300-*
+          merge-multiple: true
+      - run: python -m tools.analysis300 train
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate300
+          path: candidate300.json
+          if-no-files-found: error
+  evaluate:
+    needs: fit
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs300
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate300
+      - run: python -m tools.experiment300 prior/cards.json evaluate ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teachval300-${{ matrix.worker }}
+          path: teachval-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: teachval300-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate300
+      - run: python -m tools.analysis300 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics300
+          path: metrics300.json
+          if-no-files-found: error
