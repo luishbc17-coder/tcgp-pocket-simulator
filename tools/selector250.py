@@ -269,6 +269,7 @@ def report():
     for name,n in zip(PANELS,[1600,3584,3584,1920,1920]):
         rows=[]
         times=Counter()
+        panel=None
         for i in range(4):
             d=json.loads(Path(f"eval-{name}-{i}.json").read_text())
             if i and d["panel"]!=panel:
