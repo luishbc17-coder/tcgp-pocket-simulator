@@ -12,6 +12,11 @@ CONFIRM_GAMES = 32
 OPENING_TRIALS = 64
 START = 585_000_000
 MAX_CANDIDATES = 4
+RUNNER_BLOB = "8b08b89acd81519f2f7ab600fb12bb685b91c873"
+
+def git_blob(data):
+    from hashlib import sha1
+    return sha1(f"blob {len(data)}\0".encode()+data).hexdigest()
 
 def interval(values):
     """Descriptive normal CI, not corrected for candidate selection."""

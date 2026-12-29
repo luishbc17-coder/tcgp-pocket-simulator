@@ -11,7 +11,7 @@ def expected(w,stage):
 
 def validate(row,w):
     if (row["worker"]!=w or row["main_sha"]!=MAIN_SHA or row["reference"]!=NEURAL195_SHA
-        or row["archive"]!=REFERENCE or len(set(row["parents"]+row["rivals"]))!=40
+        or row["archive"]!=REFERENCE or row["runner"]!=RUNNER_BLOB or len(set(row["parents"]+row["rivals"]))!=40
         or len(row["parents"])!=20 or len(row["rivals"])!=20
         or len(set(row["train"]))!=96 or set(row["train"])&set(row["parents"]+row["rivals"])):
         raise ValueError("Provenance or roster violation")
@@ -67,7 +67,7 @@ def report():
     sim=sum(sum(len(v) for s in r["screen"] for v in s.values())
             +sum(len(v) for s in r["confirm"].values() for v in s.values()) for r in rows)
     opening=sum(len(r["opening"])*OPENING_TRIALS for r in rows)
-    out=dict(main_sha=MAIN_SHA,reference=NEURAL195_SHA,archive=REFERENCE,
+    out=dict(main_sha=MAIN_SHA,reference=NEURAL195_SHA,archive=REFERENCE,runner=RUNNER_BLOB,
              full_simulations=sim,opening_trials=opening,decks=WORKERS,
              eligible_decks=sum(r["eligible_variants"]>0 for r in rows),
              eligible_variants=sum(r["eligible_variants"] for r in rows),

@@ -3,14 +3,17 @@ from collections import Counter
 from pathlib import Path
 import hashlib,json,sys
 from tools.deckrank365 import (schedule,key,select,OPENING,OPENING_TRIALS,
-                               START,MAX_CANDIDATES)
+                               START,MAX_CANDIDATES,RUNNER_BLOB,git_blob,MODES)
 from tools.analysis335 import roster,MAIN_SHA,NEURAL195_SHA,REFERENCE
 
-def run(path,task):
+def run(path,task,smoke=False):
+    runner=git_blob(Path("batch_runner.py").read_bytes())
+    if runner!=RUNNER_BLOB:raise ValueError("Incorrect production executor")
     from tools.prospective68 import eligible_decks,audit_registered_decks
     from gameplay_catalog import compile_deck,evolution_line_map
     from deck_lab import _indexes,_compiler,_structure,_swap_variants,_scenarios,_SWAP_MARGIN_WINS
-    from batch_runner import run_technical_batch
+    from batch_runner import run_technical_batch, MODE_AGENTS
+    if not set(MODES)<=set(MODE_AGENTS):raise ValueError("Missing required policy")
     from neural195 import parameters
     w=int(task);raw=Path(path).read_bytes();catalog=json.loads(raw)
     decks,pool=eligible_decks(),{}
@@ -55,7 +58,11 @@ def run(path,task):
         cards=[get(cid)[0] for cid in candidate["order"]]
         if Counter(candidate["order"])!=Counter(candidate["counts"]):raise ValueError("Variant order mismatch")
         results={}
-        for mode,r,seed,n in schedule(w,stage):
+        plan=schedule(w,stage)
+        if smoke:
+            plan=[(m,r,s+800_000,4) for m,r,s,n in plan if r==plan[0][1]]
+            if {m for m,_,_,_ in plan}!=set(MODES):raise ValueError("Preflight policy coverage")
+        for mode,r,seed,n in plan:
             target,zone=opponents[r]
             report=run_technical_batch(cards,target,energy,zone,line_map=line,games=n,seed=seed,
                                        keep_replay=False,collect_details=False,collect_outcomes=True,
@@ -64,6 +71,13 @@ def run(path,task):
                 raise ValueError(f"Invalid batch: {mode}/{r}/{seed} {report['errors']}")
             results[key(mode,r,seed,n)]=report["round_outcomes"]
         return results
+    if smoke:
+        for v in variants[:2]:
+            games_for(v,"screen")
+            metrics=_scenarios([get(cid)[0] for cid in sorted(v["order"])],energy,line,4,START+900_000)
+            if metrics["failed"] or metrics["completed"]!=4:raise ValueError("Preflight opening failures")
+        print("PRE_FLIGHT_OK", len(variants), runner)
+        return
     screen=[games_for(v,"screen") for v in variants]
     picked=select(screen,margin=_SWAP_MARGIN_WINS)
     chosen=sorted({0,picked["old"],picked["robust"]});confirm={};opening={}
@@ -75,10 +89,12 @@ def run(path,task):
                            OPENING_TRIALS,START+w*1_000_000+400_000)
         if metrics["failed"] or metrics["completed"]!=OPENING_TRIALS:raise ValueError("Opening failures")
         opening[str(i)]={k:metrics[k] for k in OPENING}
-    row=dict(worker=w,main_sha=MAIN_SHA,reference=NEURAL195_SHA,archive=REFERENCE,catalog=sha,
+    row=dict(worker=w,main_sha=MAIN_SHA,reference=NEURAL195_SHA,archive=REFERENCE,catalog=sha,runner=runner,
              parents=parents,rivals=rivals,train=learn,variants=variants,eligible_variants=len(legal),
              fixed=fixed,energy=energy,screen=screen,chosen={k:picked[k] for k in ("old","robust")},
              confirm=confirm,opening=opening)
     Path(f"deckrank-{w}.json").write_text(json.dumps(row,allow_nan=False))
 
-if __name__=="__main__":run(*sys.argv[1:])
+if __name__=="__main__":
+    if len(sys.argv) not in (3,4) or len(sys.argv)==4 and sys.argv[3]!="--smoke":raise SystemExit("usage: path worker [--smoke]")
+    run(sys.argv[1],sys.argv[2],len(sys.argv)==4)

@@ -5,6 +5,8 @@ def cells(w=0,stage="screen",value="right"):
     return {key(*x):[value]*x[-1] for x in schedule(w,stage)}
 
 class RankTests(unittest.TestCase):
+    def test_git_blob(self):
+        self.assertEqual(git_blob(b"hello\n"),"ce013625030ba8dba906f756967f9e9ca394464a")
     def test_disjoint_panels_and_seeds(self):
         for w in range(WORKERS):
             a,b=schedule(w,"screen"),schedule(w,"confirm")
