@@ -1,0 +1,147 @@
+name: Dynamic strategy 251-255
+on:
+  pull_request:
+    branches: [experiment/review250]
+    paths: ['tools/selector255.py', '.github/workflows/selector255.yml', 'tools/*255.py', 'tests/*255.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data/prior
+          gh run download 52377587949 -n model-195 -D data
+          gh run download 52404739514 -n model-215 -D data/prior
+          curl -fsSL --retry 2 --max-time 60 -o data/prior/cards.json https://raw.githubusercontent.com/PocketDecks/pokemon-tcg-pocket-cards/refs/heads/main/data/v5/cards.gameplay.min.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs-255
+          path: data/
+  play:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-255
+      - run: python -m unittest discover -s tests -p 'test_*255.py'
+      - run: python -m tools.selector255 prior/cards.json ${{ matrix.shard }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part255-${{ matrix.shard }}
+          path: sample-*.json
+          if-no-files-found: error
+  fit:
+    needs: play
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part255-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-255
+      - run: python -m tools.selector255 fit
+      - uses: actions/upload-artifact@v4
+        with:
+          name: selector-255
+          path: selector255.json
+          if-no-files-found: error
+  evaluate:
+    needs: fit
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [crossA,crossB,mirrorA,mirrorB,focus]
+        part: [0,1,2,3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PYTHONPATH: .:tools
+      OPENBLAS_NUM_THREADS: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs-255
+      - uses: actions/download-artifact@v4
+        with:
+          name: selector-255
+      - run: python -m tools.selector255 prior/cards.json ${{ matrix.shard }}-${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: result255-${{ matrix.shard }}-${{ matrix.part }}
+          path: eval-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result255-*
+          merge-multiple: true
+      - run: python -m tools.selector255 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics255
+          path: metrics255.json
+          if-no-files-found: error
+  reviews:
+    needs: report
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'experiment/strategies255' && github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: metrics255
+      - run: python3 -I tools/review255.py
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reviews255
+          path: reviews255.json
+          retention-days: 7
