@@ -650,6 +650,18 @@
       "stage": 295
     },
     {
+      "bytes": 7958,
+      "encoding": "gzip",
+      "path": "diagnostics/310/52594235817/metrics310.json.gz",
+      "raw_sha256": "9ba0140d6c999ec76c699d88cd4f6c079b37dd35420c3eb469d8ea41937c83a3",
+      "role": "diagnostic_only",
+      "sha256": "e98420873a62b649c5043fdef69f755962f2269c98693dc54de4c6a2370f781d",
+      "source_artifact": "metrics310",
+      "source_file": "metrics310.json",
+      "source_run": 52595339109,
+      "stage": 310
+    },
+    {
       "bytes": 19043,
       "encoding": "gzip",
       "path": "evaluation/195/results-fresh/fresh195.json.gz",
@@ -6504,6 +6516,246 @@
       "source_file": "part-224.npz",
       "source_run": 52454327448,
       "stage": 260
+    },
+    {
+      "bytes": 9859,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-000.json.gz",
+      "raw_sha256": "0b30ebcf5efbd699026a0c8a2f67b8ec40e624b7f2b8532bfdd3c7df45fe1aa1",
+      "role": "train_turn_value",
+      "sha256": "fb3c92dc573c9582da5827662a7fa247dfa275f3f1a7d192b3ddd26029ee3cc7",
+      "source_artifact": "turn310-0",
+      "source_file": "turn-0.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 7823,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-001.json.gz",
+      "raw_sha256": "e24b06435578e7840621885443d4130f14b6f713d97ca4de7a8b41f675e31e34",
+      "role": "train_turn_value",
+      "sha256": "1b2ba6dad7f83ac8a82f6d685d450492cd62b0890cc52b41f0eb9c5f8d288bec",
+      "source_artifact": "turn310-1",
+      "source_file": "turn-1.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8468,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-002.json.gz",
+      "raw_sha256": "92a9398df1c10c154667770ccfbe1c9960520fdba271ff8de3b83f34552ff924",
+      "role": "train_turn_value",
+      "sha256": "69b3759005e95319299852e637d7cf22ccaeef3ff67eea8f713706e0c99decc9",
+      "source_artifact": "turn310-2",
+      "source_file": "turn-2.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8808,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-003.json.gz",
+      "raw_sha256": "c385b249c1f1665fc4e25a40928dcca545ebbc58f2ae8f755ad31afed1455b33",
+      "role": "train_turn_value",
+      "sha256": "8f7ebddeb152cb81a6cc8df72b6f53f15a1bdf2b308bdeb71420335f464f1d73",
+      "source_artifact": "turn310-3",
+      "source_file": "turn-3.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 6677,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-004.json.gz",
+      "raw_sha256": "f2ca02d4bc89197aa9e548ae0fa9c1e3560bad07f4193d39c89a4ccc7cdcf406",
+      "role": "train_turn_value",
+      "sha256": "ee8c2225ffdad8a82ea2a0850a0637cf8dc20654f40d5c1d74bdc710ecaae1dc",
+      "source_artifact": "turn310-4",
+      "source_file": "turn-4.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 5855,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-005.json.gz",
+      "raw_sha256": "639d24b02e2f72337fd37eff553912eb75d4a88ec8b00eb985e8b0eed9b22c2b",
+      "role": "train_turn_value",
+      "sha256": "9c27d1086b6feb17596ceef11eb30bcce90152913d773f44bf98bd022a1d5782",
+      "source_artifact": "turn310-5",
+      "source_file": "turn-5.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9580,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-006.json.gz",
+      "raw_sha256": "66443be8ada47b1865a2b640fac9e77686a3489d05334bab41c4fc2555806786",
+      "role": "train_turn_value",
+      "sha256": "a1d90bf402991ec6bfc86d2fa846a0631ddb1911d4d36f8db574e531aee283d0",
+      "source_artifact": "turn310-6",
+      "source_file": "turn-6.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8747,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-007.json.gz",
+      "raw_sha256": "803d6aa6dacbef5abe7117117de290c7cd47c0d9c5e871a4bdda58fb4e6c8c4e",
+      "role": "train_turn_value",
+      "sha256": "40cf599430c1a3baa5e6cb0c8ea029d5bf7c78eb7b5b6d9731c817c16e9d3cbe",
+      "source_artifact": "turn310-7",
+      "source_file": "turn-7.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9614,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-008.json.gz",
+      "raw_sha256": "66e3646c8d2f8da2e4aeb4feadd7772a5af6b2dab60c9c5c1a2a46258844c163",
+      "role": "train_turn_value",
+      "sha256": "ffb1878faf8571612a11f854ce60e480ad5a338b08325fea168ebe6128274d97",
+      "source_artifact": "turn310-8",
+      "source_file": "turn-8.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8465,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-009.json.gz",
+      "raw_sha256": "8f88c15a9a2dbcb5ae072dbd612935c242b5c07a426284aedfc9a7de98b6e58f",
+      "role": "train_turn_value",
+      "sha256": "4b837eeb23d2552bb065f486745291c392f8b38ebdf0899fad1129225436d7b6",
+      "source_artifact": "turn310-9",
+      "source_file": "turn-9.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9647,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-010.json.gz",
+      "raw_sha256": "9d50bcc43ae31b96d34e4e65fe7571821c5930c938cf6fe618de95f61ed91a86",
+      "role": "train_turn_value",
+      "sha256": "81eb396ad11b0e36f71cd35d5137b6957b577ecdf8e81b53f68002c43ac4127d",
+      "source_artifact": "turn310-10",
+      "source_file": "turn-10.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9130,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-011.json.gz",
+      "raw_sha256": "1a864fdd918bc6401683f93feb0c4aedf55e5e70a6e934dfc25068d5711e7d39",
+      "role": "train_turn_value",
+      "sha256": "4cfff817bd8b4609c7e4fb59baa80b79408808adb18e30b2a11dc08f4ecbaa79",
+      "source_artifact": "turn310-11",
+      "source_file": "turn-11.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8772,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-012.json.gz",
+      "raw_sha256": "86c3f1b69fe940d10bee7f254824063ee21f32e22f5528cc20ada93d671c2717",
+      "role": "train_turn_value",
+      "sha256": "604c4dbc48f9d76d3264d38ac74a1f8f4c2b8e3362a9d8a124f8d574753518de",
+      "source_artifact": "turn310-12",
+      "source_file": "turn-12.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8373,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-013.json.gz",
+      "raw_sha256": "0d8c71cf1d9bca8d96548ed7a3b166d078bfe8b2a580baafe5667587a9fbc933",
+      "role": "train_turn_value",
+      "sha256": "de4c49a8be462a04ab2751f0b344ed01f03feee4260594e10397893a8190c115",
+      "source_artifact": "turn310-13",
+      "source_file": "turn-13.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 7147,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-014.json.gz",
+      "raw_sha256": "32286cb5f6602350d8075c93595b083bcfc60ebf09a616c2c4629fabff7e6aec",
+      "role": "train_turn_value",
+      "sha256": "745636b279c71f630ca745cd379819fb284805bb3e87396364fac49e0700a6a5",
+      "source_artifact": "turn310-14",
+      "source_file": "turn-14.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 5862,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-015.json.gz",
+      "raw_sha256": "3b765d2782aade4233113efbe3fae913ec910f0d83c2c5a1e8f6bed37a384c1d",
+      "role": "train_turn_value",
+      "sha256": "b1bf4fc452e8b2de3466c4835e1b9dfb25f0fa0625273a0f31d90efe44de6863",
+      "source_artifact": "turn310-15",
+      "source_file": "turn-15.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 8403,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-016.json.gz",
+      "raw_sha256": "063b5e0930f551337fe63273495225d5e6de2dee26fcf312862f990922227027",
+      "role": "train_turn_value",
+      "sha256": "d1fd9cb7cee8f6ae3885c46da4ddbea08f779a7cda2cc7b1b3e109ac13f763b9",
+      "source_artifact": "turn310-16",
+      "source_file": "turn-16.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9857,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-017.json.gz",
+      "raw_sha256": "a306d89569ed537e0b41938d2811bba80add548276dbf6dba5352a43ebf2a5f1",
+      "role": "train_turn_value",
+      "sha256": "ff6fba4453402e1d6fd056b3632b9ef2df63ce19572ea2b789e3a34db7335df4",
+      "source_artifact": "turn310-17",
+      "source_file": "turn-17.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9311,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-018.json.gz",
+      "raw_sha256": "f00865c0259b836359ba15e41d0cf4ef19faa65617190f581364af9e8a4a5fb7",
+      "role": "train_turn_value",
+      "sha256": "9b843a2ac98bbecbc31434a260a5e10cd19e6d33ca48fcdb3e4f69c11568edc5",
+      "source_artifact": "turn310-18",
+      "source_file": "turn-18.json",
+      "source_run": 52594235817,
+      "stage": 310
+    },
+    {
+      "bytes": 9119,
+      "encoding": "gzip",
+      "path": "training/turn-value-v1/52594235817/part-019.json.gz",
+      "raw_sha256": "596cd6aa580745f06080f33e715a155f023647d2f95425d47c054cdf6313c725",
+      "role": "train_turn_value",
+      "sha256": "b156276ec3f76128c9686a3868e234f630eb355969a4fec91957ecb52a3ca53b",
+      "source_artifact": "turn310-19",
+      "source_file": "turn-19.json",
+      "source_run": 52594235817,
+      "stage": 310
     }
   ],
   "model_status": {
@@ -6985,6 +7237,40 @@
         "1f142cf9d52dbeb056d1e94ab47000f8c0f6e6e94fcc5261cef423da9f660ab6"
       ],
       "workers": 225
+    }
+  ],
+  "turn_value_runs": [
+    {
+      "files": [
+        "training/turn-value-v1/52594235817/part-000.json.gz",
+        "training/turn-value-v1/52594235817/part-001.json.gz",
+        "training/turn-value-v1/52594235817/part-002.json.gz",
+        "training/turn-value-v1/52594235817/part-003.json.gz",
+        "training/turn-value-v1/52594235817/part-004.json.gz",
+        "training/turn-value-v1/52594235817/part-005.json.gz",
+        "training/turn-value-v1/52594235817/part-006.json.gz",
+        "training/turn-value-v1/52594235817/part-007.json.gz",
+        "training/turn-value-v1/52594235817/part-008.json.gz",
+        "training/turn-value-v1/52594235817/part-009.json.gz",
+        "training/turn-value-v1/52594235817/part-010.json.gz",
+        "training/turn-value-v1/52594235817/part-011.json.gz",
+        "training/turn-value-v1/52594235817/part-012.json.gz",
+        "training/turn-value-v1/52594235817/part-013.json.gz",
+        "training/turn-value-v1/52594235817/part-014.json.gz",
+        "training/turn-value-v1/52594235817/part-015.json.gz",
+        "training/turn-value-v1/52594235817/part-016.json.gz",
+        "training/turn-value-v1/52594235817/part-017.json.gz",
+        "training/turn-value-v1/52594235817/part-018.json.gz",
+        "training/turn-value-v1/52594235817/part-019.json.gz"
+      ],
+      "partition_rule": "seed % 5 == 0 development only",
+      "reference": "f296ee10c23b143586a138e75fb0dcdacc8875b76daab226b3f7dc3c4d2b1707",
+      "report_run": 52595339109,
+      "run": 52594235817,
+      "schema": "multiworld-draw-support-v1",
+      "stage": 310,
+      "states": 365,
+      "world_count": 19176
     }
   ]
 }
