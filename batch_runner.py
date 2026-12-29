@@ -27,11 +27,11 @@ from match_diagnostics import MatchDiagnostics, MatchObserver
 from battle_metrics import ATTACK, DIVING, count_logged_actions, merge_telemetry, new_telemetry, serialize_telemetry
 
 MAX_BATCH_GAMES = 1_000
-from neural195 import Neural195
+from neural195 import Neural195, Neural195Direct
 
 MODE_AGENTS = {'baseline': RuleAgent, 'tactical': TacticalAgent,
                'strategic': StrategicAgentV097, 'planning': PlanningAgentV0914,
-               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot, 'decision_v0921': DecisionPilot, 'decision_fast_projection': DecisionPilotFastProjection, 'decision_before_bench_access': DecisionPilotBeforeBenchAccess, 'decision_before_retreat_fix': DecisionPilotBeforeRetreatFix, **ABLATION_AGENTS, 'neural_195': Neural195}
+               'planning_v0915': TacticalFinishAgent, 'tempo_pilot': TempoPilot, 'decision_v0921': DecisionPilot, 'decision_fast_projection': DecisionPilotFastProjection, 'decision_before_bench_access': DecisionPilotBeforeBenchAccess, 'decision_before_retreat_fix': DecisionPilotBeforeRetreatFix, **ABLATION_AGENTS, 'neural_195': Neural195, 'neural_195_direct': Neural195Direct}
 
 
 COMPARISON_SIDES = ('left', 'right')

@@ -143,3 +143,8 @@ class Neural195(PlanningAgentV0914):
             return default
         best = self._pick195(p,foe,opts,current,"retreat")
         return None if best["retreat"] is None else p.all_in_play()[best["retreat"]]
+
+
+class Neural195Direct(Neural195):
+    """Use the selected network on basic-only lists too. Preserve the full roster."""
+    use_basic_reference = False
