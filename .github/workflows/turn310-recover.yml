@@ -1,0 +1,58 @@
+name: Recover turn-quality report and memory 310
+on:
+  pull_request:
+    branches: [experiment/memory305]
+    paths: ['.github/workflows/turn310-recover.yml','tools/analysis310.py','tools/turn310.py','tools/append310.py']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  recovery:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'experiment/turn310'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: ai-memory-bootstrap
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*310.py'
+      - name: Reuse all original successful simulation shards
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52594235817 -p 'turn310-*' -D original310
+          cp original310/turn310-*/turn-*.json .
+          python -m tools.analysis310
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics310
+          path: metrics310.json
+          if-no-files-found: error
+      - uses: actions/checkout@v4
+        with:
+          ref: memory/experience-v1
+          path: memory-archive
+      - name: Append validated turn data without rerunning simulations
+        run: |
+          python -m tools.append310 memory-archive . 52594235817 "${{ github.run_id }}"
+          git -C memory-archive config user.name "github-actions[bot]"
+          git -C memory-archive config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C memory-archive add -- manifest.json training/turn-value-v1 diagnostics/310
+          git -C memory-archive commit -m "Append validated turn-value study 310 from original simulations"
+          git -C memory-archive push origin HEAD:refs/heads/memory/experience-v1
+          sha="$(git -C memory-archive rev-parse HEAD)"
+          test "$(git -C memory-archive ls-remote --heads origin refs/heads/memory/experience-v1 | cut -f1)" = "$sha"
+          echo "TURN_MEMORY_BRANCH_PUBLISHED $sha"
