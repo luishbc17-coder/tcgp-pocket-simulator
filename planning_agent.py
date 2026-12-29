@@ -857,11 +857,14 @@ class PlanningAgentV0911(PlanningAgentV0910):
         self._basic_only_reference = PlanningAgentV099(line_map)
         self._execution_route = 'planning_v0911'
 
+    # Historical planners keep their fallback. Explicit neural policies may opt out.
+    use_basic_reference = True
+
     def play_turn(self, battle: Battle):
         has_evolution = any(c.kind=='pokemon' and c.stage>0
                             for c in self._own_deck_roster)
         has_pokemon = any(c.kind=='pokemon' for c in self._own_deck_roster)
-        if has_pokemon and not has_evolution:
+        if has_pokemon and not has_evolution and self.use_basic_reference:
             self._execution_route='planning_v099_guardrail_all_basic'
             result=self._basic_only_reference.play_turn(battle)
             self.decision_records=self._basic_only_reference.decision_records
