@@ -1625,6 +1625,8 @@ if current_view == 'Duelo':
                                        file_name='duelo_debug.json',mime='application/json')
                 elif trace:
                     st.info('A lista rival, seu deck, a IA ou a semente mudou. Rode uma nova partida para ver o replay da seleção atual.')
+                from ismcts_trial_ui import render_ismcts_trial
+                render_ismcts_trial(player_payload, opponent_payload, game_cards, int(technical_seed))
                 st.divider()
                 with st.expander('Comparar Piloto de Ritmo com a Estratégica'):
                     st.caption('Só muda quem pilota Meu deck. As listas, o piloto rival, as sementes e a ordem inicial são iguais.')
