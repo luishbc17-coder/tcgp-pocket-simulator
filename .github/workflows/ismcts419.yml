@@ -1,0 +1,168 @@
+name: ISMCTS opt-in release gate 415-419
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ismcts*.py'
+      - 'tools/*280.py'
+      - 'tools/*275.py'
+      - 'tools/*295.py'
+      - 'tools/*300.py'
+      - 'tools/*310.py'
+      - 'tools/*350.py'
+      - 'tools/*355.py'
+      - 'tools/*374.py'
+      - 'tools/*379.py'
+      - 'tools/*399.py'
+      - 'tests/test_ismcts_release419.py'
+      - '.github/workflows/ismcts419.yml'
+      - 'web_app.py'
+permissions:
+  contents: read
+  actions: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  PYTHONPATH: .:tools:audit-ref:audit-ref/tools
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 918ab23599b7ba15783a0807ec2dc205f61cbab9
+          path: audit-ref
+          sparse-checkout: |
+            tools
+            ismcts_trial.py
+            ismcts_trial_ui.py
+            ismcts_rolling_trial.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 5a082359fe399b2974c68e46455ee510c7284a4c
+          path: memory-ref
+          sparse-checkout: |
+            models/candidate215.json
+          sparse-checkout-cone-mode: false
+      - name: Verify exact approved runtime, checkpoint, engine, and clean UI insertion
+        run: |
+          test "$(git -C audit-ref rev-parse HEAD)" = 918ab23599b7ba15783a0807ec2dc205f61cbab9
+          test "$(git -C memory-ref rev-parse HEAD)" = 5a082359fe399b2974c68e46455ee510c7284a4c
+          for f in ismcts_trial.py ismcts_trial_ui.py ismcts_rolling_trial.py tools/boundary280.py tools/trace275.py tools/oracle295.py tools/teach300.py tools/turn310.py tools/teacher350.py tools/ismcts355.py tools/pairedismcts374.py tools/guarded379.py tools/rolling399.py; do
+            test "$(git rev-parse HEAD:$f)" = "$(git -C audit-ref rev-parse HEAD:$f)"
+          done
+          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py candidate195.json; do
+            test "$(git rev-parse HEAD:$f)" = "$(git -C audit-ref rev-parse HEAD:$f)"
+          done
+          echo '096a16eec4e606988e59682a71d703f0dc5b5f2294a1f351d0b3a5c5c31cf74c  candidate195.json' | sha256sum -c -
+          git fetch --no-tags --depth=1 origin d74945551154d2b45a008dce38108ec22fa71871
+          python - <<'PY'
+          from pathlib import Path
+          import subprocess
+          old=subprocess.check_output(['git','show','d74945551154d2b45a008dce38108ec22fa71871:web_app.py'])
+          new=Path('web_app.py').read_bytes()
+          insertion=b"                from ismcts_trial_ui import render_ismcts_trial\n                render_ismcts_trial(player_payload, opponent_payload, game_cards, int(technical_seed))\n"
+          assert new.count(insertion)==1 and new.replace(insertion,b"")==old, "Unexpected change to production interface"
+          PY
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          # Test imports on the clean release, without the audit-only module path.
+          PYTHONPATH=.:tools python -m unittest discover -s tests -p 'test_ismcts_release419.py'
+          python -m py_compile web_app.py ismcts_trial_ui.py ismcts_trial.py ismcts_rolling_trial.py
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52693425387 -n metrics409 -D approved409
+          python -c 'import json; d=json.load(open("approved409/metrics409.json")); assert d["verdict"]=="ROLLING_OPT_IN_PARITY_PASSED" and d["exact_parity"]==64 and not d["promoted"]'
+          gh run download 52454327448 -n inputs-260 -D data/prior
+          gh run download 52676668163 -n metrics404 -D data/reference404
+          python -c 'import json; d=json.load(open("data/reference404/metrics404.json")); assert d["verdict"]=="READY_FOR_ROLLING_OPT_IN_TRIAL" and not d["harm"]'
+          rm data/reference404/metrics404.json
+          for w in $(seq 0 39); do case "$w" in 0|1|10|11|20|21|30|31) ;; *) rm "data/reference404/rolling404-$w.json";; esac; done
+          mkdir -p data/memory/models
+          cp memory-ref/models/candidate215.json data/memory/models/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-inputs419
+          path: data/
+  parity:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0,1,2,3,4,5,6,7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 918ab23599b7ba15783a0807ec2dc205f61cbab9
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-inputs419
+      - name: Replay archived decisions using release runtime and main engine
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import ismcts_rolling_trial,tools.rolling399,battle_engine,tools.experiment409
+          root=Path.cwd()
+          for module in (ismcts_rolling_trial,tools.rolling399,battle_engine):
+              assert Path(module.__file__).resolve().is_relative_to(root) and not Path(module.__file__).resolve().is_relative_to(root/'audit-ref'),module.__file__
+          assert Path(tools.experiment409.__file__).resolve().is_relative_to(root/'audit-ref')
+          PY
+          python -m tools.experiment409 prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-parity419-${{ matrix.worker }}
+          path: trial409-*.json
+          if-no-files-found: error
+  report:
+    needs: parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 918ab23599b7ba15783a0807ec2dc205f61cbab9
+          path: audit-ref
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-parity419-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: |
+          python -m tools.analysis409
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('metrics409.json').read_text())
+          assert r['verdict']=='ROLLING_OPT_IN_PARITY_PASSED' and r['exact_parity']==64
+          r.update(verdict='PRODUCTION_OPT_IN_RELEASE_READY',main_ui_test_passed=True,default_changed=False,promoted=False)
+          Path('metrics419.json').write_text(json.dumps(r,allow_nan=False))
+          print("RESULT419",json.dumps(r))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics419
+          path: |
+            metrics419.json
+            trial409-*.json
+          if-no-files-found: error
