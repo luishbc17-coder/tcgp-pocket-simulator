@@ -85,3 +85,19 @@ that rule on 160 fresh paired games, evaluates same-state shadow quality
 without modifying the actual trajectory, and requires +0.15pp incremental
 and +0.5pp vs ordinary with positive intervals and both panels nonnegative.
 Total compute includes both search arms; no claim of equal hybrid budget.
+
+429 prospective shadow passed: 160 fresh paired games, 2,455,944 simulations,
+1,999 roots (1,839 later). 40 later switches, 11 changed root action, 13
+>=10pp improvements vs original planned continuation and zero >=10pp
+worsenings. Incremental +0.154pp (CI +0.091 to +0.217); +0.633pp vs
+ordinary (CI +0.391 to +0.876); +1.487pp vs carrying the prior plan.
+Both panels positive, coverage gate passed, no detected harm. Shadow only.
+430–434 implements the exact frozen selector in the actual trajectory:
+ordinary continuation disables the learned suffix until the next eligible
+root. Compare live hybrid with frozen 16-root and published 4-root
+controllers on 160 new paired seeds. Additional ordinary selection worlds
+provide a 312-rollout/action equal-total-budget control at each hybrid
+checkpoint. Require original shadow gain thresholds and coverage plus
+nonnegative full-budget point estimate with lower 95% bound >-0.5pp (not
+superiority if crosses zero), no detected harm; no production promotion.
+80 jobs of 2 games, max 40 concurrent, to reduce straggler risk.
