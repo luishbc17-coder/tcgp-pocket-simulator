@@ -18,7 +18,9 @@ class ReleaseUI(unittest.TestCase):
         result=dict(seed=20261116,result=dict(outcome="left",points=3,energy=2,turn=12),
             decisions=[],simulations=1,elapsed_seconds=0.05,policy="rolling399",experimental=True,max_roots=4)
         with patch("ismcts_rolling_trial.rolling_trial_match",return_value=result) as run:
-            app=AppTest.from_file("web_app.py",default_timeout=90).run()
+            app_path=Path(__file__).resolve().parents[1]/"web_app.py"
+            self.assertTrue(app_path.is_file(),app_path)
+            app=AppTest.from_file(str(app_path),default_timeout=90).run()
             self.assertFalse(app.exception,app.exception)
             deck=get_preset("glaceon_ex_vaporeon")
             app.session_state["counts"]=dict(deck["cards"])
