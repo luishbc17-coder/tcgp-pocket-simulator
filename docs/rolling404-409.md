@@ -30,3 +30,23 @@ No changes to production policy or game engine.
 Next: expand eligible root coverage, specifically later attack and retreat,
 before considering a complete-turn decision policy. Measure paired decision
 quality and regressions at the same state, alongside game outcomes and cost.
+
+Integration result (run 52693425387): 64/64 exact parity, 60 multi-root
+games, 216 roots, 67 suffix changes, 99,184 runtime simulations vs 140,656
+in the original audited path, average 55.58 s, max 250.20 s. Beta passed;
+UI manual activation/mode switching passed in CI. No browser verification
+or production deployment. First attempt failed only because a serialized
+panel list was compared directly with a Python tuple; strict ordered
+identity comparison fixed and regression-tested.
+
+410–414: expand frozen search scheduling to the first eligible hook for
+each of three categories in every own turn (general, retreat, attack),
+up to 16 roots total. Measure coverage of eligible hooks/turns, reasons
+for unsearched hooks, and cost. Pair 128 starting configurations against
+the validated four-root version. At candidate states independently compare
+the frozen plan, carried continuation, and equal-rollout ordinary
+continuation using 64 common confirmation worlds. Gate on later-state
+quality, coverage, tactical sample size and detectable harms; require
+replication before opt-in. Different trajectories imply different
+coverage denominators and unequal full-match budgets. No claim of all
+actions or perfect play.
