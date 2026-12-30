@@ -70,3 +70,18 @@ four-turn mode selected, one live match completed in 23.0s, 841 simulations,
 schedule. Require positive game-clustered paired action estimates, both
 coverage rates >=90% in each panel and total, no detected harm. No change
 to the published four-root policy or evaluator.
+
+424 replication: 160 paired games, 2,386,720 simulations, 1,943 roots, 663
+suffix visits. Eligible hooks 94.97%, turns 95.14%; four-root 47.62%, 59.19%.
+Later +0.307pp vs matched control (CI +0.070 to +0.543), +1.473pp vs carry;
+111 vs 104 wins, paired score CI crosses zero. Runtime 893,920 vs 229,312.
+No-go: frozen minimum +0.5pp not met; no detected harm, coverage passed.
+424 archived traces now development data: a fixed one-sided 95% paired
+selection-world screening rule favoring ordinary continuation over the
+chosen planned continuation would switch at 46 later roots; independent
+confirmation shows retrospective +0.237pp vs frozen plan, +0.544pp vs
+ordinary. Not a live policy or independent replication. 425–429 freezes
+that rule on 160 fresh paired games, evaluates same-state shadow quality
+without modifying the actual trajectory, and requires +0.15pp incremental
+and +0.5pp vs ordinary with positive intervals and both panels nonnegative.
+Total compute includes both search arms; no claim of equal hybrid budget.
