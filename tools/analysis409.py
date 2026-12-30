@@ -18,6 +18,18 @@ def source_worker(w):
 def jobs(w):
     return old_jobs(source_worker(w))
 
+def validate_source(source,panel,learn,w):
+    """Compare ordered identities after normalizing the serialized container."""
+    expected_panels=[list(p) for p in panel]
+    if (source["reference"]!=NEURAL195_SHA or source["main_sha"]!=MAIN_SHA or
+        source["rule_sha"]!=FROZEN_HASH or source["panels"]!=expected_panels or source["train"]!=list(learn)):
+        raise ValueError("Benchmark provenance")
+    schedule=[list(t) for t in jobs(w)]
+    if ([r["schedule"] for r in source["rows"]]!=schedule or
+        [r["seed"] for r in source["rows"]]!=[t[4] for t in schedule]):
+        raise ValueError("Benchmark schedule")
+    return {r["seed"]:r for r in source["rows"]}
+
 def report():
     assert_frozen();rows=[];panel=train=None
     for w in range(WORKERS):

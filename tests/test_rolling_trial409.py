@@ -5,7 +5,7 @@ from test_teacher350 import TestEngine,Rival
 from test_tactics330 import Prior,snapshot
 from test_rolling399 import ThreeTurns
 from tools.rolling404 import compare
-from tools.analysis409 import jobs,WORKERS,N
+from tools.analysis409 import jobs,WORKERS,N,validate_source,MAIN_SHA,NEURAL195_SHA,FROZEN_HASH
 from ismcts_rolling_trial import run_rolling_trial,assert_rolling_parity,MAX_ROLLING_ROLLOUTS
 from ismcts_trial_ui import decision_rows
 class Trial409Test(unittest.TestCase):
@@ -20,6 +20,17 @@ class Trial409Test(unittest.TestCase):
             self.assertIn("escolhida",decision_rows(d)[d["root"]]["Papel"])
         r["decisions"][-1]["suffix_changes"]+=1
         with self.assertRaisesRegex(ValueError,"parity"):assert_rolling_parity(r,ref)
+    def test_archived_provenance_roundtrip(self):
+        panel=(["a","b"],["c","d"]);learn=["training"]
+        rows=[dict(schedule=list(t),seed=t[4]) for t in jobs(0)]
+        source=json.loads(json.dumps(dict(reference=NEURAL195_SHA,main_sha=MAIN_SHA,
+            rule_sha=FROZEN_HASH,panels=panel,train=learn,rows=rows)))
+        self.assertEqual(set(validate_source(source,panel,learn,0)),{r["seed"] for r in rows})
+        with self.assertRaisesRegex(ValueError,"provenance"):
+            validate_source(source,(["b","a"],["c","d"]),learn,0)
+        source["rows"][0]["seed"]+=1
+        with self.assertRaisesRegex(ValueError,"schedule"):
+            validate_source(source,panel,learn,0)
     def test_schedule(self):
         t=[row for w in range(WORKERS) for row in jobs(w)]
         self.assertEqual(len({row[4] for row in t}),N)

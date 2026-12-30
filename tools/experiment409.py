@@ -1,7 +1,7 @@
 """Verify the opt-in rolling adapter against archived frozen benchmark traces."""
 import hashlib,json,sys
 from pathlib import Path
-from tools.analysis409 import jobs,MAIN_SHA,NEURAL195_SHA,FROZEN_HASH,assert_frozen,panels,source_worker
+from tools.analysis409 import jobs,MAIN_SHA,NEURAL195_SHA,FROZEN_HASH,assert_frozen,panels,source_worker,validate_source
 from tools.analysis315 import REFERENCE
 from ismcts_rolling_trial import rolling_trial_match,assert_rolling_parity
 
@@ -34,10 +34,7 @@ def run(path,task,smoke=False):
         return compiled[key]
     rows=[];worker=int(task)
     source=json.loads(Path(f"reference404/rolling404-{source_worker(worker)}.json").read_text())
-    if (source["reference"]!=NEURAL195_SHA or source["main_sha"]!=MAIN_SHA or
-        source["rule_sha"]!=FROZEN_HASH or source["panels"]!=panel or source["train"]!=learn):
-        raise ValueError("Benchmark provenance")
-    refs={r["seed"]:r for r in source["rows"]}
+    refs=validate_source(source,panel,learn,worker)
     for cohort,opp,i,j,seed,offset in jobs(worker):
         a,ea=get(panel[cohort][i]);b,eb=get(panel[cohort][j])
         ref=refs[seed]
