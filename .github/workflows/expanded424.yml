@@ -1,0 +1,120 @@
+name: Frozen expanded ISMCTS replication 420-424
+on:
+  pull_request:
+    branches: [experiment/expanded414]
+    paths: ['tools/*424.py','tests/*424.py','.github/workflows/expanded424.yml','ismcts_trial*.py','web_app.py','candidate195.json']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*424.py'
+          python -m py_compile web_app.py ismcts_trial.py ismcts_trial_ui.py
+          echo '096a16eec4e606988e59682a71d703f0dc5b5f2294a1f351d0b3a5c5c31cf74c  candidate195.json' | sha256sum -c -
+          echo '881048e1c3f0f3a8ce8ef0794236baa6f7d2b0423cbd573057f14bb85a125f74  tools/rolling404.py' | sha256sum -c -
+          echo '8f6331e3d8329a9178389feb355aa8b3de86a0744f06b291f79d1f66ceb30a1e  tools/expanded414.py' | sha256sum -c -
+          echo '86a335cacf0f4c11bae867a8d8bd856318e50db493b266657c68360bb90655ec  tools/analysis414.py' | sha256sum -c -
+          echo 'ea37363da76add6a04a3cc3d97a807c2845668fd6141a81ce1e79319955d2f8b  tools/rolling399.py' | sha256sum -c -
+          echo '0dbf5e627c1212ac60d46c9a4e051a50f1d6bc70035e1f04205747170cc44747  tools/guarded379.py' | sha256sum -c -
+          echo '9cb43699b42b472ef9d7fc72512d22a3ab6faa8683496607682db94bbe339f1c  tools/pairedismcts374.py' | sha256sum -c -
+          echo 'e4629899da81a0f91c9573d3b4671cb5b08a7e7af0c0f61de2d5d41c7dd367ac  tools/analysis379.py' | sha256sum -c -
+          echo '8614a608e6c9c7e0fd10abc8aabf764edf338d5c4d5c01ded3fab665bb586671  tools/teacher350.py' | sha256sum -c -
+          echo '42cc1dc8f1519630b78b7899c92aca40399118f3f4d9bbb510dff887bc5740b8  tools/ismcts355.py' | sha256sum -c -
+      - uses: actions/checkout@v4
+        with:
+          ref: 5a082359fe399b2974c68e46455ee510c7284a4c
+          path: memory
+          sparse-checkout: |
+            models/candidate215.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: d74945551154d2b45a008dce38108ec22fa71871
+          path: production-ref
+          sparse-checkout: |
+            candidate195.json
+          sparse-checkout-cone-mode: false
+      - name: Verify pinned production policy and engine source identity
+        run: |
+          test "$(git -C production-ref rev-parse HEAD)" = d74945551154d2b45a008dce38108ec22fa71871
+          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py; do
+            test "$(git rev-parse HEAD:$f)" = "$(git -C production-ref rev-parse HEAD:$f)"
+          done
+          echo '096a16eec4e606988e59682a71d703f0dc5b5f2294a1f351d0b3a5c5c31cf74c  production-ref/candidate195.json' | sha256sum -c -
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C memory rev-parse HEAD)" = 5a082359fe399b2974c68e46455ee510c7284a4c
+          gh run download 52696539110 -n metrics414 -D exploration414
+          python -c 'import json; d=json.load(open("exploration414/metrics414.json")); assert d["verdict"]=="REPLICATE_EXPANDED_COVERAGE" and d["games"]==128 and not d["harm"]' 
+          gh run download 52454327448 -n inputs-260 -D data/prior
+          mkdir -p data/memory/models
+          cp memory/models/candidate215.json data/memory/models/
+          cp production-ref/candidate195.json data/
+      - name: Audited engine preflight
+        run: |
+          cp data/candidate195.json candidate195.json
+          python -m tools.experiment424 data/prior/cards.json 0 --smoke
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs424
+          path: data/
+  evaluate:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs424
+      - run: python -m tools.experiment424 prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: expanded424-${{ matrix.worker }}
+          path: expanded424-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: expanded424-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.analysis424
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics424
+          path: |
+            metrics424.json
+            expanded424-*.json
+          if-no-files-found: error

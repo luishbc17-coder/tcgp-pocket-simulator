@@ -50,3 +50,23 @@ quality, coverage, tactical sample size and detectable harms; require
 replication before opt-in. Different trajectories imply different
 coverage denominators and unequal full-match budgets. No claim of all
 actions or perfect play.
+
+414 exploration passed: run 52696539110, 128 paired games, 1,843,440
+simulations, 1,472 roots, 94.83% eligible hooks evaluated (50.71% four-root),
+95.55% eligible turns searched (63.28% four-root). Later roots +0.862pp
+vs matched ordinary continuation (CI +0.357 to +1.366), +1.768pp vs carried
+plan (CI +1.176 to +2.360); after fourth root +0.740pp matched; same
+actual outcome +0.833pp. 88 vs 81 wins/128, paired score CI crosses zero.
+Retreat/attack isolated matched effects inconclusive. 21/128 games hit cap.
+684,224 runtime rollouts vs 196,016 (~3.49x). This is not full action coverage.
+
+The separate production opt-in release (PR #145) was merged to main at
+0df3d484a322f59badb228d5ffe78eb854a5fa1b after all four checks passed (run
+52714050733, 64/64). Actual Streamlit verification 2026-12-30: panel visible,
+four-turn mode selected, one live match completed in 23.0s, 841 simulations,
+2 roots, player deck won. No main/default or expanded policy promotion.
+
+420–424 replicates frozen 414 on 160 paired new seeds and complementary
+schedule. Require positive game-clustered paired action estimates, both
+coverage rates >=90% in each panel and total, no detected harm. No change
+to the published four-root policy or evaluator.
