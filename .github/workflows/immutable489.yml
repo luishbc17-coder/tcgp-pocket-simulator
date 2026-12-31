@@ -1,0 +1,85 @@
+name: ISMCTS immutable metadata copy audit 485-489
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/immutable489.py','tests/test_immutable489.py','.github/workflows/immutable489.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools:tests:audit-ref:audit-ref/tools:audit-ref/tests
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  PYTHONHASHSEED: '0'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
+          printf '%s\n' .github/workflows/immutable489.yml tests/test_immutable489.py tools/immutable489.py | sort > expected.txt
+          cmp changed.txt expected.txt
+          python -m unittest discover -s tests -p test_immutable489.py
+  measure:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        case: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+      - run: |
+          for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
+            install -D -m 0644 "checkpoint-inputs/$file" "$file"
+            cmp "checkpoint-inputs/$file" "$file"
+          done
+          python -m tools.immutable489 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: immutable489-${{ matrix.case }}
+          path: immutable489-*.json
+          if-no-files-found: error
+  report:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: immutable489-*
+          merge-multiple: true
+      - run: python -m tools.immutable489 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics489
+          path: |
+            metrics489.json
+            immutable489-*.json
+          if-no-files-found: error
