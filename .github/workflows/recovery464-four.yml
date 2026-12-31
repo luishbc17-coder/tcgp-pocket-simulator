@@ -1,0 +1,81 @@
+name: Released four-root independent recovery 460-464
+on:
+  pull_request:
+    branches: [experiment/replicate459]
+    paths: ['tools/*464.py','tests/*464.py','.github/workflows/recovery464-four.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  PYTHONUNBUFFERED: '1'
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*464.py'
+          echo '104d4e7ce609d3f578d0170c57f87cec03ff16e0619fc2de8e27eb0c84840a21  tools/analysis459.py' | sha256sum -c -
+          echo '8f09924cb8cb283499dd5d396d249641643ae341ed91f715664e1eb577bf3f3d  tools/replicate459.py' | sha256sum -c -
+          echo 'f50463adfa02d54bbac4f4b952de6aaafff647071782d42f78f1d6bcc2f98e63  tools/live454.py' | sha256sum -c -
+          python -c 'from tools.analysis434 import assert_frozen; assert_frozen()'
+  recover:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [2,3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52905169813 -n inputs459 -D .
+      - run: python -m tools.recovery464 prior/cards.json ${{ matrix.case }} four
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovery464-four-${{ matrix.case }}
+          path: recovery464-four-*.json
+          if-no-files-found: error
+  report:
+    needs: recover
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in 0 1 4 5 6 7; do
+            gh run download 52905169813 -n replicate459-$i -D old
+          done
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: recovery464-four-*
+          merge-multiple: true
+          path: new
+      - run: python -m tools.analysis464 four
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics464-four
+          path: |
+            metrics464-four.json
+            new/
+          if-no-files-found: error
