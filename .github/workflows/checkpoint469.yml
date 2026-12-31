@@ -1,0 +1,109 @@
+name: Optional four-root checkpoint clean-main integration 465-469
+on:
+  pull_request:
+    branches: [main]
+    paths: ['checkpoint_trial_backend.py','tools/*469.py','tests/*469.py','.github/workflows/checkpoint469.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools:audit-ref:audit-ref/tools:audit-ref/tests
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py candidate195.json ismcts_trial.py ismcts_rolling_trial.py ismcts_trial_ui.py tools/rolling399.py tools/ismcts355.py tools/teacher350.py tools/turn310.py tools/pairedismcts374.py tools/guarded379.py; do
+            test "$(git rev-parse HEAD:$f)" = "$(git -C audit-ref rev-parse HEAD:$f)"
+          done
+          python -m unittest discover -s tests -p 'test_checkpoint469.py'
+          python -m py_compile checkpoint_trial_backend.py tools/checkpoint469.py
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52921356740 -n metrics464-four -D approved
+          python -c 'import json; d=json.load(open("approved/metrics464-four.json")); assert d["verdict"]=="READY_FOR_FOUR_ROOT_INTEGRATION" and d["overall"]["rollouts"]==12600 and d["overall"]["cases"]==8'
+          gh run download 52905169813 -n inputs459 -D data
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs469
+          path: data/
+  parity:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [0,1,2,3,4,5,6,7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs469
+          path: checkpoint-inputs
+      - run: |
+          for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
+            install -D -m 0644 "checkpoint-inputs/$file" "$file"
+            cmp "checkpoint-inputs/$file" "$file"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          import checkpoint_trial_backend, tools.checkpoint469, ismcts_rolling_trial, battle_engine, tools.experiment434
+          root=Path.cwd()
+          for m in (checkpoint_trial_backend,tools.checkpoint469,ismcts_rolling_trial,battle_engine):
+              assert not Path(m.__file__).resolve().is_relative_to(root/'audit-ref'),m.__file__
+          assert Path(tools.experiment434.__file__).resolve().is_relative_to(root/'audit-ref')
+          PY
+          python -m tools.integration469 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: integration469-${{ matrix.case }}
+          path: integration469-*.json
+          if-no-files-found: error
+  report:
+    needs: parity
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: integration469-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.integration469 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics469
+          path: |
+            metrics469.json
+            integration469-*.json
+          if-no-files-found: error
