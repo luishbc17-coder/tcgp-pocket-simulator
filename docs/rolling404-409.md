@@ -177,3 +177,26 @@ require >=1.15x net pooled speed and no slower aggregate stratum, with
 nonzero planned and later-turn coverage. Eight parallel workers; do
 not enable faster production mode until its integration passes. Hybrid
 quality gate remains NO_GO despite speed improvements.
+
+459 run 52905169813: six of eight cases completed, two Planning
+cases (indices 2 and 3) cancelled at the 120-minute job limit.
+Both terminated at approximately 07:00 UTC after simulation started
+at 05:00 UTC, without an emitted parity error or partial artifact.
+Six archived cases: hybrid 94,536 paired branches, 1.657x/39.65% less
+time; four-root 9,240 paired branches, 1.387x/27.90% less time.
+These are incomplete results and do not clear either final gate.
+
+460–464 recovers only the two missing seeds, preserving the six
+archived results. Separate four-root and hybrid workflows with their
+own reports and the unchanged 459 gate for each mode. Emit start/end
+of each root and full/restored phase to the job log, including elapsed
+time. The four-root workflow is independent of the much more expensive
+hybrid and can qualify for integration first. Hybrid timeout increased
+to 240 minutes solely for these stragglers; no guarantee of completion.
+No threshold change or production enablement.
+
+464 initial workflows 52921031858 and 52921031870 failed before
+simulation because gh run download refuses to overwrite existing
+candidate195.json in the checkout. Extract the same inputs459 artifact
+to a fresh temporary directory and install only its four verified input
+files, then compare bytes. No evaluation or methodology changes.
