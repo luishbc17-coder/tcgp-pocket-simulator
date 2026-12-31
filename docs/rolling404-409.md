@@ -140,3 +140,22 @@ six worlds; require exact final state/RNG and result/horizon equality,
 reference run_game parity, no missing trials, and >15% aggregate speedup
 including capture cost. No production changes; planned suffix and carry
 parity are subsequent requirements if this prototype passes.
+
+449 completed (run 52899081848): 720/720 exact full-result and state
+pairs, 240 after prior interventions and 492 within-turn replays.
+Measured 32.607s from game start versus 22.349s restored including capture:
+1.459x speed, 31.46% less time. Early 1.017x, middle 1.602x, late 4.345x
+(excluding capture by segment); all ten cases speed up net. The ordinary
+prototype clears its gate, not a claim of end-to-end hybrid acceleration.
+
+450–454 runs four diagnostic cases with the full 16-root live Hybrid,
+unchanged worlds and controller budget, both full and restored. Every
+branch compares ordered outcome/horizon, visited paths, hit/change
+counts, target/root and terminal ordinal via digest; every root tree,
+actual choice and hook, prefix and final state also compare exactly.
+Capture only at real own-turn boundaries; skipped prior records must
+match the saved prefix and the existing exact checkpoint verification
+is preserved. Require carry, frozen and training branch coverage,
+within-turn prefix and later-turn coverage, hits, and 1.15x net speed.
+No production change or independent quality claim; archived diagnostic
+inputs, four separate workers, no manual trigger needed.

@@ -1,0 +1,87 @@
+name: Live hybrid checkpoint parity and speed 450-454
+on:
+  pull_request:
+    branches: [experiment/checkpoint449]
+    paths: ['tools/*454.py','tests/*454.py','.github/workflows/live454.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*454.py'
+          echo '33e3ef7f7aee969cd9716e37eebb68fd42c13aa827b97c25d29d1a02ebeec7be  tools/checkpoint449.py' | sha256sum -c -
+          echo '55645653fbd0f070f85d42b7f6f54e2e79a73d834526dce92554845283587d62  tools/hybrid434.py' | sha256sum -c -
+          echo 'ea37363da76add6a04a3cc3d97a807c2845668fd6141a81ce1e79319955d2f8b  tools/rolling399.py' | sha256sum -c -
+          echo '881048e1c3f0f3a8ce8ef0794236baa6f7d2b0423cbd573057f14bb85a125f74  tools/rolling404.py' | sha256sum -c -
+          echo '8f6331e3d8329a9178389feb355aa8b3de86a0744f06b291f79d1f66ceb30a1e  tools/expanded414.py' | sha256sum -c -
+          echo '9cb43699b42b472ef9d7fc72512d22a3ab6faa8683496607682db94bbe339f1c  tools/pairedismcts374.py' | sha256sum -c -
+          echo '42cc1dc8f1519630b78b7899c92aca40399118f3f4d9bbb510dff887bc5740b8  tools/ismcts355.py' | sha256sum -c -
+          python -c 'from tools.analysis434 import assert_frozen; assert_frozen()'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52899081848 -n inputs449 -D data
+          gh run download 52899081848 -n metrics449 -D checkpoint449
+          python -c 'import json; d=json.load(open("checkpoint449/metrics449.json")); assert d["verdict"]=="READY_FOR_PLANNED_SUFFIX_AND_LIVE_PARITY" and d["overall"]["pairs"]==d["overall"]["exact"]==720'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs454
+          path: data/
+  live:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [0,2,3,7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs454
+      - run: python -m tools.experiment454 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live454-${{ matrix.case }}
+          path: live454-*.json
+          if-no-files-found: error
+  report:
+    needs: live
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: live454-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.analysis454
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics454
+          path: |
+            metrics454.json
+            live454-*.json
+          if-no-files-found: error
