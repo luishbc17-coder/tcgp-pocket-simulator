@@ -126,3 +126,17 @@ profiles ten cost-stratified archived matchups including cancelled-worker
 cases; ordinary reference trajectory legal checkpoints, repeated seeded
 rollouts, separate prefix/world/suffix timing and cProfile hot functions.
 No model fitting, no policy modifications; prioritize structural parity.
+
+444 completed (run 52897772912): 360 ordinary rollouts from ten diagnostic
+matchups, 46.12% elapsed in replay prefix + setup, 0.10% world resampling,
+53.77% continuation. By root turn: <=4 prefix 11.59%, 5–10 62.14%, >10
+89.93%; late replay is the primary structural target. cProfile also
+shows frequent planning sequence exploration, copying and energy checks.
+445–449 implements an isolated turn-start checkpoint prototype: deep-copy
+battle and both agents together, rebind audited instrumented classes,
+replay only the current turn up to the exact existing target/RNG check.
+Test reference and deliberately intervened trajectories, both alternatives,
+six worlds; require exact final state/RNG and result/horizon equality,
+reference run_game parity, no missing trials, and >15% aggregate speedup
+including capture cost. No production changes; planned suffix and carry
+parity are subsequent requirements if this prototype passes.
