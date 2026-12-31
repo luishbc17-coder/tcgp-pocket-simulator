@@ -159,3 +159,21 @@ is preserved. Require carry, frozen and training branch coverage,
 within-turn prefix and later-turn coverage, hits, and 1.15x net speed.
 No production change or independent quality claim; archived diagnostic
 inputs, four separate workers, no manual trigger needed.
+
+454 completed (run 52900542847): all four diagnostic full live hybrid
+games exact, 83,448 paired branches, 57 roots, 20,323 frozen hits and
+6,454 simulated suffix changes reproduced. Full 2871.413s vs restored
+1672.296s including capture, 1.717x / 41.76% saved. All cases faster.
+No quality or production promotion.
+
+455–459 repeats exact branch, tree, decision and terminal parity on
+eight new fixed seeds 777000000–777000007, independently balanced
+across both held-out deck panels, two opponents and first-player/seat
+assignments. Within each panel eight distinct deck indices, no fitting.
+Also check the currently deployed opt-in four-root mode independently:
+its released adapter must match the full instrumented baseline, which
+must match the restored trajectory and branch trace. Separate verdicts
+require >=1.15x net pooled speed and no slower aggregate stratum, with
+nonzero planned and later-turn coverage. Eight parallel workers; do
+not enable faster production mode until its integration passes. Hybrid
+quality gate remains NO_GO despite speed improvements.
