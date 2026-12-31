@@ -42,7 +42,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_opening_finish.py' -v
   full_suite:
     # Include the mobility integration branch in full regression checks.
-    if: github.event_name != 'pull_request' || github.head_ref == 'experiment/stages-49-53-tactical-risk' || github.head_ref == 'feat/board-reading-bench-access' || github.head_ref == 'fix/ci-historical-integrity-and-ui-timeout'
+    if: github.event_name != 'pull_request' || github.head_ref == 'experiment/stages-49-53-tactical-risk' || github.head_ref == 'feat/board-reading-bench-access' || github.head_ref == 'fix/ci-historical-integrity-and-ui-timeout' || github.head_ref == 'experiment/structural504'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
