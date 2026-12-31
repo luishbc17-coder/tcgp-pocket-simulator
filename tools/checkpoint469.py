@@ -27,7 +27,7 @@ def initial(args,ctl):
     b=observed_battle(battle,ctl)(*ds,*zs,seed=seed,force_first=first,collect_trace=False,**kwargs)
     return b,agents
 
-def resume(args,ctl,start,outer_prefix):
+def resume(args,ctl,start,outer_prefix,*, copier=deepcopy):
     if ctl.pos or ctl.ordinal or ctl.root_turn is not None or not ctl.script:
         raise ValueError('Fresh branch required')
     target=ctl.script[-1]['event'];ordinal=start['ordinal']
@@ -37,7 +37,7 @@ def resume(args,ctl,start,outer_prefix):
     if skipped!=start['prefix'] or ctl.script[:-1]!=outer_prefix:
         raise ValueError('Checkpoint prefix mismatch')
     ctl.script=[r for r in ctl.script if r['event']['ordinal']>ordinal];ctl.ordinal=ordinal
-    b,agents=deepcopy(start['graph'])
+    b,agents=copier(start['graph'])
     b.__class__=observed_battle(args[7],ctl)
     agents[ctl.seat].__class__=search_probe(args[0],ctl,args[4])
     if args[-1](b)!=start['state'] or b.turn!=start['turn'] or b.current!=ctl.seat:
@@ -53,14 +53,18 @@ def resume(args,ctl,start,outer_prefix):
     return dict(terminal(b,ctl.seat),own=own,reply=reply if reply is not None else own)
 
 class CheckpointRolling(Rolling):
-    def __init__(self,args,cap,audit):
+    def __init__(self,args,cap,audit,*,copier=deepcopy,branch_observer=None):
         super().__init__(args,cap,audit)
         self.turn_start=None
+        self.copier=copier
+        self.branch_observer=branch_observer
     def replay(self,args,ctl):
         if args is not self.args or ctl.seat!=self.seat or ctl.rng_seed!=self.rng_seed or not isinstance(ctl,TreeController):
             raise ValueError('Branch identity mismatch')
         if self.turn_start is None:raise ValueError('Missing turn checkpoint')
-        return resume(args,ctl,self.turn_start,self.prefix)
+        out=resume(args,ctl,self.turn_start,self.prefix,copier=self.copier)
+        if self.branch_observer is not None:self.branch_observer(out,ctl.visited)
+        return out
     def evaluate(self,rec):
         prior=self.delegate
         ev=rec["event"];legal=ev["legal"];n=len(legal);ref=legal.index(ev["selected"])
@@ -106,15 +110,15 @@ class CheckpointRolling(Rolling):
         return legal[root]
 
 
-def run_checkpoint_rolling(args,cap=CAP,audit=False):
+def run_checkpoint_rolling(args,cap=CAP,audit=False,*,copier=deepcopy,branch_observer=None):
     if type(cap) is not int or not 1<=cap<=CAP:raise ValueError('Root cap')
-    start=perf_counter();ctl=CheckpointRolling(args,cap,audit)
+    start=perf_counter();ctl=CheckpointRolling(args,cap,audit,copier=copier,branch_observer=branch_observer)
     b,agents=initial(args,ctl)
     while not b.finished:
         current=b.current
         if current==ctl.seat and len(ctl.anchors)<cap:
             if any(not e['done'] for e in ctl.active.values()):raise ValueError('Pending action')
-            ctl.turn_start=dict(graph=deepcopy((b,agents)),ordinal=ctl.ordinal,state=args[-1](b),
+            ctl.turn_start=dict(graph=copier((b,agents)),ordinal=ctl.ordinal,state=args[-1](b),
                                 turn=b.turn,prefix=list(ctl.prefix))
         agents[current].play_turn(b)
         ctl.turn_start=None
