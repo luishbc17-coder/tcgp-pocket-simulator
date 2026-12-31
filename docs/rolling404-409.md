@@ -108,3 +108,21 @@ Recover exactly four scheduled games individually, 180-minute limit, same
 frozen harness and policy, no seed substitution. Reuse the 78 artifacts
 byte-for-byte; run unchanged analysis434.report() with all 160 rows.
 After the complete report, prioritize profiling and structural speedups.
+
+Recovered 434 report (run 52888822382): 160 paired games, 4,300,608
+rollouts; 117 hybrid, 116 expanded, 102 four-root wins. Later +0.194pp vs
+frozen planned continuation (CI +0.115 to +0.274), +0.429pp vs original
+ordinary (below +0.5 threshold), +0.349pp vs equal total-budget ordinary
+(CI +0.177 to +0.520). 48 later switches, 16 >=10pp improvements and zero
+>=10pp regressions vs original plan; no detected harm. Overall 90.93%
+eligible hooks covered, one panel 89.93% (below 90% gate). NO_GO, no promotion.
+Performance audit: 47.46 aggregate elapsed runner-hours (not CPU hours),
+17.80min mean, 16.60min median, 36.82min p95, 61.43min max; 25.17 audited
+rollouts/sec aggregate. Actual hybrid rollout budget 1,706,488; frozen
+915,928; four 247,456. Exact identical ordinary confirmation duplicates
+261,824/4,300,608 rollouts (6.09%), verified on every archived result;
+benchmark-only savings, not a production speedup estimate. 440–444
+profiles ten cost-stratified archived matchups including cancelled-worker
+cases; ordinary reference trajectory legal checkpoints, repeated seeded
+rollouts, separate prefix/world/suffix timing and cProfile hot functions.
+No model fitting, no policy modifications; prioritize structural parity.
