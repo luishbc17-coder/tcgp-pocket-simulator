@@ -36,7 +36,8 @@ def rolling_trial_match(left,right,energy_left,energy_right,lines,*,seed,opponen
     if type(seed) is not int or not 0<=seed<=2_000_000_000 or type(offset) is not int or not 0<=offset<=3:
         raise ValueError("Invalid seed or starting position")
     parameters()
-    return run_rolling_trial((Neural195Direct,MODE_AGENTS[opponent],(left,right),
+    from checkpoint_trial_backend import run_checkpoint_trial
+    return run_checkpoint_trial((Neural195Direct,MODE_AGENTS[opponent],(left,right),
         (tuple(energy_left),tuple(energy_right)),lines,seed,offset,AuditedBattle,_state))
 
 def assert_rolling_parity(trial,offline):

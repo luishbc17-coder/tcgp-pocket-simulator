@@ -50,9 +50,20 @@ jobs:
         run: |
           test "$(git -C audit-ref rev-parse HEAD)" = 918ab23599b7ba15783a0807ec2dc205f61cbab9
           test "$(git -C memory-ref rev-parse HEAD)" = 5a082359fe399b2974c68e46455ee510c7284a4c
-          for f in ismcts_trial.py ismcts_trial_ui.py ismcts_rolling_trial.py tools/boundary280.py tools/trace275.py tools/oracle295.py tools/teach300.py tools/turn310.py tools/teacher350.py tools/ismcts355.py tools/pairedismcts374.py tools/guarded379.py tools/rolling399.py; do
+          for f in ismcts_trial.py ismcts_trial_ui.py tools/boundary280.py tools/trace275.py tools/oracle295.py tools/teach300.py tools/turn310.py tools/teacher350.py tools/ismcts355.py tools/pairedismcts374.py tools/guarded379.py tools/rolling399.py; do
             test "$(git rev-parse HEAD:$f)" = "$(git -C audit-ref rev-parse HEAD:$f)"
           done
+          python - <<'PYCODE'
+          from pathlib import Path
+          import subprocess
+          old=subprocess.check_output(['git','-C','audit-ref','show','HEAD:ismcts_rolling_trial.py'])
+          new=Path('ismcts_rolling_trial.py').read_bytes()
+          needle=b"    return run_rolling_trial((Neural195Direct,MODE_AGENTS[opponent],(left,right),\n"
+          replacement=b"    from checkpoint_trial_backend import run_checkpoint_trial\n    return run_checkpoint_trial((Neural195Direct,MODE_AGENTS[opponent],(left,right),\n"
+          assert old.count(needle)==1 and new==old.replace(needle,replacement), "Unexpected adapter change"
+          PYCODE
+          echo '2f1846c236f680300a87943942072eb533aa8b7d45ce9c915089fe09987a8f33  tools/checkpoint469.py' | sha256sum -c -
+          echo '537e693f6d18372efd7623f9af06beca46c52e5c7e1ba6375410bc5aa0338a49  checkpoint_trial_backend.py' | sha256sum -c -
           for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py candidate195.json; do
             test "$(git rev-parse HEAD:$f)" = "$(git -C audit-ref rev-parse HEAD:$f)"
           done
@@ -78,6 +89,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          gh run download 52932505212 -n metrics469 -D approved469
+          python -c 'import json; d=json.load(open("approved469/metrics469.json")); assert d["verdict"]=="READY_FOR_OPT_IN_SPEED_RELEASE" and d["overall"]["rollouts"]==15624 and d["overall"]["cases"]==8'
           gh run download 52693425387 -n metrics409 -D approved409
           python -c 'import json; d=json.load(open("approved409/metrics409.json")); assert d["verdict"]=="ROLLING_OPT_IN_PARITY_PASSED" and d["exact_parity"]==64 and not d["promoted"]'
           gh run download 52454327448 -n inputs-260 -D data/prior
@@ -155,7 +168,7 @@ jobs:
           from pathlib import Path
           r=json.loads(Path('metrics409.json').read_text())
           assert r['verdict']=='ROLLING_OPT_IN_PARITY_PASSED' and r['exact_parity']==64
-          r.update(verdict='PRODUCTION_OPT_IN_RELEASE_READY',main_ui_test_passed=True,default_changed=False,promoted=False)
+          r.update(verdict='PRODUCTION_OPT_IN_RELEASE_READY',main_ui_test_passed=True,default_changed=False,promoted=False,checkpoint_speed_run=52932505212,checkpoint_backend_routed=True)
           Path('metrics419.json').write_text(json.dumps(r,allow_nan=False))
           print("RESULT419",json.dumps(r))
           PY
