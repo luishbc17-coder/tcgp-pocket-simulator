@@ -3,7 +3,7 @@ from copy import copy,deepcopy,_deepcopy_dispatch
 from random import Random
 from battle_engine import Card,InPlay
 from planning_agent import PlanningAgentV098
-from tools.immutable489 import validate
+from tools.immutable489 import validate,schedule
 from tools.structural494 import copy_rng,clone_projection,candidate,TASKS
 
 class StructuralTests(unittest.TestCase):
@@ -43,7 +43,11 @@ class StructuralTests(unittest.TestCase):
     def test_new_schedule(self):
         self.assertEqual(len({r[4] for r in TASKS}),8)
         self.assertEqual(set((r[0],r[1]) for r in TASKS),{(0,0),(0,1),(1,0),(1,1)})
-        self.assertTrue(all(r[4]>=796_000_000 for r in TASKS))
+        self.assertEqual({r[4] for r in TASKS},set(range(797_000_000,797_000_008)))
+        prior=schedule()+schedule(796_000_000,494731)
+        def pairs(rows): return {(r[0],r[1],*sorted(r[2:4])) for r in rows}
+        self.assertFalse(pairs(prior)&pairs(TASKS))
+        self.assertFalse({r[4] for r in prior}&{r[4] for r in TASKS})
 
     def test_divergent_rollout_rejected(self):
         r=dict(trace=dict(simulations=2,decisions=[dict(simulations=1)]),branch_digest='same',branches=1,wall_seconds=1.,cpu_seconds=1.,metadata={'rng_copies':1})
