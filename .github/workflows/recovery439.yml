@@ -1,0 +1,94 @@
+name: Recover cancelled live hybrid 434 workers
+on:
+  pull_request:
+    branches: [experiment/livehybrid434]
+    paths: ['tools/recovery439.py','tests/test_recovery439.py','.github/workflows/recovery439.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*439.py'
+          echo '55645653fbd0f070f85d42b7f6f54e2e79a73d834526dce92554845283587d62  tools/hybrid434.py' | sha256sum -c -
+          echo '9b43d2445f6450b2cf22d672ad556439aff32cce794304d8af1064d4d7c727ee  tools/analysis434.py' | sha256sum -c -
+          echo '8f690611ed62e5891bcbba0611b3f6357d128d52d42451a7f2a6e06326ea30b8  tools/experiment434.py' | sha256sum -c -
+          echo 'aedb942e25b5e762625f52b6666592ac05d88573d3ab9a1b299f46184449f621  tools/analysis429.py' | sha256sum -c -
+          python -c 'from tools.analysis434 import assert_frozen; assert_frozen()'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52856059782 -n inputs434 -D data
+          gh run download 52856059782 --pattern 'hybrid434-*' --dir archived
+          python -c 'from pathlib import Path; files=list(Path("archived").rglob("hybrid434-*.json")); assert len(files)==78 and {int(f.stem.split("-")[1]) for f in files}==set(range(80))-{8,41}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs439
+          path: data/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archived434
+          path: archived/
+  evaluate:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        worker: [8,41]
+        part: [0,1]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs439
+      - run: python -m tools.recovery439 part prior/cards.json ${{ matrix.worker }} ${{ matrix.part }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: recovered434-${{ matrix.worker }}-${{ matrix.part }}
+          path: recovered434-*.json
+          if-no-files-found: error
+  report:
+    needs: evaluate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: archived434
+          path: archived
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: recovered434-*
+          path: parts
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.recovery439 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics434-recovered
+          path: |
+            metrics434.json
+            hybrid434-*.json
+          if-no-files-found: error

@@ -101,3 +101,10 @@ checkpoint. Require original shadow gain thresholds and coverage plus
 nonnegative full-budget point estimate with lower 95% bound >-0.5pp (not
 superiority if crosses zero), no detected harm; no production promotion.
 80 jobs of 2 games, max 40 concurrent, to reduce straggler risk.
+
+434 run 52856059782 cancelled two jobs (8 and 41), 78/80 worker artifacts
+saved; worker 8 log shows cancellation at ~90 minutes, matching job timeout.
+Recover exactly four scheduled games individually, 180-minute limit, same
+frozen harness and policy, no seed substitution. Reuse the 78 artifacts
+byte-for-byte; run unchanged analysis434.report() with all 160 rows.
+After the complete report, prioritize profiling and structural speedups.
