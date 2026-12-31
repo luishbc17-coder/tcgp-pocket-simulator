@@ -1,0 +1,84 @@
+name: Turn checkpoint replay parity and measured speed 445-449
+on:
+  pull_request:
+    branches: [experiment/profile444]
+    paths: ['tools/*449.py','tests/*449.py','.github/workflows/checkpoint449.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*449.py'
+          echo '55645653fbd0f070f85d42b7f6f54e2e79a73d834526dce92554845283587d62  tools/hybrid434.py' | sha256sum -c -
+          echo '9b43d2445f6450b2cf22d672ad556439aff32cce794304d8af1064d4d7c727ee  tools/analysis434.py' | sha256sum -c -
+          echo '8f690611ed62e5891bcbba0611b3f6357d128d52d42451a7f2a6e06326ea30b8  tools/experiment434.py' | sha256sum -c -
+          echo '14dbe3cc10e3852d5f7aba7bb48afba7aa30a5b36e36f3e032dbec97f876161d  tools/profile444.py' | sha256sum -c -
+          python -c 'from tools.analysis434 import assert_frozen; assert_frozen()'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52897772912 -n inputs444 -D data
+          gh run download 52897772912 -n metrics444 -D profile444
+          python -c 'import json; d=json.load(open("profile444/metrics444.json")); assert d["profile"]["rollouts"]==360 and d["profile"]["prefix_share"]>.4'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs449
+          path: data/
+  profile:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [0,1,2,3,4,5,6,7,8,9]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs449
+      - run: python -m tools.experiment449 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: checkpoint449-${{ matrix.case }}
+          path: checkpoint449-*.json
+          if-no-files-found: error
+  report:
+    needs: profile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checkpoint449-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.analysis449
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics449
+          path: |
+            metrics449.json
+            checkpoint449-*.json
+          if-no-files-found: error
