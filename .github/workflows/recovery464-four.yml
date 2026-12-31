@@ -43,7 +43,14 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 52905169813 -n inputs459 -D .
+        run: |
+          stage=$(mktemp -d)
+          gh run download 52905169813 -n inputs459 -D "$stage"
+          for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
+            test -f "$stage/$file"
+            install -D -m 0644 "$stage/$file" "$file"
+            cmp "$stage/$file" "$file"
+          done
       - run: python -m tools.recovery464 prior/cards.json ${{ matrix.case }} four
       - uses: actions/upload-artifact@v4
         with:

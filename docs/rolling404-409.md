@@ -194,3 +194,9 @@ time. The four-root workflow is independent of the much more expensive
 hybrid and can qualify for integration first. Hybrid timeout increased
 to 240 minutes solely for these stragglers; no guarantee of completion.
 No threshold change or production enablement.
+
+464 initial workflows 52921031858 and 52921031870 failed before
+simulation because gh run download refuses to overwrite existing
+candidate195.json in the checkout. Extract the same inputs459 artifact
+to a fresh temporary directory and install only its four verified input
+files, then compare bytes. No evaluation or methodology changes.
