@@ -1,7 +1,7 @@
-name: ISMCTS structural copy and profile 490-494
+name: ISMCTS structural copy independent replication 495-499
 on:
   pull_request:
-    branches: ['experiment/immutable489']
+    branches: ['experiment/structural494']
     paths: ['tools/immutable489.py','tools/structural494.py','tests/test_structural494.py','.github/workflows/structural494.yml']
 permissions:
   contents: read
@@ -24,8 +24,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          git diff --name-only 7f003e1952f788a9df866050791e98de82000684 HEAD | sort > changed.txt
-          printf '%s\n' .github/workflows/structural494.yml tests/test_structural494.py tools/immutable489.py tools/structural494.py | sort > expected.txt
+          git diff --name-only 7dbe24d2bef45f28e5568b59ce8ef83b150753a9 HEAD | sort > changed.txt
+          printf '%s\n' .github/workflows/structural494.yml tests/test_structural494.py tools/structural494.py | sort > expected.txt
           cmp changed.txt expected.txt
           python -m unittest discover -s tests -p test_immutable489.py
           python -m unittest discover -s tests -p test_structural494.py
@@ -60,8 +60,8 @@ jobs:
           python -m tools.structural494 prior/cards.json ${{ matrix.case }}
       - uses: actions/upload-artifact@v4
         with:
-          name: structural494-${{ matrix.case }}
-          path: structural494-*.json
+          name: structural499-${{ matrix.case }}
+          path: structural499-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -74,13 +74,13 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: structural494-*
+          pattern: structural499-*
           merge-multiple: true
       - run: python -m tools.structural494 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics494
+          name: metrics499
           path: |
-            metrics494.json
-            structural494-*.json
+            metrics499.json
+            structural499-*.json
           if-no-files-found: error

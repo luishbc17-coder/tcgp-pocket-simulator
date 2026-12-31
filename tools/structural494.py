@@ -6,7 +6,7 @@ from unittest.mock import patch
 from tools import immutable489 as harness
 import sys
 
-TASKS=harness.schedule(796_000_000,494731)
+TASKS=harness.schedule(797_000_000,499731)
 
 def copy_rng(rng,memo):
     # Exact Random only (dispatch uses type, not isinstance). No seed/draw.
@@ -48,8 +48,8 @@ def candidate():
 def compare(args):
     return harness.compare(args,candidate,profile=args[5] in (TASKS[0][4],TASKS[4][4]))
 
-def run(path,i): harness.run(path,i,TASKS,compare,'structural494')
-def report(): harness.report(TASKS,'structural494','metadata_rng_projection',expected_profiles=2)
+def run(path,i): harness.run(path,i,TASKS,compare,'structural499')
+def report(): harness.report(TASKS,'structural499','metadata_rng_projection',expected_profiles=2)
 
 if __name__=='__main__':
     if sys.argv[1]=='report': report()
