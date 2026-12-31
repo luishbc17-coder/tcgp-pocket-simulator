@@ -1,0 +1,89 @@
+name: Fresh checkpoint replication and released four-root parity 455-459
+on:
+  pull_request:
+    branches: [experiment/live454]
+    paths: ['tools/*459.py','tests/*459.py','.github/workflows/replicate459.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools
+  OPENBLAS_NUM_THREADS: '1'
+jobs:
+  inputs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p 'test_*459.py'
+          echo '33e3ef7f7aee969cd9716e37eebb68fd42c13aa827b97c25d29d1a02ebeec7be  tools/checkpoint449.py' | sha256sum -c -
+          echo '55645653fbd0f070f85d42b7f6f54e2e79a73d834526dce92554845283587d62  tools/hybrid434.py' | sha256sum -c -
+          echo 'ea37363da76add6a04a3cc3d97a807c2845668fd6141a81ce1e79319955d2f8b  tools/rolling399.py' | sha256sum -c -
+          echo '881048e1c3f0f3a8ce8ef0794236baa6f7d2b0423cbd573057f14bb85a125f74  tools/rolling404.py' | sha256sum -c -
+          echo '8f6331e3d8329a9178389feb355aa8b3de86a0744f06b291f79d1f66ceb30a1e  tools/expanded414.py' | sha256sum -c -
+          echo '9cb43699b42b472ef9d7fc72512d22a3ab6faa8683496607682db94bbe339f1c  tools/pairedismcts374.py' | sha256sum -c -
+          echo '42cc1dc8f1519630b78b7899c92aca40399118f3f4d9bbb510dff887bc5740b8  tools/ismcts355.py' | sha256sum -c -
+          echo 'f50463adfa02d54bbac4f4b952de6aaafff647071782d42f78f1d6bcc2f98e63  tools/live454.py' | sha256sum -c -
+          echo 'a918c7244b9cf7bb9e92093be0c352fd28917c96ae2141ccb52093d197ddbbc4  ismcts_rolling_trial.py' | sha256sum -c -
+          python -c 'from tools.analysis434 import assert_frozen; assert_frozen()'
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52900542847 -n inputs454 -D data
+          gh run download 52900542847 -n metrics454 -D previous454
+          python -c 'import json; d=json.load(open("previous454/metrics454.json")); assert d["verdict"]=="READY_FOR_FRESH_REPLICATION" and d["rollouts"]==83448 and all(r["exact"] for r in d["cases"])'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inputs459
+          path: data/
+  live:
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        case: [0,1,2,3,4,5,6,7]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          name: inputs459
+      - run: python -m tools.experiment459 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replicate459-${{ matrix.case }}
+          path: replicate459-*.json
+          if-no-files-found: error
+  report:
+    needs: live
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: replicate459-*
+          merge-multiple: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m tools.analysis459
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics459
+          path: |
+            metrics459.json
+            replicate459-*.json
+          if-no-files-found: error
