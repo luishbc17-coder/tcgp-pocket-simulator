@@ -1,0 +1,90 @@
+name: ISMCTS intra-match fresh latency replication 480-484
+on:
+  pull_request:
+    branches: [experiment/intra-match479]
+    paths: ['tools/*484.py','tests/*484.py','.github/workflows/replicate484.yml','docs/replicate484.md']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools:tests:audit-ref:audit-ref/tools:audit-ref/tests
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  PYTHONHASHSEED: '0'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          git diff --name-only 3bc603cfc8a36993493952ad1708317448155239 HEAD | sort > changed.txt
+          printf '%s\n' .github/workflows/replicate484.yml docs/replicate484.md tests/test_replicate484.py tools/replicate484.py | sort > expected.txt
+          cmp changed.txt expected.txt
+          python -m unittest discover -s tests -p test_replicate484.py
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52957174859 -n metrics479 -D approved
+          python -c 'import json; d=json.load(open("approved/metrics479.json")); assert d["verdict"]=="EXACT_PARITY_MEASURED" and d["exact_cases"]==8 and d["rollouts_per_level"]==14792 and d["eligible_for_replication"]==[2,4] and not d["promoted"]'
+  measure:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        case: [0,1,2,3,4,5,6,7,8,9,10,11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+      - run: |
+          for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
+            install -D -m 0644 "checkpoint-inputs/$file" "$file"
+            cmp "checkpoint-inputs/$file" "$file"
+          done
+          python -m tools.replicate484 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replicate484-${{ matrix.case }}
+          path: replicate484-*.json
+          if-no-files-found: error
+  report:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: replicate484-*
+          merge-multiple: true
+      - run: python -m tools.replicate484 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics484
+          path: |
+            metrics484.json
+            replicate484-*.json
+          if-no-files-found: error
