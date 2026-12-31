@@ -1,0 +1,106 @@
+name: ISMCTS intra-match independent replay parallelism 475-479
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/*479.py','tests/*479.py','.github/workflows/parallel479.yml','docs/parallel479.md']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools:tests:audit-ref:audit-ref/tools:audit-ref/tests
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  PYTHONHASHSEED: '0'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: |
+          git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
+          printf '%s\n' .github/workflows/parallel479.yml docs/parallel479.md tests/test_parallel479.py tools/experiment479.py tools/parallel479.py | sort > expected.txt
+          cmp changed.txt expected.txt
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -p test_parallel479.py
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52954371061 -n metrics474 -D approved
+          python -c 'import json; d=json.load(open("approved/metrics474.json")); assert d["verdict"]=="AUDIT_COMPLETE" and d["exact_matches"]==8 and d["rollouts_per_level"]==15632 and not d["promoted"]'
+  measure:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        case: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+      - run: |
+          for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
+            install -D -m 0644 "checkpoint-inputs/$file" "$file"
+            cmp "checkpoint-inputs/$file" "$file"
+          done
+          python - <<'PYCODE'
+          from pathlib import Path
+          import tools.checkpoint469,tools.parallel479,tools.experiment434,tools.integration469
+          root=Path.cwd()
+          for m in (tools.checkpoint469,tools.parallel479,tools.integration469):
+              assert not Path(m.__file__).resolve().is_relative_to(root/'audit-ref'),m.__file__
+          assert Path(tools.experiment434.__file__).resolve().is_relative_to(root/'audit-ref')
+          PYCODE
+          python -m tools.experiment479 prior/cards.json ${{ matrix.case }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parallel479-${{ matrix.case }}
+          path: parallel479-*.json
+          if-no-files-found: error
+  report:
+    needs: measure
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: parallel479-*
+          merge-multiple: true
+      - run: python -m tools.experiment479 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics479
+          path: |
+            metrics479.json
+            parallel479-*.json
+          if-no-files-found: error
