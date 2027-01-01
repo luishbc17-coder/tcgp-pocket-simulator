@@ -1,5 +1,7 @@
 from collections import Counter
 import unittest
+import importlib
+from unittest.mock import patch
 from tools.policy515 import jobs,WORKERS,MODES,summarize,validate
 
 class TestPolicy515(unittest.TestCase):
@@ -9,6 +11,22 @@ class TestPolicy515(unittest.TestCase):
         self.assertEqual(len(set(r[4] for r in rows)),64)
         self.assertEqual(set(Counter((r[0],r[1],r[5]) for r in rows).values()),{4})
         self.assertEqual(len({(r[0],r[2],r[3]) for r in rows}),16)
+    def test_replication_disjoint_balanced(self):
+        from tools import policy515 as p
+        old=[r for w in range(p.WORKERS) for r in p.jobs(w)]
+        pair=lambda r:(r[0],*sorted(r[2:4]))
+        try:
+            with patch.dict('os.environ',{'POLICY_PHASE':'518'}):
+                importlib.reload(p)
+                new=[r for w in range(p.WORKERS) for r in p.jobs(w)]
+                self.assertEqual(len(new),128)
+                self.assertEqual(len(set(r[4] for r in new)),128)
+                self.assertEqual(len(set(map(pair,new))),32)
+                self.assertFalse(set(map(pair,old)) & set(map(pair,new)))
+                self.assertFalse({r[4] for r in old} & {r[4] for r in new})
+                self.assertEqual(set(Counter((r[0],r[1],r[5]) for r in new).values()),{8})
+        finally:
+            importlib.reload(p)
     def sample(self):
         task=next(jobs(0))
         arms={}
