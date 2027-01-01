@@ -25,7 +25,9 @@ def render_ismcts_trial(left,right,catalog,seed):
     with st.expander("ISMCTS protegida — experimental",expanded=False):
         st.warning("Teste independente da IA padrão. Assume listas conhecidas e uma distribuição aproximada das cartas ocultas.")
         mode=st.radio("Horizonte de busca",list(MODES),format_func=MODES.__getitem__,key="ismcts409_mode")
+        structural=False
         if mode=="rolling":
+            structural=st.checkbox("Usar cópia estrutural otimizada (experimental)",value=False,key="ismcts509_structural")
             st.caption("Replaneja uma vez por turno próprio elegível, até quatro vezes. Entre buscas usa a árvore anterior e a política de referência; ainda não cobre todas as decisões.")
         else:
             st.caption("Busca em uma decisão inicial e até duas decisões posteriores na árvore.")
@@ -34,23 +36,34 @@ def render_ismcts_trial(left,right,catalog,seed):
         offset=int(start=="Adversário")
         limit=MAX_ROLLING_ROLLOUTS if mode=="rolling" else MAX_ROLLOUTS
         st.caption(f"{ROLLOUTS_PER_ACTION} simulações por ação considerada; limite de {limit} por partida. Pode demorar. As estimativas da seleção não são probabilidades calibradas nem validação independente.")
-        spec=json.dumps([left,right,seed,rival,offset,mode],sort_keys=True,ensure_ascii=False)
+        spec=json.dumps([left,right,seed,rival,offset,mode,structural],sort_keys=True,ensure_ascii=False)
         if st.button("Executar uma partida ISMCTS",key="ismcts394_run"):
             st.session_state.pop("ismcts394_result",None)
             try:
                 from matchup_compatibility import load_compiled_deck
                 from gameplay_catalog import evolution_line_map
                 execute=rolling_trial_match if mode=="rolling" else trial_match
+                kwargs={}
+                if structural:
+                    from checkpoint_trial_backend import checkpoint_trial_match
+                    execute=checkpoint_trial_match
+                    kwargs["structural"]=True
                 with st.spinner("Investigando ações e simulando futuros possíveis…"):
                     result=execute(load_compiled_deck(left,catalog),load_compiled_deck(right,catalog),
                         left["energy_types"],right["energy_types"],evolution_line_map(catalog),
-                        seed=seed,opponent=rival,offset=offset)
+                        seed=seed,opponent=rival,offset=offset,**kwargs)
                 st.session_state["ismcts394_result"]=(spec,result)
             except Exception as exc:
                 st.error(f"Execução experimental interrompida: {exc}")
         stored=st.session_state.get("ismcts394_result")
         if not stored or stored[0]!=spec:return
         r=stored[1]
+        if structural:
+            backend=r["backend"]
+            if backend["used"]=="structural":
+                st.caption("Backend utilizado: cópia estrutural.")
+            else:
+                st.warning(f'Backend de referência utilizado: {backend["fallback_reason"]}')
         decisions=r["decisions"] if mode=="rolling" else ([r["decision"]] if r["decision"] else [])
         c1,c2,c3=st.columns(3)
         c1.metric("Resultado",OUTCOME[r["result"]["outcome"]])
