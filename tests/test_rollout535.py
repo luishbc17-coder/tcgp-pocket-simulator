@@ -27,11 +27,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(864100000+i,i%5);d=pack(b)
+            b=fixture(867100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],660)
+            self.assertEqual(d[0],675)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -54,7 +54,7 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(864200000+i,i%5)
+                b=fixture(867200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False))
                 reference(b)
@@ -77,6 +77,57 @@ class TestRollout535(unittest.TestCase):
             lead,_,tool,*_=decks[i];p.active=InPlay(lead,tool=tool,entered_at=-1,entered_active_at=-1)
             p.bench=[];p.hand=[];p.deck=list(decks[i]);p.deck.remove(lead);p.deck.remove(tool)
         return b
+    def aura_duel(self,aura,zone,damage,bench,points,tool,ignition=False):
+        from dataclasses import replace
+        lead=Card('aura','Fixture Aura','pokemon',hp=100,points=1,element='fire' if aura=='flame_aura' else 'darkness',
+                  attacks=(Attack('fixture',(),0,''),),ability=aura)
+        victim=Card('victim','Fixture Victim','pokemon',hp=100,points=1,element='metal',attacks=(Attack('fixture',(),0,''),),ability='fur_coat')
+        base=Card('base','Fixture Base','pokemon',hp=80,points=1,element='fire',attacks=(Attack('fixture',(),0,''),))
+        evo=replace(base,id='evo',name='Fixture Ignition',evolves_from=base.name,stage=1,ability='ignition')
+        item=Card('tool','Fixture Tool','tool',effect=tool)
+        d0=[lead,base,evo,*[replace(base,id=f'left-{j}',name=f'Fixture Left {j}') for j in range(17)]]
+        d1=[victim,item,*[replace(victim,id=f'right-{j}',name=f'Fixture Right {j}',ability='') for j in range(18)]]
+        b=CountedBattle(d0,d1,(zone,),('metal',),seed=73,force_first=1)
+        b.turn=1;b.current=0
+        for p,d in zip(b.players,(d0,d1)):
+            p.deck=list(d);p.active=InPlay(p.deck.pop(0),entered_at=-1,entered_active_at=-1);p.hand=[];p.bench=[]
+        p,foe=b.players;p.points=points;foe.active.damage=damage;foe.active.energy=['metal'];foe.active.tool=item;foe.deck.remove(item)
+        if bench:
+            for en in ([],['metal','metal']):
+                foe.bench.append(InPlay(foe.deck.pop(0),energy=en,entered_at=-1))
+        if ignition:
+            p.turns_taken=1;p.bench.append(InPlay(base,entered_at=-1));p.deck.remove(base);p.hand.append(evo);p.deck.remove(evo)
+        return b
+
+    def test_attachment_damage_ko_promotion_and_no_attack_hooks(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        cases=[('flame_aura','fire',80,False,0,'lucky_egg',False),
+               ('nightmare_aura','darkness',80,True,2,'rescue_scarf',False),
+               ('flame_aura','fire',80,True,0,'rescue_scarf',False),
+               ('flame_aura','water',80,True,0,'lucky_egg',False),
+               ('nightmare_aura','darkness',30,True,0,'eviolite',False),
+               ('flame_aura','fire',80,False,0,'lucky_egg',True),
+               ('flame_aura','fire',80,True,0,'lucky_egg',True)]
+        for case in cases:
+            b=self.aura_duel(*case);p,foe=b.players;before=foe.active
+            pilot_turn(b)
+            aura,zone,damage,bench,points,tool,ignition=case
+            matches=zone==('fire' if aura=='flame_aura' else 'darkness')
+            amount=30 if aura=='flame_aura' else 20
+            ko=matches and damage+amount>=100
+            self.assertEqual(p.points,points+int(ko),case)
+            self.assertEqual(b.finished,ko and (not bench or points==2),case)
+            if ko:
+                self.assertIn(before.card,foe.discarded_pokemon)
+                self.assertEqual(foe.energy_discard['metal'],1)
+                self.assertEqual(foe.discarded_tools,[before.tool] if before.tool else [foe.starting_roster[1]])
+                self.assertFalse(foe.hand)
+                if b.finished:self.assertIsNone(foe.active)
+                else:self.assertEqual(foe.active.energy,['metal','metal'])
+                if ignition and b.finished:self.assertFalse(p.energy_used)
+            else:self.assertEqual(foe.active.damage,damage+(amount if matches else 0))
+            if native:self.assertEqual(native(self.aura_duel(*case)),reference(self.aura_duel(*case)),case)
+
     def test_simultaneous_tool_ko_and_defensive_rules(self):
         cases=[
             ('giant_bomb','giant_bomb','','',130,70,100,'Fixture Lead',''),
@@ -327,7 +378,7 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=864000000+i;prefix=i%5
+            seed=867000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
             self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False,fast_validation=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
