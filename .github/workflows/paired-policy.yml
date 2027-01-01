@@ -1,4 +1,4 @@
-name: Native rollout ordered typed energy parity
+name: Native rollout search families and bridge profile
 on:
   pull_request:
     branches: [main]
@@ -42,10 +42,10 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage630
+          name: coverage645
           path: |
-            coverage630.json
-            registered630.json
+            coverage645.json
+            registered645.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -70,8 +70,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout630-${{ matrix.worker }}
-          path: rollout630-*.json
+          name: rollout645-${{ matrix.worker }}
+          path: rollout645-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -83,20 +83,20 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout630-*
+          pattern: rollout645-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage630
+          name: coverage645
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics630
+          name: metrics645
           path: |
-            metrics630.json
-            coverage630.json
-            registered630.json
-            rollout630-*.json
+            metrics645.json
+            coverage645.json
+            registered645.json
+            rollout645-*.json
           if-no-files-found: error
 
 
