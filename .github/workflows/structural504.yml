@@ -1,8 +1,8 @@
-name: ISMCTS explicit structural integration gate 500-504
+name: ISMCTS optional structural release gate 510-514
 on:
   pull_request:
     branches: [main]
-    paths: ['structural_copy.py','checkpoint_trial_backend.py','pilot_ablation.py','tools/checkpoint469.py','tools/structural504.py','tests/test_structural_copy.py','.github/workflows/structural504.yml']
+    paths: ['checkpoint_trial_backend.py','ismcts_trial_ui.py','tools/structural504.py','tools/structural509.py','tests/test_structural_route.py','.github/workflows/structural504.yml']
 permissions:
   contents: read
   actions: read
@@ -25,9 +25,13 @@ jobs:
           python-version: '3.12'
       - run: |
           git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
-          printf '%s\n' .github/workflows/beta-validation.yml .github/workflows/checkpoint469.yml .github/workflows/structural504.yml checkpoint_trial_backend.py pilot_ablation.py structural_copy.py tests/test_structural_copy.py tools/checkpoint469.py tools/structural504.py | sort > expected.txt
+          printf '%s\n'  .github/workflows/beta-validation.yml .github/workflows/checkpoint469.yml .github/workflows/structural504.yml checkpoint_trial_backend.py ismcts_trial_ui.py pilot_ablation.py structural_copy.py tests/test_structural_copy.py tests/test_structural_route.py tools/checkpoint469.py tools/checkpoint_manifest.py tools/structural504.py tools/structural509.py | sort > expected.txt
           cmp changed.txt expected.txt
+          python -m pip install -r requirements.txt
+          python -m tools.checkpoint_manifest
+          python -m unittest discover -s tests -p test_checkpoint469.py -v
           python -m unittest discover -s tests -p test_structural_copy.py -v
+          python -m unittest discover -s tests -p test_structural_route.py -v
   measure:
     needs: verify
     runs-on: ubuntu-latest
@@ -67,12 +71,12 @@ jobs:
           i=${{ matrix.case }}
           if (( i % 2 == 0 )); then modes="reference candidate"; else modes="candidate reference"; fi
           for mode in $modes; do
-            python -m tools.structural504 prior/cards.json "$i" "$mode"
+            python -m tools.structural509 prior/cards.json "$i" "$mode"
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: structural504-${{ matrix.case }}
-          path: structural504-*.json
+          name: structural509-${{ matrix.case }}
+          path: structural509-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -85,13 +89,13 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: structural504-*
+          pattern: structural509-*
           merge-multiple: true
-      - run: python -m tools.structural504 report
+      - run: python -m tools.structural509 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics504
+          name: metrics509
           path: |
-            metrics504.json
-            structural504-*.json
+            metrics509.json
+            structural509-*.json
           if-no-files-found: error
