@@ -25,7 +25,7 @@ jobs:
           python-version: '3.12'
       - run: |
           git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
-          printf '%s\n'  .github/workflows/beta-validation.yml .github/workflows/checkpoint469.yml .github/workflows/structural504.yml checkpoint_trial_backend.py ismcts_trial_ui.py pilot_ablation.py structural_copy.py tests/test_structural_copy.py tests/test_structural_route.py tools/checkpoint469.py tools/checkpoint_manifest.py tools/structural504.py tools/structural509.py | sort > expected.txt
+          printf '%s\n'  .github/workflows/beta-validation.yml .github/workflows/checkpoint469.yml .github/workflows/ismcts419.yml .github/workflows/structural504.yml checkpoint_trial_backend.py ismcts_trial_ui.py pilot_ablation.py structural_copy.py tests/test_structural_copy.py tests/test_structural_route.py tools/checkpoint469.py tools/checkpoint_manifest.py tools/structural504.py tools/structural509.py | sort > expected.txt
           cmp changed.txt expected.txt
           python -m pip install -r requirements.txt
           python -m tools.checkpoint_manifest
