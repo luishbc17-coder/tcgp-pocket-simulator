@@ -45,10 +45,10 @@ def factorial_effects(screens):
     return ans
 
 
-def _state(b):
+def _state(b,*,copier=deepcopy):
     # Internal equality check ONLY. Hidden state is never exported or used to
     # select an alternative. Compare the full engine prefix including RNG.
-    return deepcopy({k:v for k,v in vars(b).items() if k not in ('rng','trace','match_observer','pilot_notes') }), b.rng.getstate()
+    return copier({k:v for k,v in vars(b).items() if k not in ('rng','trace','match_observer','pilot_notes') }), b.rng.getstate()
 
 
 def decision_counterfactual(left,right,energy_left,energy_right,line,seed,offset,mode,*,hooks=('energy','retreat')):
