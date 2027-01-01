@@ -5,7 +5,7 @@ from unittest.mock import patch
 from collections import Counter
 from random import Random
 from battle_engine import Attack,Card,InPlay
-from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn,SEARCH_ATTACKS,SEARCH_TRAINERS
+from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn,SEARCH_ATTACKS,SEARCH_TRAINERS,MOBILITY_ATTACKS
 
 class TestRollout535(unittest.TestCase):
     def test_bulk_rng_matches_wordwise(self):
@@ -27,11 +27,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(861100000+i,i%5);d=pack(b)
+            b=fixture(864100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],645)
+            self.assertEqual(d[0],660)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -54,9 +54,9 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(861200000+i,i%5)
+                b=fixture(864200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
-                self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False))
+                self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False))
                 reference(b)
         self.assertEqual(set(EFFECTS)-attacks.keys(),set())
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
@@ -250,6 +250,73 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(len(p.deck),n);self.assertEqual(b.rng.words,0)
         if native:self.assertEqual(native(self.search_duel('call_family_basic',bench_full=True)),reference(self.search_duel('call_family_basic',bench_full=True)))
 
+    def mobility_duel(self,attack='',trainer='',lethal=False,no_bench=False):
+        from dataclasses import replace
+        lead=Card('fixture-lead',{'blues_provocation':'Venusaur','lana':'Araquanid'}.get(trainer,'Fixture Lead'),
+                  'pokemon',hp=120,points=1,stage=int(trainer=='skyla'),evolves_from='Fixture Prior' if trainer=='skyla' else '',
+                  element='water',attacks=(Attack('fixture',(),0 if attack=='teleport' else 150 if lethal else 20,attack),))
+        prior=Card('fixture-prior','Fixture Prior','pokemon',hp=80,points=1,element='water',attacks=(Attack('fixture',(),0,''),))
+        a=Card('fixture-a','Fixture A','pokemon',hp=90,points=1,element='lightning',attacks=(Attack('fixture',(),0,''),))
+        z=Card('fixture-z','Fixture Z','pokemon',hp=110,points=1,element='water',attacks=(Attack('fixture',(),0,''),))
+        f=Card('fixture-foe','Fixture Foe','pokemon',hp=100,points=1,element='water',attacks=(Attack('fixture',(),0,''),))
+        x=replace(a,id='fixture-x',name='Fixture X');y=replace(z,id='fixture-y',name='Fixture Y')
+        tr=Card('fixture-trainer','Fixture Trainer','item' if trainer=='pokemon_flute' else 'supporter',effect=trainer) if trainer else prior
+        decks=[[lead,prior,a,z,tr,*[replace(f,id=f'fixture-left-{i}',name=f'Fixture Left {i}') for i in range(15)]],
+               [f,x,y,*[replace(f,id=f'fixture-right-{i}',name=f'Fixture Right {i}') for i in range(17)]]]
+        b=CountedBattle(*decks,('water',),('water',),seed=241,force_first=0)
+        for player,roster in zip(b.players,decks):
+            player.deck=list(roster);player.active=InPlay(player.deck.pop(0),entered_at=-1);player.hand=[];player.bench=[]
+        p,foe=b.players
+        if trainer:
+            p.deck.remove(tr);p.hand.append(tr)
+        if trainer=='skyla':
+            p.deck.remove(prior);p.active.pre_evolutions=[prior]
+        if trainer=='lyra':p.active.damage=20
+        if not no_bench:
+            for player,mons in ((p,(a,z)),(foe,(x,y))):
+                for j,card in enumerate(mons):
+                    player.deck.remove(card)
+                    player.bench.append(InPlay(card,entered_at=-1,energy=['water']*(2-j)))
+        if trainer=='pokemon_flute':foe.discarded_pokemon.append(foe.deck.pop())
+        return b
+
+    def test_mobility_families_and_bench_order(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        cases=[(atk,'',False,False) for atk in MOBILITY_ATTACKS]+[('',tr,False,False) for tr in ('blues_provocation','skyla','lyra','lana','pokemon_flute')]
+        cases.extend([('push_down','',True,False),('volt_switch','',True,False),('teleport','',False,True)])
+        for case in cases:
+            atk,tr,lethal,empty=case;b=self.mobility_duel(*case);p,foe=b.players
+            own,opp=p.active,foe.active;before_p=list(p.bench);before_o=list(foe.bench);pilot_turn(b)
+            if atk=='teleport' and not empty or tr in ('skyla','lyra'):
+                self.assertIs(p.active,before_p[0],case);self.assertEqual(p.bench,[before_p[1],own],case)
+            if atk=='volt_switch':
+                self.assertIs(p.active,before_p[0],case);self.assertEqual(p.bench,[own,before_p[1]],case)
+            if atk=='push_down' and not lethal:
+                self.assertIs(foe.active,before_o[0],case);self.assertEqual(foe.bench,[opp,before_o[1]],case)
+            if atk=='push_down' and lethal:self.assertIn(opp.card,foe.discarded_pokemon)
+            if tr in ('blues_provocation','lana'):
+                self.assertIs(foe.active,before_o[0],case);self.assertEqual(foe.bench,[before_o[1],opp],case)
+            if tr=='pokemon_flute':self.assertEqual(len(foe.bench),3);self.assertFalse(foe.discarded_pokemon)
+            if native:self.assertEqual(native(self.mobility_duel(*case)),reference(self.mobility_duel(*case)),case)
+
+    def test_inventory_validation_exact_on_invalid_states(self):
+        from dataclasses import replace
+        cache=CatalogCache()
+        for corruption in ('foreign','duplicate','missing','negative','status','stadium'):
+            b=self.mobility_duel();p=b.players[0]
+            preflight(b,cache)
+            if corruption=='foreign':p.deck.append(replace(p.deck[0],id='foreign',name='Foreign'))
+            elif corruption=='duplicate':p.hand.append(p.deck[0])
+            elif corruption=='missing':p.deck.pop()
+            elif corruption=='negative':p.energy_discard['water']=-1
+            elif corruption=='status':p.active.poisoned=True
+            elif corruption=='stadium':b.stadium=Card('foreign-stadium','Fixture Foreign Stadium','stadium',effect='arcade')
+            outcomes=[]
+            for fast in (False,True):
+                with self.assertRaises(UnsupportedCheckpoint) as error:preflight(b,cache,fast_validation=fast)
+                outcomes.append(str(error.exception))
+            self.assertEqual(outcomes[0],outcomes[1],corruption)
+
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
@@ -260,9 +327,9 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=861000000+i;prefix=i%5
+            seed=864000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
-            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False))
+            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False,fast_validation=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
             if n!=ref:
