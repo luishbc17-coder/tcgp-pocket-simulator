@@ -1,4 +1,4 @@
-name: Native rollout paired boundary optimization
+name: Native-owned rollout mobility and disruption items
 on:
   pull_request:
     branches: [main]
@@ -19,6 +19,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -26,14 +30,21 @@ jobs:
           git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
           printf '%s\n' .github/workflows/paired-policy.yml native/projection525.rs tests/test_policy515.py tests/test_projection525.py tools/policy515.py tools/profile520.py tools/projection525.py tools/projection_benchmark525.py native/future530.rs tests/test_future530.py tools/future530.py tools/future_benchmark530.py native/rollout535.rs tests/test_rollout535.py tools/rollout535.py tools/rollout_benchmark535.py | sort > expected.txt
           cmp changed.txt expected.txt
-          git diff --name-only 47a7b960dd7bc45cd7fc807e55ac5cad1e943620 HEAD | sort > boundary-changes.txt
-          printf '%s\n' .github/workflows/paired-policy.yml tests/test_rollout535.py tools/rollout535.py tools/rollout_benchmark535.py | sort > boundary-expected.txt
-          cmp boundary-changes.txt boundary-expected.txt
           python -m py_compile tools/rollout535.py tools/rollout_benchmark535.py
           rustc --edition=2021 --test native/rollout535.rs -o /tmp/rollout535-tests
           /tmp/rollout535-tests
           rustc --edition=2021 --crate-type cdylib -O native/rollout535.rs -o /tmp/librollout535.so
           ROLLOUT535_LIB=/tmp/librollout535.so python -m unittest discover -s tests -p test_rollout535.py -v
+          python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage555
+          path: coverage555.json
+          if-no-files-found: error
   measure:
     needs: verify
     runs-on: ubuntu-latest
@@ -45,27 +56,20 @@ jobs:
         worker: [0,1,2,3,4,5,6,7]
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: |
           rustc --edition=2021 --crate-type cdylib -O native/rollout535.rs -o /tmp/librollout535.so
-          git show 47a7b960dd7bc45cd7fc807e55ac5cad1e943620:tools/rollout535.py > /tmp/rollout545_baseline.py
           w=${{ matrix.worker }}
-          case $((w % 3)) in
-            0) modes="python rust545 rust" ;;
-            1) modes="rust545 rust python" ;;
-            2) modes="rust python rust545" ;;
-          esac
+          if (( w % 2 == 0 )); then modes="python rust"; else modes="rust python"; fi
           for mode in $modes; do
             python -m tools.rollout_benchmark535 "$w" "$mode" /tmp/librollout535.so
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout550-${{ matrix.worker }}
-          path: rollout550-*.json
+          name: rollout555-${{ matrix.worker }}
+          path: rollout555-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -77,14 +81,18 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout550-*
+          pattern: rollout555-*
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage555
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics550
+          name: metrics555
           path: |
-            metrics550.json
-            rollout550-*.json
+            metrics555.json
+            coverage555.json
+            rollout555-*.json
           if-no-files-found: error
 
