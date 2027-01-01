@@ -1,4 +1,4 @@
-name: Native rollout mobility and inventory validation
+name: Native rollout full registry audit
 on:
   pull_request:
     branches: [main]
@@ -46,6 +46,7 @@ jobs:
           path: |
             coverage675.json
             registered675.json
+            registry676.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -90,12 +91,14 @@ jobs:
           name: coverage675
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: metrics675
           path: |
             metrics675.json
             coverage675.json
             registered675.json
+            registry676.json
             rollout675-*.json
           if-no-files-found: error
 
