@@ -1,8 +1,10 @@
 import os
 import unittest
 import ctypes
+from unittest.mock import patch
+from collections import Counter
 from random import Random
-from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS
+from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES
 
 class TestRollout535(unittest.TestCase):
     def test_bulk_rng_matches_wordwise(self):
@@ -22,13 +24,13 @@ class TestRollout535(unittest.TestCase):
                     self.assertEqual(rng_after(start,count),rr.getstate())
     def test_reference_checkpoints(self):
         turns=coins=draws=0
-        events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","-super_potion","-sabrina","-cyrus","-repel","-max_repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
-        for i in range(200):
-            b=fixture(844100000+i,i%5);d=pack(b)
+        events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
+        for i in range(600):
+            b=fixture(848100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],570)
+            self.assertEqual(d[0],585)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -37,6 +39,22 @@ class TestRollout535(unittest.TestCase):
         self.assertGreater(coins,0)
         self.assertGreater(draws,0)
         for e,n in events.items():self.assertGreater(n,0,e)
+    def test_expanded_rules_exercised_and_buffer_identical(self):
+        attacks=Counter();trainers=Counter()
+        attack=CountedBattle.attack;trainer=CountedBattle.play_trainer
+        def observe_attack(b,a,*args,**kwargs):
+            attacks[a.effect]+=1
+            return attack(b,a,*args,**kwargs)
+        def observe_trainer(b,c,*args,**kwargs):
+            result=trainer(b,c,*args,**kwargs);trainers[c.effect]+=1;return result
+        with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer):
+            for i in range(2048):
+                b=fixture(850000000+i,i%5)
+                self.assertEqual(list(pack(b,raw_array=True)),pack(b))
+                reference(b)
+        self.assertEqual(set(EFFECTS)-attacks.keys(),set())
+        self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
+        self.assertEqual(trainers['full_heal'],0) # status-free contract only
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
@@ -46,11 +64,12 @@ class TestRollout535(unittest.TestCase):
     @unittest.skipUnless(os.getenv('ROLLOUT535_LIB'),'native library unavailable')
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
-        for i in range(512):
-            seed=844000000+i;prefix=i%5
+        for i in range(1024):
+            seed=848000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
             self.assertEqual(n,ref,f'seed={seed} prefix={prefix}')
             self.assertEqual(n,ref,i)
+
 
