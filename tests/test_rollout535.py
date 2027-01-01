@@ -5,7 +5,7 @@ from unittest.mock import patch
 from collections import Counter
 from random import Random
 from battle_engine import Attack,Card,InPlay
-from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone
+from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn
 
 class TestRollout535(unittest.TestCase):
     def test_bulk_rng_matches_wordwise(self):
@@ -27,11 +27,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(855100000+i,i%5);d=pack(b)
+            b=fixture(858100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],615)
+            self.assertEqual(d[0],630)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -54,7 +54,7 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(855200000+i,i%5)
+                b=fixture(858200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 reference(b)
         self.assertEqual(set(EFFECTS)-attacks.keys(),set())
@@ -111,11 +111,87 @@ class TestRollout535(unittest.TestCase):
         other=fixture(852200039,2)
         self.assertEqual(pack(other,raw_array=True),pack(other,raw_array=True,cache=cache))
         self.assertIsNot(cache.entry,entry)
-    def test_off_zone_grant_rejected(self):
+    def test_fixed_grant_and_required_zone(self):
         c=Card('x','Fixture','pokemon',hp=60,points=1,element='grass',attacks=(Attack('a',(),10,'growth_spurt'),))
-        self.assertEqual(required_zone(c),{'grass'})
+        self.assertEqual(required_zone(c),set())
+        validate_zone([c],'fire')
+        c=Card('x','Fixture','pokemon',hp=60,points=1,element='lightning',attacks=(Attack('a',(),10,'zone_lightning_to_self'),))
+        self.assertEqual(required_zone(c),{'lightning'})
         with self.assertRaises(UnsupportedCheckpoint):validate_zone([c],'fire')
-        validate_zone([c],'grass')
+        validate_zone([c],'lightning')
+
+    def mixed_duel(self,effect,cost=(),retreat=False,ability='',bench_energy=None):
+        a=Card('lead','Fixture Mixed Lead','pokemon',hp=150,points=1,element='water',retreat=2,
+               attacks=(Attack('fixture-hit',cost,10,effect),),ability=ability)
+        b=Card('other','Fixture Mixed Foe','pokemon',hp=150,points=1,element='metal',retreat=2,
+               attacks=(Attack('fixture-hit',(),10,''),))
+        bench=Card('bench','Fixture Mixed Bench','pokemon',hp=120,points=1,element='water',
+                   attacks=(Attack('fixture-hit',(),10,''),))
+        decks=[[lead,lead,*[bench]*2,*[Card(f'fixture-{i}-{j}',f'Fixture {i}-{j}','pokemon',
+                 hp=70,points=1,element='water',attacks=(Attack('filler',(),10,''),)) for j in range(8) for _ in range(2)]]
+                 for i,lead in enumerate((a,b))]
+        game=CountedBattle(*decks,('water',),('metal',),seed=73,force_first=0)
+        for i,p in enumerate(game.players):
+            p.active=InPlay(decks[i][0],entered_at=-1,entered_active_at=-1)
+            p.bench=[];p.hand=[];p.deck=list(decks[i]);p.deck.remove(p.active.card)
+        p=game.players[0];p.active.energy=['fire','water','grass','fire']
+        p.energy_discard.update({'lightning':2,'grass':1})
+        if retreat or bench_energy is not None:
+            p.bench=[InPlay(bench,entered_at=-1,energy=list(bench_energy or []))];p.deck.remove(bench)
+        return game
+
+    def test_mixed_energy_order_cost_and_discard(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        cases=[('growth_spurt',('fire','water'),False),('discard_self_fire_2',('fire','fire'),False),
+               ('discard_2_self_random',(),False),('discard_all_self_energy',(),False),
+               ('',('metal',),True)]
+        for effect,cost,retreat in cases:
+            b=self.mixed_duel(effect,cost,retreat);p=b.players[0];m=p.active
+            before=list(m.energy);state=b.rng.getstate()
+            if retreat:self.assertIsNone(best_attack(m))
+            else:self.assertIsNotNone(best_attack(m))
+            rng=Random();rng.setstate(state)
+            if effect=='discard_2_self_random':
+                removed=[before.pop(rng.randrange(len(before))) for _ in range(2)]
+            pilot_turn(b)
+            if effect=='growth_spurt':self.assertEqual(m.energy,before+['grass'])
+            elif effect=='discard_self_fire_2':
+                self.assertEqual(m.energy,['water','grass']);self.assertEqual(p.energy_discard['fire'],2)
+            elif effect=='discard_2_self_random':
+                self.assertEqual(m.energy,before);self.assertEqual(p.energy_discard,Counter({'lightning':2,'grass':1})+Counter(removed))
+                self.assertEqual(b.rng.getstate(),rng.getstate())
+            elif effect=='discard_all_self_energy':
+                self.assertEqual(m.energy,[]);self.assertEqual(p.energy_discard,Counter({'lightning':2,'grass':1})+Counter(before))
+            elif retreat:
+                self.assertIsNot(p.active,m);self.assertEqual(m.energy,['grass','fire'])
+                self.assertEqual(p.energy_discard,Counter({'lightning':2,'grass':1,'fire':1,'water':1}))
+            if native:self.assertEqual(native(self.mixed_duel(effect,cost,retreat)),reference(self.mixed_duel(effect,cost,retreat)),effect)
+        b=self.mixed_duel('',('fire','fire','water'));p=b.players[0];m=p.active
+        self.assertIsNotNone(best_attack(m));m.energy=['fire','water','water','grass']
+        self.assertIsNone(best_attack(m))
+        _,ids=preflight(b);row=player_row(p,ids);m.energy.reverse()
+        self.assertNotEqual(row,player_row(p,ids))
+        m.energy.append('bogus')
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        m.energy.pop();p.energy_discard['metal']=-1
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        del p.energy_discard['metal'];p.energy_types=('water','fire')
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+
+    def test_mixed_ability_transfers_and_fixed_grant(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        cases=[
+            ('energy_plunder',['darkness','water','darkness','grass'],['fire','water','grass','fire','darkness','darkness'],['water','grass']),
+            ('wash_out',['water','fire','water','grass'],['fire','water','grass','fire','water','water'],['fire','grass']),
+            ('thunderclap_flash',[],['fire','water','grass','fire','lightning'],[]),
+        ]
+        for ability,units,active_after,bench_after in cases:
+            args=('',(),False,ability,units)
+            b=self.mixed_duel(*args);p=b.players[0];pilot_turn(b)
+            self.assertEqual(p.active.energy,active_after,ability)
+            self.assertEqual(p.bench[0].energy,bench_after,ability)
+            if native:self.assertEqual(native(self.mixed_duel(*args)),reference(self.mixed_duel(*args)),ability)
+
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
@@ -126,7 +202,7 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=855000000+i;prefix=i%5
+            seed=858000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
             self.assertEqual(n,native(b,use_cache=False,reuse_rng=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
