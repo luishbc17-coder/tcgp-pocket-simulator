@@ -1,6 +1,6 @@
 """Full native continuation research contract; no app integration.
 
-Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions, research and potion, no abilities/tools/stadium,
+Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions and five trainer effects, no abilities/tools/stadium,
 and five supported attack effects. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
@@ -13,16 +13,26 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=540
+VERSION=545
+MAX_WORDS=512
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1')
-TRAINERS={('supporter','research'):1,('item','potion'):2}
+TRAINERS={('supporter','research'):1,('item','potion'):2,('item','pokeball'):3,('supporter','serenas_choice'):4,('supporter','copycat'):5}
 
 class UnsupportedCheckpoint(ValueError):pass
+
+class CountedRandom(Random):
+    def __init__(self):
+        super().__init__(0);self.words=0
+    def getrandbits(self,k):
+        if not 1<=k<=32:raise ValueError('Unsupported RNG width')
+        self.words+=1
+        return super().getrandbits(k)
 
 class CountedBattle(Battle):
     def __init__(self,*args,**kwargs):
         self.coin_count=0
         super().__init__(*args,**kwargs)
+        rng=CountedRandom();rng.setstate(self.rng.getstate());self.rng=rng
     def _effect_coin(self,owner,source):
         self.coin_count+=1
         return super()._effect_coin(owner,source)
@@ -52,7 +62,7 @@ def catalog(b):
 
 def preflight(b):
     require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
-            and b.stadium is None and b.winner is None and type(b.rng) is Random and
+            and b.stadium is None and b.winner is None and type(b.rng) is CountedRandom and
             0<=b.turn<MAX_TURNS and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
     cards,ids=catalog(b)
     supported={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
@@ -93,13 +103,13 @@ def player_row(p,ids):
     for m in p.bench:result.extend(mon(m))
     return result
 
-def frame(b,ids,initial_coins):
-    return [b.turn,b.current,b.first,-1 if b.winner is None else b.winner,int(b.finished),b.coin_count-initial_coins,
+def frame(b,ids,initial_coins,initial_words):
+    return [b.turn,b.current,b.first,-1 if b.winner is None else b.winner,int(b.finished),b.coin_count-initial_coins,b.rng.words-initial_words,
             *player_row(b.players[0],ids),*player_row(b.players[1],ids)]
 
 def tape_for(b):
     rng=Random();rng.setstate(b.rng.getstate())
-    return [int(rng.choice((True,False))) for _ in range(MAX_TURNS)]
+    return [ctypes.c_int32(rng.getrandbits(32)).value for _ in range(MAX_WORDS)]
 
 def pack(b):
     cards,ids=preflight(b)
@@ -113,7 +123,7 @@ def pack(b):
             for e in a.cost:
                 if e!='colorless':mask|=1<<IDS[e]
             out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect)])
-    out.extend([b.turn,b.current,b.first,*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_TURNS,*tape_for(b)])
+    out.extend([b.turn,b.current,b.first,*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS,*tape_for(b)])
     return out
 
 def best_attack(mon):
@@ -122,8 +132,12 @@ def best_attack(mon):
 
 def pilot_turn(b):
     b.begin_turn();p=b.players[b.current]
-    research=next((c for c in p.hand if c.effect=='research'),None)
-    if research is not None:b.play_trainer(research)
+    supporter=next((c for c in p.hand if c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck),None)
+    if supporter is not None:b.play_trainer(supporter)
+    while any(c.kind=='pokemon' and c.stage==0 for c in p.deck):
+        item=next((c for c in p.hand if c.effect=='pokeball'),None)
+        if item is None:break
+        b.play_trainer(item)
     for c in tuple(p.hand):
         if c.effect=='potion' and p.active.damage:b.play_trainer(c,p.active)
     for c in tuple(p.hand):
@@ -144,21 +158,22 @@ def pilot_turn(b):
 
 def rng_after(state,n):
     rng=Random();rng.setstate(state)
-    for _ in range(n):rng.choice((True,False))
+    for _ in range(n):rng.getrandbits(32)
     return rng.getstate()
 
 def reference(b):
-    _,ids=preflight(b);start=b.coin_count;state=b.rng.getstate()
-    trace=[frame(b,ids,start)]
+    _,ids=preflight(b);start=b.coin_count;words=b.rng.words;state=b.rng.getstate()
+    trace=[frame(b,ids,start,words)]
     while not b.finished:
-        pilot_turn(b);trace.append(frame(b,ids,start))
-    consumed=trace[-1][5]
+        pilot_turn(b);trace.append(frame(b,ids,start,words))
+    consumed=trace[-1][6]
+    if consumed>MAX_WORDS:raise ValueError('RNG tape exhausted')
     if rng_after(state,consumed)!=b.rng.getstate():raise ValueError('Unmodeled RNG consumption')
     return trace,b.rng.getstate()
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_540
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_545
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*65536)()
@@ -169,11 +184,11 @@ class NativeRollout:
         i=0;frames=[]
         while i<n:
             size=self.out[i];i+=1
-            if size<6 or size>n-i:raise ValueError('Invalid trace boundary')
+            if size<7 or size>n-i:raise ValueError('Invalid trace boundary')
             frames.append(list(self.out[i:i+size]));i+=size
-        if len(frames)>MAX_TURNS+1 or frames[-1][4]!=1 or not 0<=frames[-1][5]<=MAX_TURNS:
+        if len(frames)>MAX_TURNS+1 or frames[-1][4]!=1 or not 0<=frames[-1][5]<=MAX_TURNS or not 0<=frames[-1][6]<=MAX_WORDS:
             raise ValueError('Native incomplete result')
-        return frames,rng_after(b.rng.getstate(),frames[-1][5])
+        return frames,rng_after(b.rng.getstate(),frames[-1][6])
 
 def fixture(seed,prefix=0):
     """Synthetic, not competitive/meta decks; initialization uses real Python Battle."""
@@ -181,7 +196,10 @@ def fixture(seed,prefix=0):
     decks=[];zones=[]
     for side in (0,1):
         zone=rng.choice(KINDS[:8]);zones.append(zone);deck=[]
-        for i in range(10 if seed%4==0 else 8):
+        trainer_keys=list(TRAINERS) if seed%4 else []
+        if seed%4==1:trainer_keys=trainer_keys[:3]
+        elif seed%4==2:trainer_keys=trainer_keys[1:]
+        for i in range(10-len(trainer_keys)):
             attacks=[]
             for j in range(1+rng.randrange(2)):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
@@ -195,7 +213,7 @@ def fixture(seed,prefix=0):
                 retreat=rng.randrange(3),attacks=tuple(attacks))
             deck.extend((c,c))
         if seed%4:
-            for k,e in TRAINERS:
+            for k,e in trainer_keys:
                 c=Card(f'{side}-{e}',f'Fixture {side}-{e}',k,effect=e)
                 deck.extend((c,c))
         decks.append(deck)
