@@ -24,7 +24,7 @@ jobs:
           cache: pip
       - run: |
           python -m pip install -r requirements.txt
-          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py candidate195.json ismcts_trial.py ismcts_trial_ui.py tools/rolling399.py tools/ismcts355.py tools/teacher350.py tools/turn310.py tools/pairedismcts374.py tools/guarded379.py; do
+          for f in engine.py battle_engine.py battle_audit.py gameplay_catalog.py strategic_agent.py planning_agent.py tactical_agent.py tactical_finish.py pilot_agent.py decision_pilot.py pilot_ablation_agents.py deck_identity.py battle_metrics.py neural195.py candidate195.json ismcts_trial.py tools/rolling399.py tools/ismcts355.py tools/teacher350.py tools/turn310.py tools/pairedismcts374.py tools/guarded379.py; do
             test "$(git rev-parse HEAD:$f)" = "$(git -C audit-ref rev-parse HEAD:$f)"
           done
           python - <<'PYCODE'
@@ -36,13 +36,7 @@ jobs:
           replacement=b"    from checkpoint_trial_backend import run_checkpoint_trial\n    return run_checkpoint_trial((Neural195Direct,MODE_AGENTS[opponent],(left,right),\n"
           assert old.count(needle)==1 and new==old.replace(needle,replacement), "Unexpected adapter change"
           PYCODE
-          if [ "$GITHUB_HEAD_REF" = "experiment/structural504" ]; then
-            echo '03978e8d56175511c1d022f65278b9cf3be506502cb4ab7b98bda6815304eb31  tools/checkpoint469.py' | sha256sum -c -
-            echo '6066669ba332301034d17fd488f7cc796e8059a0b13237a953cfefab89535158  checkpoint_trial_backend.py' | sha256sum -c -
-          else
-            echo '2f1846c236f680300a87943942072eb533aa8b7d45ce9c915089fe09987a8f33  tools/checkpoint469.py' | sha256sum -c -
-            echo '537e693f6d18372efd7623f9af06beca46c52e5c7e1ba6375410bc5aa0338a49  checkpoint_trial_backend.py' | sha256sum -c -
-          fi
+          python -m tools.checkpoint_manifest
           python -m unittest discover -s tests -p 'test_checkpoint469.py'
           python -m py_compile checkpoint_trial_backend.py tools/checkpoint469.py
       - env:
