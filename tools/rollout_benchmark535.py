@@ -76,12 +76,12 @@ def family(reason):
  
 def registered_pairs(eligible,lib):
     if not eligible:raise ValueError('No registered decks passed the intended scope')
-    native=NativeRollout(lib);python_cache=CatalogCache();names=sorted(eligible)[:96];rows=[];wall={'python':0.,'rust':0.};opening_wall=dict(wall)
+    native=NativeRollout(lib);python_cache=CatalogCache();names=sorted(eligible);rows=[];wall={'python':0.,'rust':0.};opening_wall=dict(wall)
     for i,left in enumerate(names):
         # Every selected roster is tested against itself and adjacent roster, in both seats.
         for right in sorted({left,names[(i+1)%len(names)],names[(i-1)%len(names)]}):
             for k in range(32):
-                seed=868400000+len(rows)
+                seed=869400000+len(rows)
                 cards0,z0=eligible[left];cards1,z1=eligible[right]
                 results={}
                 for mode in ('python','rust') if k%2==0 else ('rust','python'):
@@ -97,19 +97,62 @@ def registered_pairs(eligible,lib):
     Path('registered675.json').write_text(json.dumps(rows,allow_nan=False))
     return dict(rosters_tested=names,paired_continuations=len(rows),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,opening_wall_seconds=opening_wall,mean_seconds_per_continuation={m:wall[m]/len(rows) for m in wall},mean_seconds_including_python_opening={m:(wall[m]+opening_wall[m])/len(rows) for m in wall},speedup=wall['python']/wall['rust'],scope='Registered lists, Python opening, constrained common pilot; self + adjacent opponents in both seats, 32 pairs per ordered matchup; not standard IA.')
 
+def python_registry_smoke(specs,agent_type=None,battle_type=None):
+    """All compiled rosters, existing Python policy, no claim of native parity."""
+    from battle_engine import Battle,MAX_TURNS
+    if agent_type is None:
+        from planning_agent import PlanningAgentV0914
+        agent_type=PlanningAgentV0914
+    if battle_type is None:battle_type=Battle
+    names=sorted(specs);rows=[]
+    for i,left in enumerate(names):
+        right=names[(i+1)%len(names)]
+        for leg in (0,1):
+            seed=870500000+i*2+leg
+            ordered=(left,right) if leg==0 else (right,left)
+            cards,zones=zip(*(specs[n] for n in ordered))
+            start=perf_counter()
+            row=dict(left=ordered[0],right=ordered[1],seed=seed,first=0,backend='python',
+                     policy='PlanningAgentV0914',ok=False)
+            try:
+                agents=[agent_type({}),agent_type({})]
+                for a,roster in zip(agents,cards):
+                    if hasattr(a,'configure_own_deck'):a.configure_own_deck(roster)
+                opens=tuple(getattr(a,'select_opening',None) for a in agents)
+                b=battle_type(list(cards[0]),list(cards[1]),*zones,seed=seed,force_first=0,opening_selectors=opens)
+                for _ in range(MAX_TURNS+1):
+                    if b.finished:break
+                    agents[b.current].play_turn(b)
+                if not b.finished or b.winner not in (None,0,1) or not 0<=b.turn<=MAX_TURNS:
+                    raise ValueError('Invalid or incomplete terminal state')
+                row.update(ok=True,winner=b.winner,turns=b.turn,points=[p.points for p in b.players])
+            except Exception as exc:
+                row['error']=f'{type(exc).__name__}: {exc}'
+            row['elapsed_seconds']=perf_counter()-start
+            rows.append(row)
+    complete={n for r in rows if r['ok'] for n in (r['left'],r['right'])}
+    failed={n for r in rows if not r['ok'] for n in (r['left'],r['right'])}
+    ok=[r for r in rows if r['ok']]
+    return rows,dict(policy='PlanningAgentV0914',requested_decks=len(names),decks_with_successful_game=len(complete),
+        decks_all_scheduled_games_passed=len(complete-failed),games=len(rows),passed=len(ok),failed=len(rows)-len(ok),
+        mean_seconds=sum(r['elapsed_seconds'] for r in ok)/len(ok) if ok else None,
+        max_seconds=max((r['elapsed_seconds'] for r in ok),default=None),
+        scope='Existing Python engine and frozen planning reference, neighboring rosters in both seats; technical smoke only; no training or native equivalence.')
+
 def coverage(path,lib):
     # Existing user deck registry; no roster edits, no promotion.
     from tools.prospective68 import eligible_decks
     from gameplay_catalog import compile_deck
     catalog=json.loads(Path(path).read_text())
     decks=eligible_decks()
-    total=compiled=eligible=0;reasons={};near={};blockers={};family_counts={};family_only={};hist={};family_hist={};closest=[];eligible_specs={}
+    total=compiled=eligible=0;reasons={};near={};blockers={};family_counts={};family_only={};hist={};family_hist={};closest=[];eligible_specs={};compiled_specs={};registry={}
     for key,spec in decks.items():
         total+=1
         cards,err=compile_deck(spec['cards'],catalog)
         if err:
+            registry[str(key)]=dict(deck=str(key),route='blocked_compile',errors=err,native_eligible=False)
             reasons['cannot_compile']=reasons.get('cannot_compile',0)+1;continue
-        compiled+=1
+        compiled+=1;compiled_specs[str(key)]=(cards,tuple(spec['energy_types']))
         all_reasons=set()
         if len(spec['energy_types'])!=1 or len(cards)!=20:all_reasons.add('zone/deck length')
         for c in cards:
@@ -142,10 +185,29 @@ def coverage(path,lib):
             validate_zone(cards,spec['energy_types'][0])
         except UnsupportedCheckpoint as e:
             reasons[str(e)]=reasons.get(str(e),0)+1
+            registry[str(key)]=dict(deck=str(key),route='python_reference_only',native_eligible=False,blockers=sorted(all_reasons),rejection=str(e))
             continue
         eligible+=1;eligible_specs[str(key)]=(cards,tuple(spec['energy_types']))
+        registry[str(key)]=dict(deck=str(key),route='native_candidate',native_eligible=True,blockers=[])
     actual=registered_pairs(eligible_specs,lib)
-    out=dict(registered_pairs=actual,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
+    if set(actual['rosters_tested'])!=set(eligible_specs):raise ValueError('Native candidates omitted')
+    # This audit never changes roster definitions or switches the production policy.
+    rows,smoke=python_registry_smoke(compiled_specs)
+    by_deck={n:[] for n in compiled_specs}
+    for row in rows:
+        for n in {row['left'],row['right']}:by_deck[n].append(row)
+    for n,entry in registry.items():
+        games=by_deck.get(n,[])
+        entry.update(signature=decks[n]['signature'],energy_types=list(decks[n]['energy_types']),
+                     native_paired_verified=n in eligible_specs,python_games=len(games),
+                     python_games_passed=sum(r['ok'] for r in games),
+                     python_smoke_passed=bool(games) and all(r['ok'] for r in games))
+    if len(registry)!=total or set(registry)!=set(map(str,decks)):raise ValueError('Registry omitted')
+    Path('registry676.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
+         native_pairs=actual['paired_continuations'],scope='Audit routes only; no runtime integration or release'),allow_nan=False))
+    print('REGISTRY676',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
+          python_reference_only=compiled-eligible,compile_blocked=total-compiled,python_smoke=smoke),allow_nan=False),flush=True)
+    out=dict(registered_pairs=actual,python_registry_smoke=smoke,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              family_deck_counts=family_counts,family_only_candidates=family_only,blocker_count_histogram=hist,family_count_histogram=family_hist,
              closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:32],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
@@ -173,6 +235,12 @@ def report():
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
     cov=json.loads(Path('coverage675.json').read_text())
+    registry=json.loads(Path('registry676.json').read_text())
+    manifest=registry['decks']
+    if len(manifest)!=cov['registered_candidates'] or len({r['deck'] for r in manifest})!=len(manifest):raise ValueError('Incomplete all-deck manifest')
+    if sum(r['native_paired_verified'] for r in manifest)!=cov['native_subset_eligible']:raise ValueError('Native coverage mismatch')
+    smoke=cov['python_registry_smoke']
+    if len(registry['python_games'])!=smoke['games'] or sum(r['ok'] for r in registry['python_games'])!=smoke['passed']:raise ValueError('Python coverage mismatch')
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
     if len(profiles)!=WORKERS*(PER//8) or any(not all(math.isfinite(v) and v>0 for v in p.values()) for p in profiles):raise ValueError('Incomplete phase profile')
     phases={k:sum(p[k] for p in profiles)/len(profiles) for k in profiles[0]}
@@ -193,6 +261,7 @@ def report():
             'One native call per complete continuation; unsupported states rejected before entry.'])
     Path('metrics675.json').write_text(json.dumps(out,allow_nan=False))
     print('ROLLOUT675',json.dumps(out,allow_nan=False))
+    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry676.json')
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
