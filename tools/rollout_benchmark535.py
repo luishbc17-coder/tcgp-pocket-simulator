@@ -9,7 +9,7 @@ from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_car
 
 WORKERS=8
 PER=128
-START=843_000_000
+START=845_000_000
 
 def run(worker,mode,lib):
     if not 0<=worker<WORKERS or mode not in ('python','rust'):raise ValueError('Worker/mode')
@@ -26,8 +26,8 @@ def run(worker,mode,lib):
         frames,_=result
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
-            terminal=frames[-1][:7],wall=wall,cpu=cpu))
-    Path(f'rollout565-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+            terminal=frames[-1][:8],wall=wall,cpu=cpu))
+    Path(f'rollout570-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def family(reason):
@@ -53,11 +53,12 @@ def family(reason):
  
 def registered_pairs(eligible,lib):
     if not eligible:raise ValueError('No registered decks passed the intended scope')
-    native=NativeRollout(lib);names=sorted(eligible)[:8];rows=[];wall={'python':0.,'rust':0.}
-    for left in names:
-        for right in names:
+    native=NativeRollout(lib);names=sorted(eligible)[:32];rows=[];wall={'python':0.,'rust':0.}
+    for i,left in enumerate(names):
+        # Every selected roster is tested against itself and adjacent roster, in both seats.
+        for right in sorted({left,names[(i+1)%len(names)],names[(i-1)%len(names)]}):
             for k in range(32):
-                seed=843400000+len(rows)
+                seed=845400000+len(rows)
                 cards0,z0=eligible[left];cards1,z1=eligible[right]
                 results={}
                 for mode in ('python','rust') if k%2==0 else ('rust','python'):
@@ -65,9 +66,9 @@ def registered_pairs(eligible,lib):
                     t=perf_counter();result=(reference if mode=='python' else native)(b);elapsed=perf_counter()-t
                     wall[mode]+=elapsed;results[mode]=result
                 if results['python']!=results['rust']:raise ValueError(f'Registered trajectory mismatch {left} {right} {seed}')
-                trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:7],digest=digest(results['python'])))
-    Path('registered565.json').write_text(json.dumps(rows,allow_nan=False))
-    return dict(rosters_tested=names,paired_continuations=len(rows),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,speedup=wall['python']/wall['rust'],scope='Registered lists, real Python opening, constrained common test pilot; not standard IA.')
+                trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:8],digest=digest(results['python'])))
+    Path('registered570.json').write_text(json.dumps(rows,allow_nan=False))
+    return dict(rosters_tested=names,paired_continuations=len(rows),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,speedup=wall['python']/wall['rust'],scope='Registered lists, Python opening, constrained common pilot; self + adjacent opponents in both seats, 32 pairs per ordered matchup; not standard IA.')
 
 def coverage(path,lib):
     # Existing user deck registry; no roster edits, no promotion.
@@ -120,8 +121,8 @@ def coverage(path,lib):
              closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:10],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage565.json').write_text(json.dumps(out))
-    print('COVERAGE565',json.dumps(out))
+    Path('coverage570.json').write_text(json.dumps(out))
+    print('COVERAGE570',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -129,7 +130,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout565-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout570-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -142,7 +143,7 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage565.json').read_text())
+    cov=json.loads(Path('coverage570.json').read_text())
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
     out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
@@ -156,8 +157,8 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics565.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT565',json.dumps(out,allow_nan=False))
+    Path('metrics570.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT570',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
