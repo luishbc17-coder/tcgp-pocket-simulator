@@ -2,11 +2,12 @@
 // No cross-language callbacks, no hidden randomness: consume supplied Python choice tape.
 use std::slice;
 const MAX_TURNS:i32=30;
+const MAX_WORDS:i32=512;
 #[derive(Clone)] struct Attack {cost:i32,mask:i32,damage:i32,coin:i32}
 #[derive(Clone)] struct Card {hp:i32,points:i32,retreat:i32,element:i32,weakness:i32,kind:i32,stage:i32,name:i32,parent:i32,attacks:Vec<Attack>}
 #[derive(Clone)] struct Mon {card:usize,damage:i32,energy:i32,entered:i32,active_at:i32,evolved:i32,stack:Vec<usize>}
 struct Player {zone:i32,points:i32,turns:i32,used:i32,retreated:i32,available:i32,discard_energy:i32,supporter:i32,items:Vec<usize>,deck:Vec<usize>,hand:Vec<usize>,discard:Vec<usize>,active:Option<Mon>,bench:Vec<Mon>}
-struct State {turn:i32,current:usize,first:usize,winner:i32,finished:bool,consumed:usize,p:[Player;2]}
+struct State {turn:i32,current:usize,first:usize,winner:i32,finished:bool,consumed:usize,coins:usize,p:[Player;2]}
 struct Read<'a>{s:&'a[i32],i:usize}
 impl<'a> Read<'a>{
  fn get(&mut self)->Option<i32>{let v=*self.s.get(self.i)?;self.i+=1;Some(v)}
@@ -27,7 +28,7 @@ fn mon_row(m:&Mon,out:&mut Vec<i32>){out.extend([m.card as i32,m.damage,m.energy
 fn list_row(x:&[usize],out:&mut Vec<i32>){out.push(x.len() as i32);out.extend(x.iter().map(|&v|v as i32));}
 fn frame(s:&State,out:&mut Vec<i32>){
  let offset=out.len();out.push(0);
- out.extend([s.turn,s.current as i32,s.first as i32,s.winner,s.finished as i32,s.consumed as i32]);
+ out.extend([s.turn,s.current as i32,s.first as i32,s.winner,s.finished as i32,s.coins as i32,s.consumed as i32]);
  for p in &s.p {
   out.extend([p.zone,p.points,p.turns,p.used,p.retreated,p.available,p.discard_energy,p.supporter]);
   list_row(&p.deck,out);list_row(&p.hand,out);list_row(&p.discard,out);list_row(&p.items,out);
@@ -46,11 +47,37 @@ fn best_attack(m:&Mon,zone:i32,c:&[Card])->Option<usize>{
  }
  best
 }
+// Exact CPython randbelow for n <= 2^31: high bits, rejection, one 32-bit word per attempt.
+fn below(n:usize,tape:&[i32],pos:&mut usize)->Option<usize>{
+ if n==0||n>i32::MAX as usize{return None;}
+ let k=usize::BITS-n.leading_zeros();
+ loop{let word=*tape.get(*pos)? as u32;*pos+=1;let v=(word>>(32-k)) as usize;if v<n{return Some(v);}}
+}
+fn shuffle(x:&mut [usize],tape:&[i32],pos:&mut usize)->Option<()>{
+ for i in (1..x.len()).rev(){let j=below(i+1,tape,pos)?;x.swap(i,j);}Some(())
+}
+fn draw(p:&mut Player,n:usize){for _ in 0..n{if p.hand.len()<10{if let Some(id)=p.deck.pop(){p.hand.push(id)}}}}
 fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  let i=s.current;let j=1-i;let first_turn=s.turn==0 && i==s.first;
- let p=&mut s.p[i];p.turns+=1;p.supporter=0;p.used=0;p.retreated=0;p.available=if first_turn{0}else{1};
+ let other_hand=s.p[j].hand.len();let p=&mut s.p[i];p.turns+=1;p.supporter=0;p.used=0;p.retreated=0;p.available=if first_turn{0}else{1};
  if !first_turn && p.hand.len()<10 {if let Some(card)=p.deck.pop(){p.hand.push(card)}}
- if let Some(k)=p.hand.iter().position(|&id|c[id].kind==1){p.hand.remove(k);p.supporter=1;for _ in 0..2{if p.hand.len()<10{if let Some(id)=p.deck.pop(){p.hand.push(id)}}}}
+ if let Some(k)=p.hand.iter().position(|&id|c[id].kind==1||c[id].kind==5||(c[id].kind==4&&!p.deck.is_empty())){
+  let kind=c[p.hand.remove(k)].kind;p.supporter=1;
+  if kind==1{draw(p,2);}
+  else if kind==5{p.deck.append(&mut p.hand);shuffle(&mut p.deck,tape,&mut s.consumed)?;draw(p,other_hand);}
+  else {let mut viewed=Vec::new();for _ in 0..3{if let Some(id)=p.deck.pop(){viewed.push(id);}}
+   let priority=|id:usize|{let d=&c[id];(match d.kind{0=>4,2|3=>3,_=>2},d.stage,d.hp)};
+   let mut chosen=0;for k in 1..viewed.len(){if priority(viewed[k])>priority(viewed[chosen]){chosen=k;}}
+   p.hand.push(viewed.remove(chosen));p.deck.extend(viewed);shuffle(&mut p.deck,tape,&mut s.consumed)?;
+  }
+ }
+ loop{let basics:Vec<usize>=p.deck.iter().copied().filter(|&id|c[id].kind==0&&c[id].stage==0).collect();
+  if basics.is_empty(){break;}
+  if let Some(k)=p.hand.iter().position(|&id|c[id].kind==3){
+   let found=basics[below(basics.len(),tape,&mut s.consumed)?];
+   let loc=p.deck.iter().position(|&id|id==found)?;p.deck.remove(loc);p.items.push(p.hand.remove(k));p.hand.push(found);
+  }else{break;}
+ }
  while p.active.as_ref()?.damage>0{if let Some(k)=p.hand.iter().position(|&id|c[id].kind==2){p.items.push(p.hand.remove(k));let m=p.active.as_mut()?;m.damage=(m.damage-20).max(0);}else{break;}}
  while p.bench.len()<3{if let Some(k)=p.hand.iter().position(|&id|c[id].kind==0 && c[id].stage==0){let card=p.hand.remove(k);p.bench.push(Mon{card,damage:0,energy:0,entered:s.turn,active_at:-1,evolved:-1,stack:Vec::new()});}else{break;}}
  if p.turns>1{for m in p.active.iter_mut().chain(p.bench.iter_mut()){if m.entered==s.turn||m.evolved==s.turn{continue;}let old=&c[m.card];if let Some(k)=p.hand.iter().position(|&id|c[id].kind==0&&c[id].stage==old.stage+1&&c[id].parent==old.name&&c[id].hp>m.damage){m.stack.push(m.card);m.card=p.hand.remove(k);m.evolved=s.turn;}}}
@@ -70,7 +97,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  let mut hit=None;
  if let Some(k)=best_attack(a,p.zone,c){
   let attack=&c[a.card].attacks[k];let mut damage=attack.damage;
-  if attack.coin==1 {damage+=30*(*tape.get(s.consumed)?);s.consumed+=1}
+  if attack.coin==1 {damage+=30*(below(2,tape,&mut s.consumed)?==0) as i32;s.coins+=1}
   if attack.coin==2{damage+=30*p.bench.len() as i32;}
   let element=c[a.card].element;
   if attack.coin==3{let m=p.active.as_mut()?;m.damage=(m.damage-30).max(0);}
@@ -98,28 +125,29 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  Some(())
 }
 fn run(input:&[i32])->Option<Vec<i32>>{
- let mut r=Read{s:input,i:0};if r.get()?!=540{return None;}
+ let mut r=Read{s:input,i:0};if r.get()?!=545{return None;}
  let count=r.range(1,80)?;let mut cards=Vec::new();
  for _ in 0..count{
-  let kind=r.range(0,2)?;let stage=r.range(0,2)?;let name=r.range(0,79)?;let parent=r.range(-1,79)?;let hp=r.range(if kind==0{1}else{0},500)?;let points=r.range(if kind==0{1}else{0},3)?;let retreat=r.range(0,10)?;let element=r.range(0,8)?;let weakness=r.range(-1,8)?;let n=r.range(if kind==0{1}else{0},4)?;let mut attacks=Vec::new();
+  let kind=r.range(0,5)?;let stage=r.range(0,2)?;let name=r.range(0,79)?;let parent=r.range(-1,79)?;let hp=r.range(if kind==0{1}else{0},500)?;let points=r.range(if kind==0{1}else{0},3)?;let retreat=r.range(0,10)?;let element=r.range(0,8)?;let weakness=r.range(-1,8)?;let n=r.range(if kind==0{1}else{0},4)?;let mut attacks=Vec::new();
   for _ in 0..n{let cost=r.range(0,10)?;let mask=r.range(0,255)?;let damage=r.range(0,500)?;let coin=r.range(0,4)?;attacks.push(Attack{cost,mask,damage,coin});}
   cards.push(Card{hp,points,retreat,element,weakness,kind,stage,name,parent,attacks});
  }
  let turn=r.range(0,MAX_TURNS-1)?;let current=r.range(0,1)? as usize;let first=r.range(0,1)? as usize;
  let p0=r.player(&cards,turn)?;let p1=r.player(&cards,turn)?;
- let tape_n=r.range(MAX_TURNS,MAX_TURNS)?;let mut tape=Vec::new();for _ in 0..tape_n{tape.push(r.range(0,1)?)}
+ let tape_n=r.range(MAX_WORDS,MAX_WORDS)?;let mut tape=Vec::new();for _ in 0..tape_n{tape.push(r.get()?)}
  if r.i!=input.len() || current!=(first+(turn as usize)%2)%2{return None;}
- let mut s=State{turn,current,first,winner:-1,finished:false,consumed:0,p:[p0,p1]};
+ let mut s=State{turn,current,first,winner:-1,finished:false,consumed:0,coins:0,p:[p0,p1]};
  let mut out=Vec::new();frame(&s,&mut out);
  while !s.finished{step(&mut s,&cards,&tape)?;frame(&s,&mut out);}
  Some(out)
 }
-#[no_mangle] pub unsafe extern "C" fn rollout_540(input:*const i32,len:usize,output:*mut i32,cap:usize)->isize{
+#[no_mangle] pub unsafe extern "C" fn rollout_545(input:*const i32,len:usize,output:*mut i32,cap:usize)->isize{
  if input.is_null()||output.is_null()||len>16384||cap>65536{return -1;}
  match run(slice::from_raw_parts(input,len)){Some(v) if v.len()<=cap=>{std::ptr::copy_nonoverlapping(v.as_ptr(),output,v.len());v.len() as isize},_=>-1}
 }
 #[cfg(test)] mod tests{
  use super::*;
- #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[540,1,0]).is_none());}
+ #[test] fn rejection_and_shuffle(){let tape=[-1i32,0,1073741824,0];let mut pos=0;assert_eq!(below(2,&tape,&mut pos),Some(0));assert_eq!(pos,2);let mut a=[0,1,2];assert_eq!(shuffle(&mut a,&tape,&mut pos),Some(()));assert_eq!(a,[2,0,1]);assert_eq!(pos,4);assert_eq!(below(1,&tape,&mut pos),None);}
+ #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[545,1,0]).is_none());}
 }
 
