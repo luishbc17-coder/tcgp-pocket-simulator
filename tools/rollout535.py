@@ -1,6 +1,6 @@
 """Full native continuation research contract; no app integration.
 
-Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions and five trainer effects, no abilities/tools/stadium,
+Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions and eight trainer effects, no abilities/tools/stadium,
 and five supported attack effects. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
@@ -15,10 +15,10 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=545
+VERSION=555
 MAX_WORDS=512
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1')
-TRAINERS={('supporter','research'):1,('item','potion'):2,('item','pokeball'):3,('supporter','serenas_choice'):4,('supporter','copycat'):5}
+TRAINERS={('supporter','research'):1,('item','potion'):2,('item','pokeball'):3,('supporter','serenas_choice'):4,('supporter','copycat'):5,('item','x_speed'):6,('item','red_card'):7,('item','super_potion'):8}
 
 class UnsupportedCheckpoint(ValueError):pass
 
@@ -68,7 +68,7 @@ def preflight(b):
             0<=b.turn<MAX_TURNS and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
     cards,ids=catalog(b)
     supported={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
-               'supporter_used','discarded_items','energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
+               'supporter_used','retreat_discount','discarded_items','energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
     mon_fields={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions'}
     for p in b.players:
         require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
@@ -76,7 +76,7 @@ def preflight(b):
         require(set(vars(p))==set(vars(default)) and all(getattr(p,f.name)==getattr(default,f.name)
             for f in fields(Player) if f.name not in supported),'Unsupported player effect state')
         require(p.zone_next==zone and p.zone_energy in (None,zone) and p.active is not None and
-                len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30,'Invalid board')
+                len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30 and 0<=p.retreat_discount<=20,'Invalid board')
         require(all(k==zone or v==0 for k,v in p.energy_discard.items()) and 0<=p.energy_discard[zone]<=60,'Unsupported discarded energy')
         physical=[*p.deck,*p.hand,*p.discarded_pokemon,*p.discarded_items,*[c for m in p.all_in_play() for c in (*m.pre_evolutions,m.card)]]
         present,roster=Counter(physical),Counter(p.starting_roster)
@@ -95,7 +95,7 @@ def preflight(b):
 
 def player_row(p,ids):
     zone=p.energy_types[0]
-    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),p.energy_discard[zone],int(p.supporter_used)]
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),p.energy_discard[zone],int(p.supporter_used),p.retreat_discount]
     for seq in (p.deck,p.hand,p.discarded_pokemon,p.discarded_items):
         result.extend([len(seq),*(ids[c] for c in seq)])
     def mon(m):return [ids[m.card],m.damage,len(m.energy),m.entered_at,m.entered_active_at,m.evolved_at,len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
@@ -134,15 +134,20 @@ def best_attack(mon):
     return max(paid,key=lambda a:a.damage+15*int(a.effect=='coin_bonus_30')) if paid else None
 
 def pilot_turn(b):
-    b.begin_turn();p=b.players[b.current]
+    b.begin_turn();p=b.players[b.current];foe=b.players[1-b.current]
     supporter=next((c for c in p.hand if c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck),None)
     if supporter is not None:b.play_trainer(supporter)
     while any(c.kind=='pokemon' and c.stage==0 for c in p.deck):
         item=next((c for c in p.hand if c.effect=='pokeball'),None)
         if item is None:break
         b.play_trainer(item)
+    if len(foe.hand)>3:
+        red=next((c for c in p.hand if c.effect=='red_card'),None)
+        if red is not None:b.play_trainer(red)
     for c in tuple(p.hand):
         if c.effect=='potion' and p.active.damage:b.play_trainer(c,p.active)
+    for c in tuple(p.hand):
+        if c.effect=='super_potion' and p.active.damage and p.active.energy:b.play_trainer(c,p.active)
     for c in tuple(p.hand):
         if len(p.bench)<3 and c.kind=='pokemon' and c.stage==0:b.bench_basic(c)
     if p.turns_taken>1:
@@ -151,6 +156,9 @@ def pilot_turn(b):
             evo=next((c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1 and c.evolves_from.casefold()==m.hand_parent() and c.hp>m.damage),None)
             if evo is not None:b.evolve(m,evo)
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
+    if best_attack(p.active) is None and p.bench:
+        for c in tuple(p.hand):
+            if c.effect=='x_speed' and Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium)>0:b.play_trainer(c)
     if best_attack(p.active) is None and len(p.active.energy)>=Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium):
         choices=[(m,best_attack(m)) for m in p.bench]
         choices=[(m,a) for m,a in choices if a is not None]
@@ -176,7 +184,7 @@ def reference(b):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_545
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_555
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*65536)()
@@ -201,9 +209,8 @@ def fixture(seed,prefix=0):
     decks=[];zones=[]
     for side in (0,1):
         zone=rng.choice(KINDS[:8]);zones.append(zone);deck=[]
-        trainer_keys=list(TRAINERS) if seed%4 else []
-        if seed%4==1:trainer_keys=trainer_keys[:3]
-        elif seed%4==2:trainer_keys=trainer_keys[1:]
+        all_trainers=list(TRAINERS);cohort=seed%8
+        trainer_keys=[] if cohort==0 else [all_trainers[(cohort-1+j)%len(all_trainers)] for j in range(5)]
         for i in range(10-len(trainer_keys)):
             attacks=[]
             for j in range(1+rng.randrange(2)):
@@ -217,7 +224,7 @@ def fixture(seed,prefix=0):
                 points=rng.choice((1,1,1,2,3)),element=rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
                 retreat=rng.randrange(3),attacks=tuple(attacks))
             deck.extend((c,c))
-        if seed%4:
+        if trainer_keys:
             for k,e in trainer_keys:
                 c=Card(f'{side}-{e}',f'Fixture {side}-{e}',k,effect=e)
                 deck.extend((c,c))
