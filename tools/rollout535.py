@@ -1,8 +1,7 @@
 """Full native continuation research contract; no app integration.
 
-Input is an actual Python Battle between-turn checkpoint. Scope: all-Basic
-mono-energy decks, no abilities/tools/trainers/stadium, plain and coin-bonus
-attacks. A deterministic test pilot drives both backends, NOT the standard IA.
+Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions, research and potion, no abilities/tools/stadium,
+and five supported attack effects. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
 import hashlib
@@ -14,7 +13,9 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=535
+VERSION=540
+EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1')
+TRAINERS={('supporter','research'):1,('item','potion'):2}
 
 class UnsupportedCheckpoint(ValueError):pass
 
@@ -30,13 +31,16 @@ def require(ok,message):
     if not ok:raise UnsupportedCheckpoint(message)
 
 def validate_card(c):
-    require(type(c) is Card and c.kind=='pokemon' and c.stage==0 and not c.evolves_from and
+    if (c.kind,c.effect) in TRAINERS:
+        require(type(c) is Card and not c.tags and not c.ability and not c.attacks,'Unsupported trainer metadata')
+        return
+    require(type(c) is Card and c.kind=='pokemon' and c.stage in (0,1,2) and bool(c.evolves_from)==bool(c.stage) and
         not c.ability and not c.effect and not c.tags and not c.second_type and
         type(c.hp) is int and 1<=c.hp<=500 and type(c.points) is int and 1<=c.points<=3 and
         type(c.retreat) is int and 0<=c.retreat<=10 and c.element in IDS and
         (not c.weakness or c.weakness in IDS) and 1<=len(c.attacks)<=4,'Unsupported card')
     for a in c.attacks:
-        require(type(a) is Attack and a.effect in ('','coin_bonus_30') and
+        require(type(a) is Attack and a.effect in EFFECTS and
             type(a.damage) is int and 0<=a.damage<=500 and type(a.cost) is tuple and
             len(a.cost)<=10 and all(e in IDS for e in a.cost),'Unsupported attack')
 
@@ -52,8 +56,8 @@ def preflight(b):
             0<=b.turn<MAX_TURNS and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
     cards,ids=catalog(b)
     supported={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
-               'energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
-    mon_fields={'card','damage','energy','entered_at','entered_active_at'}
+               'supporter_used','discarded_items','energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
+    mon_fields={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions'}
     for p in b.players:
         require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
         zone=p.energy_types[0];default=Player([],p.energy_types)
@@ -62,8 +66,9 @@ def preflight(b):
         require(p.zone_next==zone and p.zone_energy in (None,zone) and p.active is not None and
                 len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30,'Invalid board')
         require(all(k==zone or v==0 for k,v in p.energy_discard.items()) and 0<=p.energy_discard[zone]<=60,'Unsupported discarded energy')
-        physical=[*p.deck,*p.hand,*p.discarded_pokemon,*[m.card for m in p.all_in_play()]]
-        require(len(physical)==20 and Counter(physical)==Counter(p.starting_roster) and
+        physical=[*p.deck,*p.hand,*p.discarded_pokemon,*p.discarded_items,*[c for m in p.all_in_play() for c in (*m.pre_evolutions,m.card)]]
+        present,roster=Counter(physical),Counter(p.starting_roster)
+        require(not (present-roster) and all(c.kind=='supporter' for c in roster-present) and
                 all(c in ids for c in physical),'Physical inventory mismatch')
         for m in p.all_in_play():
             default_mon=InPlay(m.card)
@@ -71,15 +76,17 @@ def preflight(b):
                 all(getattr(m,f.name)==getattr(default_mon,f.name) for f in fields(InPlay) if f.name not in mon_fields),
                 'Unsupported in-play effect')
             require(type(m.damage) is int and 0<=m.damage<m.max_hp and len(m.energy)<=30 and
-                all(e==zone for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn,'Unsupported in-play values')
+                all(e==zone for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
+                len(m.pre_evolutions)==m.card.stage and all(c.kind=='pokemon' and c.stage==k for k,c in enumerate(m.pre_evolutions)) and
+                all(child.evolves_from.casefold()==parent.name.casefold() for parent,child in zip(m.pre_evolutions,(*m.pre_evolutions[1:],m.card))), 'Unsupported in-play values')
     return cards,ids
 
 def player_row(p,ids):
     zone=p.energy_types[0]
-    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),p.energy_discard[zone]]
-    for seq in (p.deck,p.hand,p.discarded_pokemon):
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),p.energy_discard[zone],int(p.supporter_used)]
+    for seq in (p.deck,p.hand,p.discarded_pokemon,p.discarded_items):
         result.extend([len(seq),*(ids[c] for c in seq)])
-    def mon(m):return [ids[m.card],m.damage,len(m.energy),m.entered_at,m.entered_active_at]
+    def mon(m):return [ids[m.card],m.damage,len(m.energy),m.entered_at,m.entered_active_at,m.evolved_at,len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
     result.append(int(p.active is not None))
     if p.active:result.extend(mon(p.active))
     result.append(len(p.bench))
@@ -97,13 +104,15 @@ def tape_for(b):
 def pack(b):
     cards,ids=preflight(b)
     out=[VERSION,len(cards)]
+    names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     for c in cards:
-        out.extend([c.hp,c.points,c.retreat,IDS[c.element],IDS[c.weakness] if c.weakness else -1,len(c.attacks)])
+        kind=TRAINERS.get((c.kind,c.effect),0)
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks)])
         for a in c.attacks:
             mask=0
             for e in a.cost:
                 if e!='colorless':mask|=1<<IDS[e]
-            out.extend([len(a.cost),mask,a.damage,int(a.effect=='coin_bonus_30')])
+            out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect)])
     out.extend([b.turn,b.current,b.first,*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_TURNS,*tape_for(b)])
     return out
 
@@ -113,7 +122,17 @@ def best_attack(mon):
 
 def pilot_turn(b):
     b.begin_turn();p=b.players[b.current]
-    while p.hand and len(p.bench)<3:b.bench_basic(p.hand[0])
+    research=next((c for c in p.hand if c.effect=='research'),None)
+    if research is not None:b.play_trainer(research)
+    for c in tuple(p.hand):
+        if c.effect=='potion' and p.active.damage:b.play_trainer(c,p.active)
+    for c in tuple(p.hand):
+        if len(p.bench)<3 and c.kind=='pokemon' and c.stage==0:b.bench_basic(c)
+    if p.turns_taken>1:
+        for m in p.all_in_play():
+            if m.entered_at==b.turn or m.evolved_at==b.turn:continue
+            evo=next((c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1 and c.evolves_from.casefold()==m.hand_parent() and c.hp>m.damage),None)
+            if evo is not None:b.evolve(m,evo)
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
     if best_attack(p.active) is None and len(p.active.energy)>=Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium):
         choices=[(m,best_attack(m)) for m in p.bench]
@@ -139,7 +158,7 @@ def reference(b):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_535
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_540
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*65536)()
@@ -162,17 +181,23 @@ def fixture(seed,prefix=0):
     decks=[];zones=[]
     for side in (0,1):
         zone=rng.choice(KINDS[:8]);zones.append(zone);deck=[]
-        for i in range(10):
+        for i in range(10 if seed%4==0 else 8):
             attacks=[]
             for j in range(1+rng.randrange(2)):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
-                damage=rng.randrange(0,91,10);effect=rng.choice(('','coin_bonus_30'))
+                damage=rng.randrange(0,91,10);effect=rng.choice(EFFECTS)
                 if seed%16==0:damage,effect=0,''  # explicit turn-limit draw
                 attacks.append(Attack(f'fixture-{side}-{i}-{j}',cost,damage,effect))
-            c=Card(f'{side}-{i}',f'Fixture {side}-{i}','pokemon',hp=rng.randrange(50,151,10),
+            stage=(i%3 if seed%4 else 0)
+            parent=f'Fixture {side}-{i-1}' if stage else ''
+            c=Card(f'{side}-{i}',f'Fixture {side}-{i}','pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
                 retreat=rng.randrange(3),attacks=tuple(attacks))
             deck.extend((c,c))
+        if seed%4:
+            for k,e in TRAINERS:
+                c=Card(f'{side}-{e}',f'Fixture {side}-{e}',k,effect=e)
+                deck.extend((c,c))
         decks.append(deck)
     def fresh():return CountedBattle(*decks,(zones[0],),(zones[1],),seed=seed,force_first=seed%2)
     b=fresh()
@@ -184,3 +209,4 @@ def fixture(seed,prefix=0):
 def digest(result):
     trace,rng=result
     return hashlib.sha256(json.dumps([trace,rng],separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
