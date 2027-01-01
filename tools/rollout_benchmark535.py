@@ -26,8 +26,8 @@ def run(worker,mode,lib):
         frames,_=result
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
-            terminal=frames[-1][:6],wall=wall,cpu=cpu))
-    Path(f'rollout540-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+            terminal=frames[-1][:7],wall=wall,cpu=cpu))
+    Path(f'rollout545-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def coverage(path):
@@ -70,16 +70,16 @@ def coverage(path):
         eligible+=1
     out=dict(registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage540.json').write_text(json.dumps(out))
-    print('COVERAGE540',json.dumps(out))
+    Path('coverage545.json').write_text(json.dumps(out))
+    print('COVERAGE545',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
-    frames=coins=draws=0;speedups=[];seeds=set()
+    frames=coins=draws=words=0;speedups=[];seeds=set()
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout540-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout545-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -89,12 +89,12 @@ def report():
             pair.append(d['rows'])
         for a,b in zip(*pair):
             if any(a[x]!=b[x] for x in ('seed','prefix','digest','frames','terminal')):raise ValueError('Trajectory/RNG mismatch')
-            frames+=a['frames'];coins+=a['terminal'][5];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
+            frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
-    if len(seeds)!=WORKERS*PER or not coins or not draws:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage540.json').read_text())
+    if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
+    cov=json.loads(Path('coverage545.json').read_text())
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
-    out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,draws=draws,
+    out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
         cpu_seconds={m:totals[i]['cpu'] for i,m in enumerate(('python','rust'))},
         init_seconds={m:totals[i]['init'] for i,m in enumerate(('python','rust'))},
@@ -106,8 +106,8 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics540.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT540',json.dumps(out,allow_nan=False))
+    Path('metrics545.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT545',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
