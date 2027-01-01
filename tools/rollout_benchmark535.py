@@ -6,11 +6,11 @@ import sys
 from array import array
 from pathlib import Path
 from time import perf_counter,process_time
-from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_card,UnsupportedCheckpoint,EFFECTS,TRAINERS,PASSIVE,CountedBattle,pack,CatalogCache
+from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_card,UnsupportedCheckpoint,EFFECTS,TRAINERS,PASSIVE,CountedBattle,pack,CatalogCache,validate_zone,required_zone
 
 WORKERS=8
 PER=128
-START=853_000_000
+START=856_000_000
 
 def run(worker,mode,lib):
     if not 0<=worker<WORKERS or mode not in ('python','rust'):raise ValueError('Worker/mode')
@@ -25,20 +25,20 @@ def run(worker,mode,lib):
         result=fn(b)
         wall,cpu=perf_counter()-t,process_time()-c
         if mode=='rust' and i%8==0:
-            parts={};cold={};check=fn(b,profile=parts);cold_result=fn(b,profile=cold,use_cache=False)
-            if check!=result or cold_result!=result:raise ValueError('Profile or cache changed result')
+            parts={};cold={};fresh={};check=fn(b,profile=parts);cold_result=fn(b,profile=cold,use_cache=False);fresh_result=fn(b,profile=fresh,reuse_rng=False)
+            if check!=result or cold_result!=result or fresh_result!=result:raise ValueError('Profile or cache changed result')
             # Separate microbenchmark on the identical checkpoint; not mixed into rollout time.
             times={}
             for label in ('list','raw') if i%16==0 else ('raw','list'):
                 begin=perf_counter()
                 payload=array('i',pack(b)) if label=='list' else pack(b,raw_array=True)
                 times[label]=perf_counter()-begin
-            parts.update(pack_list=times['list'],pack_raw=times['raw'],cold_preflight_pack_rng=cold['preflight_pack_rng'],cold_catalog=cold['catalog'],cold_catalog_encoding=cold['catalog_encoding']);profiles.append(parts)
+            parts.update(pack_list=times['list'],pack_raw=times['raw'],cold_preflight_pack_rng=cold['preflight_pack_rng'],cold_catalog=cold['catalog'],cold_catalog_encoding=cold['catalog_encoding'],fresh_rng_tape=fresh['rng_tape'],fresh_decode_rng_restore=fresh['decode_rng_restore']);profiles.append(parts)
         frames,_=result
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
             terminal=frames[-1][:8],wall=wall,cpu=cpu))
-    Path(f'rollout600-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+    Path(f'rollout615-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,profiles=profiles,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def family(reason):
@@ -69,7 +69,7 @@ def registered_pairs(eligible,lib):
         # Every selected roster is tested against itself and adjacent roster, in both seats.
         for right in sorted({left,names[(i+1)%len(names)],names[(i-1)%len(names)]}):
             for k in range(32):
-                seed=853400000+len(rows)
+                seed=856400000+len(rows)
                 cards0,z0=eligible[left];cards1,z1=eligible[right]
                 results={}
                 for mode in ('python','rust') if k%2==0 else ('rust','python'):
@@ -81,7 +81,7 @@ def registered_pairs(eligible,lib):
                         if a!=b:raise ValueError(f'Registered trajectory mismatch {left} {right} {seed} frame {i}: Python={a} Rust={b}')
                     raise ValueError(f'Registered trajectory/RNG mismatch {left} {right} {seed}')
                 trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:8],digest=digest(results['python'])))
-    Path('registered600.json').write_text(json.dumps(rows,allow_nan=False))
+    Path('registered615.json').write_text(json.dumps(rows,allow_nan=False))
     return dict(rosters_tested=names,paired_continuations=len(rows),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,speedup=wall['python']/wall['rust'],scope='Registered lists, Python opening, constrained common pilot; self + adjacent opponents in both seats, 32 pairs per ordered matchup; not standard IA.')
 
 def coverage(path,lib):
@@ -103,6 +103,7 @@ def coverage(path,lib):
             card_reasons=set()
             if c.kind!='pokemon' and (c.kind,c.effect) not in TRAINERS:card_reasons.add('trainer:'+c.kind+':'+c.effect)
             if c.kind=='pokemon':
+                if len(spec['energy_types'])==1 and required_zone(c)-set(spec['energy_types']):card_reasons.add('off_zone_fixed_energy')
                 if c.ability not in PASSIVE:card_reasons.add('ability:'+c.ability)
                 if c.tags:card_reasons.add('tags')
                 if c.second_type:card_reasons.add('second_type')
@@ -125,6 +126,7 @@ def coverage(path,lib):
         try:
             if len(spec['energy_types'])!=1 or len(cards)!=20:raise UnsupportedCheckpoint('Unsupported zone/deck length')
             for c in cards:validate_card(c)
+            validate_zone(cards,spec['energy_types'][0])
         except UnsupportedCheckpoint as e:
             reasons[str(e)]=reasons.get(str(e),0)+1
             continue
@@ -135,8 +137,8 @@ def coverage(path,lib):
              closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:32],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage600.json').write_text(json.dumps(out))
-    print('COVERAGE600',json.dumps(out))
+    Path('coverage615.json').write_text(json.dumps(out))
+    print('COVERAGE615',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -144,7 +146,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout600-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout615-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -157,13 +159,13 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage600.json').read_text())
+    cov=json.loads(Path('coverage615.json').read_text())
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
     if len(profiles)!=WORKERS*(PER//8) or any(not all(math.isfinite(v) and v>0 for v in p.values()) for p in profiles):raise ValueError('Incomplete phase profile')
     phases={k:sum(p[k] for p in profiles)/len(profiles) for k in profiles[0]}
     def quantile(values,q):return sorted(values)[math.ceil(len(values)*q)-1]
     profile=dict(samples=len(profiles),mean_seconds=phases,phase_fractions={k:phases[k]/sum(phases[j] for j in ('preflight_pack_rng','native_call','decode_rng_restore')) for k in ('preflight_pack_rng','native_call','decode_rng_restore')},
-        pack_raw_vs_list_speedup=phases['pack_list']/phases['pack_raw'],warm_preparation_speedup=phases['cold_preflight_pack_rng']/phases['preflight_pack_rng'],latency_seconds={m:{'p50':quantile(values,.5),'p95':quantile(values,.95),'max':max(values)} for m,values in latency.items()},scope='Synthetic rollouts are cold by default; same checkpoint warm/cold preparation A/B uses separate instrumented calls; registered repeated rosters use bounded caches in both backends. RSS includes fixture setup.')
+        pack_raw_vs_list_speedup=phases['pack_list']/phases['pack_raw'],warm_preparation_speedup=phases['cold_preflight_pack_rng']/phases['preflight_pack_rng'],rng_tape_reuse_speedup=phases['fresh_rng_tape']/phases['rng_tape'],rng_decode_reuse_speedup=phases['fresh_decode_rng_restore']/phases['decode_rng_restore'],latency_seconds={m:{'p50':quantile(values,.5),'p95':quantile(values,.95),'max':max(values)} for m,values in latency.items()},scope='Synthetic rollouts are cold by default; same checkpoint warm/cold preparation A/B uses separate instrumented calls; registered repeated rosters use bounded caches in both backends. RSS includes fixture setup.')
     out=dict(profile=profile,paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
         cpu_seconds={m:totals[i]['cpu'] for i,m in enumerate(('python','rust'))},
@@ -176,8 +178,8 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics600.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT600',json.dumps(out,allow_nan=False))
+    Path('metrics615.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT615',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
