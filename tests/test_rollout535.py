@@ -5,7 +5,7 @@ from unittest.mock import patch
 from collections import Counter
 from random import Random
 from battle_engine import Attack,Card,InPlay
-from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache
+from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone
 
 class TestRollout535(unittest.TestCase):
     def test_bulk_rng_matches_wordwise(self):
@@ -27,11 +27,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(852100000+i,i%5);d=pack(b)
+            b=fixture(855100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],600)
+            self.assertEqual(d[0],615)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -41,8 +41,8 @@ class TestRollout535(unittest.TestCase):
         self.assertGreater(draws,0)
         for e,n in events.items():self.assertGreater(n,0,e)
     def test_expanded_rules_exercised_and_buffer_identical(self):
-        attacks=Counter();trainers=Counter();tools=Counter()
-        attack=CountedBattle.attack;trainer=CountedBattle.play_trainer;equip=CountedBattle.equip_tool
+        attacks=Counter();trainers=Counter();tools=Counter();abilities=Counter()
+        attack=CountedBattle.attack;trainer=CountedBattle.play_trainer;equip=CountedBattle.equip_tool;use=CountedBattle.use_ability
         def observe_attack(b,a,*args,**kwargs):
             attacks[a.effect]+=1
             return attack(b,a,*args,**kwargs)
@@ -50,14 +50,17 @@ class TestRollout535(unittest.TestCase):
             result=trainer(b,c,*args,**kwargs);trainers[c.effect]+=1;return result
         def observe_tool(b,c,*args,**kwargs):
             result=equip(b,c,*args,**kwargs);tools[c.effect]+=1;return result
-        with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool):
+        def observe_ability(b,m,*args,**kwargs):
+            result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
+        with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(852200000+i,i%5)
+                b=fixture(855200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 reference(b)
         self.assertEqual(set(EFFECTS)-attacks.keys(),set())
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
         self.assertEqual(set(TOOL_RULES)-tools.keys(),set())
+        self.assertEqual((set(ABILITY_RULES)|{'energy_plunder','wash_out'})-abilities.keys(),set())
         self.assertEqual(trainers['full_heal'],0) # status-free contract only
     def tool_duel(self,left_effect,right_effect,left_ability='',right_ability='',damage=100,left_hp=70,right_hp=100,attacker_name='Fixture Lead',attack_effect=''):
         left=Card('lead','Fixture Lead' if not attacker_name else attacker_name,'pokemon',hp=left_hp,points=1,element='water',attacks=(Attack('fixture-hit',(),damage,attack_effect),),ability=left_ability)
@@ -94,6 +97,9 @@ class TestRollout535(unittest.TestCase):
     def test_catalog_cache_is_bounded_and_state_validation_is_not_cached(self):
         cache=CatalogCache();b=fixture(852200038,2);original=pack(b,raw_array=True)
         self.assertEqual(original,pack(b,raw_array=True,cache=cache));entry=cache.entry
+        scratch=Random(123);self.assertEqual(original,pack(b,raw_array=True,cache=cache,rng_scratch=scratch))
+        scratch.getrandbits(123);self.assertEqual(original,pack(b,raw_array=True,cache=cache,rng_scratch=scratch))
+        state=b.rng.getstate();self.assertEqual(rng_after(state,625,scratch),rng_after(state,625))
         self.assertEqual(original,pack(b,raw_array=True,cache=cache));self.assertIs(cache.entry,entry)
         b.players[0].active.poisoned=True
         with self.assertRaises(UnsupportedCheckpoint):pack(b,cache=cache)
@@ -105,6 +111,11 @@ class TestRollout535(unittest.TestCase):
         other=fixture(852200039,2)
         self.assertEqual(pack(other,raw_array=True),pack(other,raw_array=True,cache=cache))
         self.assertIsNot(cache.entry,entry)
+    def test_off_zone_grant_rejected(self):
+        c=Card('x','Fixture','pokemon',hp=60,points=1,element='grass',attacks=(Attack('a',(),10,'growth_spurt'),))
+        self.assertEqual(required_zone(c),{'grass'})
+        with self.assertRaises(UnsupportedCheckpoint):validate_zone([c],'fire')
+        validate_zone([c],'grass')
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
@@ -115,9 +126,9 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=852000000+i;prefix=i%5
+            seed=855000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
-            self.assertEqual(n,native(b,use_cache=False))
+            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
             if n!=ref:
