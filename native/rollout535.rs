@@ -3,40 +3,55 @@
 use std::slice;
 const MAX_TURNS:i32=30;
 const MAX_WORDS:i32=2048;
-#[derive(Clone)] struct Attack {cost:i32,mask:i32,damage:i32,coin:i32,flips:i32,per_passive:i32,typed_energy:i32,per_head:i32,add:i32,metric:i32,threshold:i32,multiplier:i32,replace:i32,discard_mode:i32,discard_n:i32,discard_type:i32,heal:i32,draw_self:i32,draw_foe:i32}
-#[derive(Clone)] struct Card {hp:i32,points:i32,retreat:i32,element:i32,weakness:i32,kind:i32,stage:i32,name:i32,parent:i32,switch_stage:i32,damaged:i32,retreat_discount:i32,passive:i32,stadium_flips:i32,stadium_cap:i32,stadium_draw:i32,end_floor:i32,end_heal:i32,plaza:i32,training:i32,is_ex:i32,mart:i32,heal:i32,heal_mode:i32,heal_type:i32,heal_stage:i32,heal_group:i32,attacks:Vec<Attack>}
-#[derive(Clone)] struct Mon {card:usize,damage:i32,energy:i32,entered:i32,active_at:i32,evolved:i32,stack:Vec<usize>}
-struct Player {zone:i32,points:i32,turns:i32,used:i32,retreated:i32,available:i32,discard_energy:i32,supporter:i32,discount:i32,stadium_used:i32,draw_mask:i32,items:Vec<usize>,deck:Vec<usize>,hand:Vec<usize>,discard:Vec<usize>,active:Option<Mon>,bench:Vec<Mon>}
+#[derive(Clone)] struct Attack {cost:i32,mask:i32,damage:i32,coin:i32,flips:i32,per_passive:i32,typed_energy:i32,per_head:i32,add:i32,metric:i32,threshold:i32,multiplier:i32,replace:i32,discard_mode:i32,discard_n:i32,discard_type:i32,heal:i32,draw_self:i32,draw_foe:i32,recoil:i32,recoil_on_ko:i32}
+#[derive(Clone)] struct Card {hp:i32,points:i32,retreat:i32,element:i32,weakness:i32,kind:i32,stage:i32,name:i32,parent:i32,switch_stage:i32,damaged:i32,retreat_discount:i32,passive:i32,stadium_flips:i32,stadium_cap:i32,stadium_draw:i32,end_floor:i32,end_heal:i32,plaza:i32,training:i32,is_ex:i32,mart:i32,heal:i32,heal_mode:i32,heal_type:i32,heal_stage:i32,heal_group:i32,tool:[i32;14],pikachu:i32,attacks:Vec<Attack>}
+#[derive(Clone)] struct Mon {card:usize,damage:i32,energy:i32,entered:i32,active_at:i32,evolved:i32,tool:Option<usize>,stack:Vec<usize>}
+struct Player {zone:i32,points:i32,turns:i32,used:i32,retreated:i32,available:i32,discard_energy:i32,supporter:i32,discount:i32,stadium_used:i32,draw_mask:i32,items:Vec<usize>,tools:Vec<usize>,deck:Vec<usize>,hand:Vec<usize>,discard:Vec<usize>,active:Option<Mon>,bench:Vec<Mon>}
 struct State {turn:i32,current:usize,first:usize,winner:i32,finished:bool,consumed:usize,coins:usize,stadium:Option<usize>,p:[Player;2]}
 struct Read<'a>{s:&'a[i32],i:usize}
 impl<'a> Read<'a>{
  fn get(&mut self)->Option<i32>{let v=*self.s.get(self.i)?;self.i+=1;Some(v)}
  fn range(&mut self,l:i32,h:i32)->Option<i32>{let v=self.get()?;if l<=v&&v<=h{Some(v)}else{None}}
  fn cards(&mut self,n:usize)->Option<Vec<usize>>{let count=self.range(0,20)?;let mut x=Vec::with_capacity(count as usize);for _ in 0..count{x.push(self.range(0,n as i32-1)? as usize)}Some(x)}
- fn mon(&mut self,c:&[Card],turn:i32)->Option<Mon>{let card=self.range(0,c.len() as i32-1)? as usize;Some(Mon{card,damage:self.range(0,c[card].hp-1)?,energy:self.range(0,30)?,entered:self.range(-1,turn)?,active_at:self.range(-1,turn)?,evolved:self.range(-1,turn)?,stack:self.cards(c.len())?})}
+ fn mon(&mut self,c:&[Card],turn:i32)->Option<Mon>{
+  let card=self.range(0,c.len() as i32-1)? as usize;if c[card].kind!=0{return None;}
+  let damage=self.range(0,550)?;let energy=self.range(0,30)?;let entered=self.range(-1,turn)?;let active_at=self.range(-1,turn)?;let evolved=self.range(-1,turn)?;
+  let tool_id=self.range(-1,c.len() as i32-1)?;let tool=if tool_id<0{None}else{let id=tool_id as usize;if c[id].kind<30{return None;}Some(id)};
+  let mon=Mon{card,damage,energy,entered,active_at,evolved,tool,stack:self.cards(c.len())?};if damage>=max_hp(&mon,c){return None;}Some(mon)
+ }
  fn player(&mut self,c:&[Card],turn:i32)->Option<Player>{
   let zone=self.range(0,7)?;let points=self.range(0,2)?;let turns=self.range(0,30)?;let used=self.range(0,1)?;let retreated=self.range(0,1)?;let available=self.range(0,1)?;let discard_energy=self.range(0,60)?;let supporter=self.range(0,1)?;let discount=self.range(0,40)?;let stadium_used=self.range(0,1)?;let draw_mask=self.range(0,(1<<14)|(1<<15))?;if draw_mask&!((1<<14)|(1<<15))!=0{return None;}
-  let deck=self.cards(c.len())?;let hand=self.cards(c.len())?;let discard=self.cards(c.len())?;let items=self.cards(c.len())?;
+  let deck=self.cards(c.len())?;let hand=self.cards(c.len())?;let discard=self.cards(c.len())?;let items=self.cards(c.len())?;let tools=self.cards(c.len())?;if tools.iter().any(|&id|c[id].kind<30){return None;}
   if hand.len()>10 || self.range(1,1)?!=1{return None;}
   let active=Some(self.mon(c,turn)?);let count=self.range(0,3)?;let mut bench=Vec::new();
   for _ in 0..count{bench.push(self.mon(c,turn)?)}
-  if deck.len()+hand.len()+discard.len()+items.len()+1+bench.len()+active.as_ref()?.stack.len()+bench.iter().map(|m|m.stack.len()).sum::<usize>()>20{return None;}
-  Some(Player{zone,points,turns,used,retreated,available,discard_energy,supporter,discount,stadium_used,draw_mask,items,deck,hand,discard,active,bench})
+  if deck.len()+hand.len()+discard.len()+items.len()+tools.len()+1+bench.len()+active.as_ref()?.stack.len()+active.iter().chain(bench.iter()).filter(|m|m.tool.is_some()).count()+bench.iter().map(|m|m.stack.len()).sum::<usize>()>20{return None;}
+  Some(Player{zone,points,turns,used,retreated,available,discard_energy,supporter,discount,stadium_used,draw_mask,items,tools,deck,hand,discard,active,bench})
  }
 }
-fn mon_row(m:&Mon,out:&mut Vec<i32>){out.extend([m.card as i32,m.damage,m.energy,m.entered,m.active_at,m.evolved]);list_row(&m.stack,out);}
+fn mon_row(m:&Mon,out:&mut Vec<i32>){out.extend([m.card as i32,m.damage,m.energy,m.entered,m.active_at,m.evolved,m.tool.map_or(-1,|id|id as i32)]);list_row(&m.stack,out);}
 fn list_row(x:&[usize],out:&mut Vec<i32>){out.push(x.len() as i32);out.extend(x.iter().map(|&v|v as i32));}
 fn frame(s:&State,out:&mut Vec<i32>){
  let offset=out.len();out.push(0);
  out.extend([s.turn,s.current as i32,s.first as i32,s.winner,s.finished as i32,s.coins as i32,s.consumed as i32,s.stadium.map_or(-1,|id|id as i32)]);
  for p in &s.p {
   out.extend([p.zone,p.points,p.turns,p.used,p.retreated,p.available,p.discard_energy,p.supporter,p.discount,p.stadium_used,p.draw_mask]);
-  list_row(&p.deck,out);list_row(&p.hand,out);list_row(&p.discard,out);list_row(&p.items,out);
+  list_row(&p.deck,out);list_row(&p.hand,out);list_row(&p.discard,out);list_row(&p.items,out);list_row(&p.tools,out);
   out.push(p.active.is_some() as i32);if let Some(m)=&p.active{mon_row(m,out)}
   out.push(p.bench.len() as i32);for m in &p.bench{mon_row(m,out)}
  }
  out[offset]=(out.len()-offset-1) as i32;
 }
+// Shared static Tool predicates, plus lifecycle hooks. Card ID is retained in state.
+fn applies(stage:i32,kind:i32,card:&Card)->bool{(stage<0||stage==card.stage)&&(kind<0||kind==card.element)}
+fn tool(m:&Mon,c:&[Card])->Option<[i32;14]>{m.tool.map(|id|c[id].tool)}
+fn max_hp(m:&Mon,c:&[Card])->i32{let card=&c[m.card];card.hp+tool(m,c).map_or(0,|t|if applies(t[1],t[2],card){t[0]}else{0})}
+fn retreat_cost(m:&Mon,c:&[Card],discount:i32,stadium:Option<&Card>)->i32{
+ let card=&c[m.card];let plaza=if card.element==4{stadium.map_or(0,|s|s.plaza)}else{0};
+ let delta=tool(m,c).map_or(0,|t|if applies(t[8],t[9],card){t[7]}else{0});
+ (card.retreat-discount-plaza-delta).max(0)
+}
+fn tool_hook(m:&Mon,c:&[Card],index:usize)->i32{tool(m,c).map_or(0,|t|t[index])}
 fn best_attack(m:&Mon,zone:i32,c:&[Card])->Option<usize>{
  let mut best=None;let mut val=-1;
  for (i,a) in c[m.card].attacks.iter().enumerate(){
@@ -64,7 +79,7 @@ fn switch_target(rule:&Card,opponent:&Player,c:&[Card])->Option<usize>{
  let mut best=None;let mut score=(-1,i32::MIN);
  for (k,m) in opponent.bench.iter().enumerate(){
   if rule.damaged==1&&m.damage==0{continue;}
-  let value=if rule.damaged==1{(m.damage,-(c[m.card].hp-m.damage))}else{(m.energy,c[m.card].hp-m.damage)};
+  let value=if rule.damaged==1{(m.damage,-(max_hp(m,c)-m.damage))}else{(m.energy,max_hp(m,c)-m.damage)};
   if value>score{score=value;best=Some(k);}
  }best
 }
@@ -81,7 +96,10 @@ fn rising_target(p:&Player,c:&[Card])->Option<usize>{
  let mut mask=0;for m in p.active.iter().chain(p.bench.iter()){mask|=1u32<<c[m.card].element;}
  if mask.count_ones()<3{return None;}
  let mut best=None;let mut score=(-1,-1);
- for (k,m) in p.bench.iter().enumerate(){let v=(m.energy,c[m.card].hp-m.damage);if v>score{score=v;best=Some(k);}}best
+ for (k,m) in p.bench.iter().enumerate(){let v=(m.energy,max_hp(m,c)-m.damage);if v>score{score=v;best=Some(k);}}best
+}
+fn expire_tools(p:&mut Player,c:&[Card],hook:i32){
+ for m in p.active.iter_mut().chain(p.bench.iter_mut()){if tool_hook(m,c,12)==hook{if let Some(id)=m.tool.take(){p.tools.push(id);}}}
 }
 fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  let i=s.current;let j=1-i;let first_turn=s.turn==0 && i==s.first;
@@ -100,7 +118,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
   else if kind==13{p.discount+=rule.retreat_discount;}
   else if kind==9||kind==10{let k=switch_target(rule,opponent,c)?;swap_active(opponent,k,s.turn)?;}
   else {let mut viewed=Vec::new();for _ in 0..3{if let Some(id)=p.deck.pop(){viewed.push(id);}}
-   let priority=|id:usize|{let d=&c[id];(match d.kind{0=>4,2|3|6|7|8|11|12|20..=23=>3,14..=19=>0,_=>2},d.stage,d.hp)};
+   let priority=|id:usize|{let d=&c[id];(match d.kind{0=>4,2|3|6|7|8|11|12|20..=23=>3,14..=19=>0,30..=47=>1,_=>2},d.stage,d.hp)};
    let mut chosen=0;for k in 1..viewed.len(){if priority(viewed[k])>priority(viewed[chosen]){chosen=k;}}
    p.hand.push(viewed.remove(chosen));p.deck.extend(viewed);shuffle(&mut p.deck,tape,&mut s.consumed)?;
   }
@@ -138,23 +156,26 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
    let m=p.active.as_mut()?;m.damage=(m.damage-amount).max(0);if returned{p.hand.push(id);}else{p.items.push(id);}
   }
  }
- while p.bench.len()<3{if let Some(k)=p.hand.iter().position(|&id|c[id].kind==0 && c[id].stage==0){let card=p.hand.remove(k);p.bench.push(Mon{card,damage:0,energy:0,entered:s.turn,active_at:-1,evolved:-1,stack:Vec::new()});}else{break;}}
+ while p.bench.len()<3{if let Some(k)=p.hand.iter().position(|&id|c[id].kind==0 && c[id].stage==0){let card=p.hand.remove(k);p.bench.push(Mon{card,damage:0,energy:0,entered:s.turn,active_at:-1,evolved:-1,tool:None,stack:Vec::new()});}else{break;}}
  if p.turns>1{for m in p.active.iter_mut().chain(p.bench.iter_mut()){if m.entered==s.turn||m.evolved==s.turn{continue;}let old=&c[m.card];if let Some(k)=p.hand.iter().position(|&id|c[id].kind==0&&c[id].stage==old.stage+1&&c[id].parent==old.name&&c[id].hp>m.damage){m.stack.push(m.card);m.card=p.hand.remove(k);m.evolved=s.turn;}}}
+ for m in p.active.iter_mut().chain(p.bench.iter_mut()){
+  if m.tool.is_none(){if let Some(k)=p.hand.iter().position(|&id|c[id].kind>=30){m.tool=Some(p.hand.remove(k));}}
+ }
  if !first_turn {p.active.as_mut()?.energy+=1;p.used=1;p.available=0;}
- let active=p.active.as_ref()?;let plaza=if c[active.card].element==4{stadium.map_or(0,|r|r.plaza)}else{0};
- if best_attack(active,p.zone,c).is_none()&&!p.bench.is_empty(){while c[active.card].retreat>p.discount+plaza{if let Some(k)=p.hand.iter().position(|&id|c[id].kind==6&&c[id].retreat_discount>0){let id=p.hand.remove(k);p.items.push(id);p.discount+=c[id].retreat_discount;}else{break;}}}
- if best_attack(active,p.zone,c).is_none() && active.energy>=(c[active.card].retreat-p.discount-plaza).max(0){
+ let active=p.active.as_ref()?;
+ if best_attack(active,p.zone,c).is_none()&&!p.bench.is_empty(){while retreat_cost(active,c,p.discount,stadium)>0{if let Some(k)=p.hand.iter().position(|&id|c[id].kind==6&&c[id].retreat_discount>0){let id=p.hand.remove(k);p.items.push(id);p.discount+=c[id].retreat_discount;}else{break;}}}
+ if best_attack(active,p.zone,c).is_none() && active.energy>=retreat_cost(active,c,p.discount,stadium){
   let mut target=None;let mut score=-1;
   for (k,m) in p.bench.iter().enumerate(){if let Some(a)=best_attack(m,p.zone,c){
    let at=&c[m.card].attacks[a];let v=at.damage+15*(at.coin==1) as i32;if v>score{target=Some(k);score=v;}
   }}
   if let Some(k)=target{
-   let old=p.active.as_mut()?;let cost=(c[old.card].retreat-p.discount-plaza).max(0);old.energy-=cost;p.discard_energy+=cost;
+   let old=p.active.as_mut()?;let cost=retreat_cost(old,c,p.discount,stadium);old.energy-=cost;p.discard_energy+=cost;
    swap_active(p,k,s.turn)?;p.retreated=1;
   }
  }
  let a=p.active.as_ref()?;
- let mut hit=None;
+ let mut hit=false;let mut direct_ko=false;
  if let Some(k)=best_attack(a,p.zone,c){
   let attack=&c[a.card].attacks[k];let mut damage=attack.damage;
   if attack.flips>0||attack.per_passive>0||attack.typed_energy>=0{
@@ -173,12 +194,23 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
     8=>(p.bench.len()+opponent.bench.len()) as i32,9=>a.damage,10=>foe.damage,11=>p.supporter,
     12=>if p.zone==5{a.energy}else{0},13=>if p.zone==1{a.energy}else{0},14=>if p.zone==3{a.energy}else{0},
     15=>if p.zone==3{p.active.iter().chain(p.bench.iter()).map(|m|m.energy).sum()}else{0},
-    16=>if p.zone==4{p.active.iter().chain(p.bench.iter()).map(|m|m.energy).sum()}else{0},_=>return None};
+    16=>if p.zone==4{p.active.iter().chain(p.bench.iter()).map(|m|m.energy).sum()}else{0},17=>a.tool.is_some() as i32,18=>p.active.iter().chain(p.bench.iter()).filter(|m|m.tool.is_some()).count() as i32,_=>return None};
    let bonus=attack.multiplier*if attack.threshold<0{metric}else{(metric>=attack.threshold) as i32};
    damage=if attack.replace==1{bonus}else{damage+bonus};
   }
   if damage>0&&c[a.card].stage==1{damage+=stadium.map_or(0,|r|r.training);}
-  let element=c[a.card].element;
+  if damage>0&&c[a.card].pikachu==1&&a.tool.map_or(false,|id|c[id].kind==47){damage+=30;}
+  let foe=opponent.active.as_mut()?;
+  if damage>0&&c[a.card].element==c[foe.card].weakness{damage+=20;}
+  if c[foe.card].passive==4&&c[a.card].is_ex==1{damage=0;}
+  if c[foe.card].passive==3{damage=(damage-20).max(0);}
+  if let Some(t)=tool(foe,c){if applies(t[4],t[5],&c[foe.card])&&retreat_cost(foe,c,0,stadium)>=t[6]{damage=(damage-t[3]).max(0);}}
+  foe.damage+=damage;direct_ko=damage>0&&foe.damage>=max_hp(foe,c);
+  if damage>0{
+   let bonus=match c[foe.card].passive{2=>30,6=>20,_=>0};
+   let reaction=tool(foe,c).map_or(0,|t|if damage>=t[11]{t[10]}else{0});
+   let m=p.active.as_mut()?;m.damage+=bonus+reaction;
+  }
   if attack.coin==3{let m=p.active.as_mut()?;m.damage=(m.damage-30).max(0);}
   if attack.coin==4&&p.hand.len()<10{if let Some(card)=p.deck.pop(){p.hand.push(card);}}
   if attack.heal>0{let m=p.active.as_mut()?;m.damage=(m.damage-attack.heal).max(0);}
@@ -187,38 +219,61 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
    if attack.discard_mode==2{for i in 0..count{below((m.energy-i) as usize,tape,&mut s.consumed)?;}}
    m.energy-=count;p.discard_energy+=count;
   }
-  hit=Some((damage,element));
+  if attack.recoil>0&&(attack.recoil_on_ko==0||direct_ko){p.active.as_mut()?.damage+=attack.recoil;}
+  hit=true;
  }
- if let Some((mut damage,element))=hit{
-  let foe=s.p[j].active.as_mut()?;
-  if damage>0 && element==c[foe.card].weakness {damage+=20;}
-  foe.damage+=damage;
-  if foe.damage>=c[foe.card].hp{
-   let knocked=s.p[j].active.take()?;s.p[j].discard_energy+=knocked.energy;s.p[j].discard.extend(knocked.stack);s.p[j].discard.push(knocked.card);
-   s.p[i].points+=c[knocked.card].points;
-   if s.p[i].points>=3 || s.p[j].bench.is_empty(){s.finished=true;s.winner=i as i32;}
-   else{
-    let mut best=0;let mut priority=(-1,-1);
-    for (k,m) in s.p[j].bench.iter().enumerate(){let v=(m.energy,c[m.card].hp-m.damage);if v>priority{priority=v;best=k;}}
-    let mut neo=s.p[j].bench.remove(best);neo.active_at=s.turn;s.p[j].active=Some(neo);
+ if hit{
+  // A direct KO activates attacker draw first. Both simultaneous KOs are scored before promoting.
+  if direct_ko&&s.p[i].active.as_ref().map_or(false,|m|tool_hook(m,c,13)==3){draw(&mut s.p[i],1);}
+  for victim in 0..2{
+   if s.p[victim].active.as_ref().map_or(false,|m|m.damage>=max_hp(m,c)){
+    let mut knocked=s.p[victim].active.take()?;let hook=tool_hook(&knocked,c,13);
+    let owner=&mut s.p[victim];owner.discard_energy+=knocked.energy;
+    knocked.stack.push(knocked.card);
+    if victim==j&&direct_ko&&hook==2{let n=knocked.stack.len().min(10-owner.hand.len());owner.hand.extend(knocked.stack.drain(..n));}
+    owner.discard.extend(knocked.stack);
+    if victim==j&&hook==1{let n=5usize.saturating_sub(owner.hand.len());draw(owner,n);}
+    if let Some(id)=knocked.tool{owner.tools.push(id);}
+    s.p[1-victim].points+=c[knocked.card].points;
    }
   }
+  let conditions=[(s.p[0].points>=3) as i32+(s.p[1].active.is_none()&&s.p[1].bench.is_empty()) as i32,
+                  (s.p[1].points>=3) as i32+(s.p[0].active.is_none()&&s.p[0].bench.is_empty()) as i32];
+  if conditions[0]>0||conditions[1]>0{s.finished=true;s.winner=if conditions[0]>conditions[1]{0}else if conditions[1]>conditions[0]{1}else{-1};}
+  else{for owner in &mut s.p{if owner.active.is_none(){
+   let mut best=0;let mut priority=(-1,-1);
+   for (k,m) in owner.bench.iter().enumerate(){let v=(m.energy,max_hp(m,c)-m.damage);if v>priority{priority=v;best=k;}}
+   let mut neo=owner.bench.remove(best);neo.active_at=s.turn;owner.active=Some(neo);
+  }}}
  }
- if !s.finished{if let Some(rule)=stadium{let p=&mut s.p[i];if rule.end_floor>p.hand.len() as i32{let n=(rule.end_floor-p.hand.len() as i32) as usize;draw(p,n);}
- if rule.end_heal>0&&p.zone==2{for m in p.active.iter_mut().chain(p.bench.iter_mut()){if m.energy>0{m.damage=(m.damage-rule.end_heal).max(0);}}}
- }}
+ // Giant Bomb expires even if the last attack finished the game.
+ expire_tools(&mut s.p[j],c,4);
+ if !s.finished{
+  let p=&mut s.p[i];
+  if let Some(m)=p.active.as_mut(){if tool_hook(m,c,12)==1{m.damage=(m.damage-10).max(0);}}
+  if p.active.as_ref().map_or(false,|m|c[m.card].passive==5){draw(p,1);}
+  if let Some(rule)=stadium{if rule.end_floor>p.hand.len() as i32{let n=(rule.end_floor-p.hand.len() as i32) as usize;draw(p,n);}
+   if rule.end_heal>0&&p.zone==2{for m in p.active.iter_mut().chain(p.bench.iter_mut()){if m.energy>0{m.damage=(m.damage-rule.end_heal).max(0);}}}
+  }
+  expire_tools(&mut s.p[j],c,2);
+  for owner in [i,j]{let p=&mut s.p[owner];for m in p.active.iter_mut().chain(p.bench.iter_mut()){
+   if tool_hook(m,c,12)==3&&2*(max_hp(m,c)-m.damage)<=max_hp(m,c)&&m.damage>0{
+    m.damage=(m.damage-30).max(0);p.tools.push(m.tool.take()?);
+   }
+  }}
+ }
  s.turn+=1;
  if !s.finished && s.turn>=MAX_TURNS{s.finished=true;s.winner=-1;}
  else if !s.finished{s.current=j;}
  Some(())
 }
 fn run(input:&[i32])->Option<Vec<i32>>{
- let mut r=Read{s:input,i:0};if r.get()?!=585{return None;}
+ let mut r=Read{s:input,i:0};if r.get()?!=600{return None;}
  let count=r.range(1,80)?;let mut cards=Vec::new();
  for _ in 0..count{
-  let kind=r.range(0,29)?;let stage=r.range(0,2)?;let name=r.range(0,79)?;let parent=r.range(-1,79)?;let hp=r.range(if kind==0{1}else{0},500)?;let points=r.range(if kind==0{1}else{0},3)?;let retreat=r.range(0,10)?;let element=r.range(0,8)?;let weakness=r.range(-1,8)?;let n=r.range(if kind==0{1}else{0},4)?;let switch_stage=r.range(-2,2)?;let damaged=r.range(0,1)?;let retreat_discount=r.range(0,2)?;let passive=r.range(0,1)?;let stadium_flips=r.range(0,3)?;let stadium_cap=r.range(0,10)?;let stadium_draw=r.range(0,10)?;let end_floor=r.range(0,3)?;let end_heal=r.range(0,20)?;let plaza=r.range(0,2)?;let training=r.range(0,10)?;let is_ex=r.range(0,1)?;let mart=r.range(0,1)?;let heal=r.range(0,60)?;let heal_mode=r.range(0,2)?;let heal_type=r.range(-1,7)?;let heal_stage=r.range(-1,2)?;let heal_group=r.range(0,1)?;let mut attacks=Vec::with_capacity(n as usize);
-  for _ in 0..n{let cost=r.range(0,10)?;let mask=r.range(0,255)?;let damage=r.range(0,500)?;let coin=r.range(0,64)?;let flips=r.range(0,3)?;let per_passive=r.range(0,3)?;let typed_energy=r.range(-1,7)?;let per_head=r.range(-1,90)?;let add=r.range(0,1)?;let metric=r.range(0,16)?;let threshold=r.range(-1,30)?;let multiplier=r.range(0,90)?;let replace=r.range(0,1)?;let discard_mode=r.range(0,3)?;let discard_n=r.range(0,2)?;let discard_type=r.range(-1,7)?;let heal=r.range(0,30)?;let draw_self=r.range(0,1)?;let draw_foe=r.range(0,1)?;attacks.push(Attack{cost,mask,damage,coin,flips,per_passive,typed_energy,per_head,add,metric,threshold,multiplier,replace,discard_mode,discard_n,discard_type,heal,draw_self,draw_foe});}
-  cards.push(Card{hp,points,retreat,element,weakness,kind,stage,name,parent,switch_stage,damaged,retreat_discount,passive,stadium_flips,stadium_cap,stadium_draw,end_floor,end_heal,plaza,training,is_ex,mart,heal,heal_mode,heal_type,heal_stage,heal_group,attacks});
+  let kind=r.range(0,47)?;let stage=r.range(0,2)?;let name=r.range(0,79)?;let parent=r.range(-1,79)?;let hp=r.range(if kind==0{1}else{0},500)?;let points=r.range(if kind==0{1}else{0},3)?;let retreat=r.range(0,10)?;let element=r.range(0,8)?;let weakness=r.range(-1,8)?;let n=r.range(if kind==0{1}else{0},4)?;let switch_stage=r.range(-2,2)?;let damaged=r.range(0,1)?;let retreat_discount=r.range(0,2)?;let passive=r.range(0,6)?;let stadium_flips=r.range(0,3)?;let stadium_cap=r.range(0,10)?;let stadium_draw=r.range(0,10)?;let end_floor=r.range(0,3)?;let end_heal=r.range(0,20)?;let plaza=r.range(0,2)?;let training=r.range(0,10)?;let is_ex=r.range(0,1)?;let mart=r.range(0,1)?;let heal=r.range(0,60)?;let heal_mode=r.range(0,2)?;let heal_type=r.range(-1,7)?;let heal_stage=r.range(-1,2)?;let heal_group=r.range(0,1)?;let mut tool=[0;14];for v in &mut tool{*v=r.range(-1,120)?;}let pikachu=r.range(0,1)?;let mut attacks=Vec::with_capacity(n as usize);
+  for _ in 0..n{let cost=r.range(0,10)?;let mask=r.range(0,255)?;let damage=r.range(0,500)?;let coin=r.range(0,64)?;let flips=r.range(0,3)?;let per_passive=r.range(0,3)?;let typed_energy=r.range(-1,7)?;let per_head=r.range(-1,90)?;let add=r.range(0,1)?;let metric=r.range(0,18)?;let threshold=r.range(-1,30)?;let multiplier=r.range(0,90)?;let replace=r.range(0,1)?;let discard_mode=r.range(0,3)?;let discard_n=r.range(0,2)?;let discard_type=r.range(-1,7)?;let heal=r.range(0,30)?;let draw_self=r.range(0,1)?;let draw_foe=r.range(0,1)?;let recoil=r.range(0,50)?;let recoil_on_ko=r.range(0,1)?;attacks.push(Attack{cost,mask,damage,coin,flips,per_passive,typed_energy,per_head,add,metric,threshold,multiplier,replace,discard_mode,discard_n,discard_type,heal,draw_self,draw_foe,recoil,recoil_on_ko});}
+  cards.push(Card{hp,points,retreat,element,weakness,kind,stage,name,parent,switch_stage,damaged,retreat_discount,passive,stadium_flips,stadium_cap,stadium_draw,end_floor,end_heal,plaza,training,is_ex,mart,heal,heal_mode,heal_type,heal_stage,heal_group,tool,pikachu,attacks});
  }
  let turn=r.range(0,MAX_TURNS-1)?;let current=r.range(0,1)? as usize;let first=r.range(0,1)? as usize;let stadium_id=r.range(-1,count-1)?;let stadium=if stadium_id<0{None}else{let id=stadium_id as usize;if !(14..=19).contains(&cards[id].kind){return None;}Some(id)};
  let p0=r.player(&cards,turn)?;let p1=r.player(&cards,turn)?;
@@ -229,14 +284,14 @@ fn run(input:&[i32])->Option<Vec<i32>>{
  while !s.finished{step(&mut s,&cards,tape)?;frame(&s,&mut out);}
  Some(out)
 }
-#[no_mangle] pub unsafe extern "C" fn rollout_585(input:*const i32,len:usize,output:*mut i32,cap:usize)->isize{
+#[no_mangle] pub unsafe extern "C" fn rollout_600(input:*const i32,len:usize,output:*mut i32,cap:usize)->isize{
  if input.is_null()||output.is_null()||len>16384||cap>65536{return -1;}
  match run(slice::from_raw_parts(input,len)){Some(v) if v.len()<=cap=>{std::ptr::copy_nonoverlapping(v.as_ptr(),output,v.len());v.len() as isize},_=>-1}
 }
 #[cfg(test)] mod tests{
  use super::*;
  #[test] fn rejection_and_shuffle(){let tape=[-1i32,0,1073741824,0];let mut pos=0;assert_eq!(below(2,&tape,&mut pos),Some(0));assert_eq!(pos,2);let mut a=[0,1,2];assert_eq!(shuffle(&mut a,&tape,&mut pos),Some(()));assert_eq!(a,[2,0,1]);assert_eq!(pos,4);assert_eq!(below(1,&tape,&mut pos),None);}
- #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[585,1,0]).is_none());}
+ #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[600,1,0]).is_none());}
 }
 
 
