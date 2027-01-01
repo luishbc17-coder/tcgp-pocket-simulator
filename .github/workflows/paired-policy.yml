@@ -1,0 +1,92 @@
+name: Paired policy quality and native hotspot pilot
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/policy515.py', 'tests/test_policy515.py', '.github/workflows/paired-policy.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  PYTHONPATH: .:tools:tests:audit-ref:audit-ref/tools:audit-ref/tests
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  PYTHONHASHSEED: '0'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
+          printf '%s\n' .github/workflows/paired-policy.yml tests/test_policy515.py tools/policy515.py | sort > expected.txt
+          cmp changed.txt expected.txt
+          python -m py_compile tools/policy515.py
+          python -m unittest discover -s tests -p test_policy515.py -v
+  measure:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+      - run: |
+          for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
+            install -D -m 0644 "checkpoint-inputs/$file" "$file"
+            cmp "checkpoint-inputs/$file" "$file"
+          done
+          python - <<'PY'
+          from pathlib import Path
+          import checkpoint_trial_backend,battle_engine,planning_agent,strategic_agent,tools.experiment434
+          root=Path.cwd()
+          for m in (checkpoint_trial_backend,battle_engine,planning_agent,strategic_agent):
+              assert Path(m.__file__).resolve().is_relative_to(root) and not Path(m.__file__).resolve().is_relative_to(root/'audit-ref')
+          assert Path(tools.experiment434.__file__).resolve().is_relative_to(root/'audit-ref')
+          PY
+          python -m tools.policy515 prior/cards.json ${{ matrix.worker }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: policy515-${{ matrix.worker }}
+          path: policy515-*.json
+          if-no-files-found: error
+  report:
+    needs: measure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: policy515-*
+          merge-multiple: true
+      - run: python -m tools.policy515 report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: metrics515
+          path: |
+            metrics515.json
+            policy515-*.json
+          if-no-files-found: error
