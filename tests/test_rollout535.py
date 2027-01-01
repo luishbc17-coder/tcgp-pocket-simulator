@@ -8,6 +8,27 @@ from battle_engine import Attack,Card,InPlay
 from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn,SEARCH_ATTACKS,SEARCH_TRAINERS,MOBILITY_ATTACKS
 
 class TestRollout535(unittest.TestCase):
+    def test_registry_smoke_keeps_all_rosters_and_seats(self):
+        from tools.rollout_benchmark535 import python_registry_smoke
+        from battle_engine import RuleAgent
+        specs={}
+        for j in range(3):
+            b=fixture(867000000+j,0);p=b.players[0]
+            specs[str(j)]=(list(p.starting_roster),p.energy_types)
+        rows,summary=python_registry_smoke(specs,agent_type=RuleAgent)
+        self.assertEqual(summary['requested_decks'],3)
+        self.assertEqual(summary['games'],6)
+        self.assertEqual(len({r['seed'] for r in rows}),6)
+        self.assertEqual({r['left'] for r in rows},set(specs))
+        self.assertEqual({r['right'] for r in rows},set(specs))
+        self.assertEqual(summary['passed'],6,rows)
+        class FailingAgent:
+            def __init__(self,_):pass
+            def play_turn(self,b):raise RuntimeError('intentional failure')
+        rows,summary=python_registry_smoke(specs,agent_type=FailingAgent)
+        self.assertEqual(summary['failed'],6)
+        self.assertEqual(summary['decks_all_scheduled_games_passed'],0)
+
     def test_bulk_rng_matches_wordwise(self):
         for seed in range(32):
             b=fixture(835000000+seed,seed%5)
