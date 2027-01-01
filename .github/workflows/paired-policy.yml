@@ -1,4 +1,4 @@
-name: Native rollout multi-family and phase profiling
+name: Native rollout tool lifecycle and prepared catalog
 on:
   pull_request:
     branches: [main]
@@ -42,10 +42,10 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage585
+          name: coverage600
           path: |
-            coverage585.json
-            registered585.json
+            coverage600.json
+            registered600.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -70,8 +70,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout585-${{ matrix.worker }}
-          path: rollout585-*.json
+          name: rollout600-${{ matrix.worker }}
+          path: rollout600-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -83,20 +83,20 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout585-*
+          pattern: rollout600-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage585
+          name: coverage600
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics585
+          name: metrics600
           path: |
-            metrics585.json
-            coverage585.json
-            registered585.json
-            rollout585-*.json
+            metrics600.json
+            coverage600.json
+            registered600.json
+            rollout600-*.json
           if-no-files-found: error
 
 
