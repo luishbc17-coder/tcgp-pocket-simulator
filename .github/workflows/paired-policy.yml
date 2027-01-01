@@ -1,4 +1,4 @@
-name: Native rollout energy families and RNG reuse
+name: Native rollout ordered typed energy parity
 on:
   pull_request:
     branches: [main]
@@ -42,10 +42,10 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage615
+          name: coverage630
           path: |
-            coverage615.json
-            registered615.json
+            coverage630.json
+            registered630.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -70,8 +70,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout615-${{ matrix.worker }}
-          path: rollout615-*.json
+          name: rollout630-${{ matrix.worker }}
+          path: rollout630-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -83,20 +83,20 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout615-*
+          pattern: rollout630-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage615
+          name: coverage630
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics615
+          name: metrics630
           path: |
-            metrics615.json
-            coverage615.json
-            registered615.json
-            rollout615-*.json
+            metrics630.json
+            coverage630.json
+            registered630.json
+            rollout630-*.json
           if-no-files-found: error
 
 
