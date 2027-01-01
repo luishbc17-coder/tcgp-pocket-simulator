@@ -1,4 +1,4 @@
-name: Native-owned rollout mobility and disruption items
+name: Native rollout shared mobility family
 on:
   pull_request:
     branches: [main]
@@ -42,8 +42,8 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage555
-          path: coverage555.json
+          name: coverage560
+          path: coverage560.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -68,8 +68,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout555-${{ matrix.worker }}
-          path: rollout555-*.json
+          name: rollout560-${{ matrix.worker }}
+          path: rollout560-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -81,18 +81,18 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout555-*
+          pattern: rollout560-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage555
+          name: coverage560
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics555
+          name: metrics560
           path: |
-            metrics555.json
-            coverage555.json
-            rollout555-*.json
+            metrics560.json
+            coverage560.json
+            rollout560-*.json
           if-no-files-found: error
 
