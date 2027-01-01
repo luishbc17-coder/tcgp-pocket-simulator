@@ -5,7 +5,7 @@ import resource
 import sys
 from pathlib import Path
 from time import perf_counter,process_time
-from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_card,UnsupportedCheckpoint
+from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_card,UnsupportedCheckpoint,EFFECTS,TRAINERS
 
 WORKERS=8
 PER=128
@@ -27,7 +27,7 @@ def run(worker,mode,lib):
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
             terminal=frames[-1][:6],wall=wall,cpu=cpu))
-    Path(f'rollout535-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+    Path(f'rollout540-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def coverage(path):
@@ -36,13 +36,31 @@ def coverage(path):
     from gameplay_catalog import compile_deck
     catalog=json.loads(Path(path).read_text())
     decks=eligible_decks()
-    total=compiled=eligible=0;reasons={}
+    total=compiled=eligible=0;reasons={};near={};blockers={}
     for spec in decks.values():
         total+=1
         cards,err=compile_deck(spec['cards'],catalog)
         if err:
             reasons['cannot_compile']=reasons.get('cannot_compile',0)+1;continue
         compiled+=1
+        all_reasons=set()
+        if len(spec['energy_types'])!=1 or len(cards)!=20:all_reasons.add('zone/deck length')
+        for c in cards:
+            card_reasons=set()
+            if c.kind!='pokemon' and (c.kind,c.effect) not in TRAINERS:card_reasons.add('trainer:'+c.kind+':'+c.effect)
+            if c.kind=='pokemon':
+                if c.ability:card_reasons.add('ability:'+c.ability)
+                if c.tags:card_reasons.add('tags')
+                if c.second_type:card_reasons.add('second_type')
+                for a in c.attacks:
+                    if a.effect not in EFFECTS:card_reasons.add('attack:'+a.effect)
+            try:validate_card(c)
+            except UnsupportedCheckpoint as e:
+                if not card_reasons:card_reasons.add(str(e))
+            all_reasons.update(card_reasons)
+        for reason in all_reasons:blockers[reason]=blockers.get(reason,0)+1
+        if len(all_reasons)==1:
+            reason=next(iter(all_reasons));near[reason]=near.get(reason,0)+1
         try:
             if len(spec['energy_types'])!=1 or len(cards)!=20:raise UnsupportedCheckpoint('Unsupported zone/deck length')
             for c in cards:validate_card(c)
@@ -50,10 +68,10 @@ def coverage(path):
             reasons[str(e)]=reasons.get(str(e),0)+1
             continue
         eligible+=1
-    out=dict(registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,
+    out=dict(registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage535.json').write_text(json.dumps(out))
-    print('COVERAGE535',json.dumps(out))
+    Path('coverage540.json').write_text(json.dumps(out))
+    print('COVERAGE540',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -61,7 +79,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout535-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout540-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -74,7 +92,7 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage535.json').read_text())
+    cov=json.loads(Path('coverage540.json').read_text())
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
     out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
@@ -83,15 +101,16 @@ def report():
         peak_rss_kib={m:totals[i]['rss'] for i,m in enumerate(('python','rust'))},
         speedup=totals[0]['wall']/totals[1]['wall'],cpu_ratio=cpu,peak_rss_ratio=rss,shard_speedups=speedups,
         registered_deck_coverage=cov,verdict='VERTICAL_SLICE_ONLY_NOT_RELEASE',promoted=False,
-        limitations=['Synthetic legal Basic decks, not the production roster or ISMCTS policy.',
+        limitations=['Synthetic legal Basic/evolution/trainer decks, not the production roster or ISMCTS policy.',
             'Resume from Python-initialized checkpoints; opening shuffling/selection excluded from timings.',
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics535.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT535',json.dumps(out,allow_nan=False))
+    Path('metrics540.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT540',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
     elif sys.argv[1]=='coverage':coverage(sys.argv[2])
     else:run(int(sys.argv[1]),sys.argv[2],sys.argv[3])
+
