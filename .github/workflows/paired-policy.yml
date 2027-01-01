@@ -1,4 +1,4 @@
-name: Native rollout search families and bridge profile
+name: Native rollout mobility and inventory validation
 on:
   pull_request:
     branches: [main]
@@ -42,10 +42,10 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage645
+          name: coverage660
           path: |
-            coverage645.json
-            registered645.json
+            coverage660.json
+            registered660.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -70,8 +70,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout645-${{ matrix.worker }}
-          path: rollout645-*.json
+          name: rollout660-${{ matrix.worker }}
+          path: rollout660-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -83,20 +83,20 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout645-*
+          pattern: rollout660-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage645
+          name: coverage660
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics645
+          name: metrics660
           path: |
-            metrics645.json
-            coverage645.json
-            registered645.json
-            rollout645-*.json
+            metrics660.json
+            coverage660.json
+            registered660.json
+            rollout660-*.json
           if-no-files-found: error
 
 
