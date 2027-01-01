@@ -9,7 +9,7 @@ from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_car
 
 WORKERS=8
 PER=128
-START=839_000_000
+START=841_000_000
 
 def run(worker,mode,lib):
     if not 0<=worker<WORKERS or mode not in ('python','rust'):raise ValueError('Worker/mode')
@@ -27,17 +27,38 @@ def run(worker,mode,lib):
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
             terminal=frames[-1][:7],wall=wall,cpu=cpu))
-    Path(f'rollout555-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+    Path(f'rollout560-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
+def family(reason):
+    if reason.startswith('trainer:tool:'):return 'tools'
+    if reason.startswith('trainer:stadium:'):return 'stadiums'
+    if reason.startswith('ability:'):return 'abilities'
+    if reason.startswith('trainer:'):
+        effect=reason.split(':',2)[-1]
+        if effect in ('cyrus','sabrina','repel','max_repel','blues_provocation','leaf','x_speed','lyra','professor_turo','ilima','parasol_lady','budding_expeditioner'):return 'mobility'
+        if effect in ('rare_candy','quick_grow_extract','wally_colorless'):return 'evolution'
+        if effect in ('potion','super_potion','lucky_ice_pop','center_lady','erika','lillie','sweet_honey','full_heal','big_malasada'):return 'healing_status'
+        if any(k in effect for k in ('energy','charge','generator','patch','sada','misty','clemont','wallace','switch')):return 'energy'
+        if effect in ('research','pokeball','copycat','serenas_choice','red_card','may','mars','silver','iono','gladion','skyla','canari','pokedex','pokemon_communication','serena_mega_search','sightseer','lisia','rika','poke_mart_guy'):return 'draw_search_hand'
+        return 'other_trainers'
+    if reason.startswith('attack:'):
+        effect=reason.split(':',1)[1]
+        if any(k in effect for k in ('sleep','poison','burn','paralyze','confuse','lock','jammer','gas','lullaby')):return 'attack_status'
+        if any(k in effect for k in ('zone_','amass','discard_','energy','charge','turbo','generator')):return 'attack_energy'
+        if any(k in effect for k in ('plus_','times_','coin','recoil','snipe','bench_only','earthquake','damage','press','slam')):return 'attack_damage'
+        if any(k in effect for k in ('draw','search','find','guidance','family','summon')):return 'attack_draw_search'
+        return 'other_attacks'
+    return 'state_metadata'
+ 
 def coverage(path):
     # Existing user deck registry; no roster edits, no promotion.
     from tools.prospective68 import eligible_decks
     from gameplay_catalog import compile_deck
     catalog=json.loads(Path(path).read_text())
     decks=eligible_decks()
-    total=compiled=eligible=0;reasons={};near={};blockers={}
-    for spec in decks.values():
+    total=compiled=eligible=0;reasons={};near={};blockers={};family_counts={};family_only={};hist={};family_hist={};closest=[]
+    for key,spec in decks.items():
         total+=1
         cards,err=compile_deck(spec['cards'],catalog)
         if err:
@@ -59,6 +80,13 @@ def coverage(path):
                 if not card_reasons:card_reasons.add(str(e))
             all_reasons.update(card_reasons)
         for reason in all_reasons:blockers[reason]=blockers.get(reason,0)+1
+        families={family(reason) for reason in all_reasons}
+        for f in families:family_counts[f]=family_counts.get(f,0)+1
+        if len(families)==1:
+            f=next(iter(families));family_only[f]=family_only.get(f,0)+1
+        hist[len(all_reasons)]=hist.get(len(all_reasons),0)+1
+        family_hist[len(families)]=family_hist.get(len(families),0)+1
+        closest.append(dict(deck=str(key),blockers=sorted(all_reasons),families=sorted(families)))
         if len(all_reasons)==1:
             reason=next(iter(all_reasons));near[reason]=near.get(reason,0)+1
         try:
@@ -69,9 +97,12 @@ def coverage(path):
             continue
         eligible+=1
     out=dict(registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
+             family_deck_counts=family_counts,family_only_candidates=family_only,blocker_count_histogram=hist,family_count_histogram=family_hist,
+             closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:10],
+             family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage555.json').write_text(json.dumps(out))
-    print('COVERAGE555',json.dumps(out))
+    Path('coverage560.json').write_text(json.dumps(out))
+    print('COVERAGE560',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -79,7 +110,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout555-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout560-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -92,7 +123,7 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage555.json').read_text())
+    cov=json.loads(Path('coverage560.json').read_text())
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
     out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
@@ -106,8 +137,8 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics555.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT555',json.dumps(out,allow_nan=False))
+    Path('metrics560.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT560',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
