@@ -1,4 +1,4 @@
-name: Native rollout coin family and registered deck parity
+name: Native rollout shared stadium family
 on:
   pull_request:
     branches: [main]
@@ -42,10 +42,10 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage565
+          name: coverage570
           path: |
-            coverage565.json
-            registered565.json
+            coverage570.json
+            registered570.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -70,8 +70,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout565-${{ matrix.worker }}
-          path: rollout565-*.json
+          name: rollout570-${{ matrix.worker }}
+          path: rollout570-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -83,19 +83,19 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout565-*
+          pattern: rollout570-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage565
+          name: coverage570
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics565
+          name: metrics570
           path: |
-            metrics565.json
-            coverage565.json
-            registered565.json
-            rollout565-*.json
+            metrics570.json
+            coverage570.json
+            registered570.json
+            rollout570-*.json
           if-no-files-found: error
 
