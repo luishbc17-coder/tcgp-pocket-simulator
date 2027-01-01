@@ -16,7 +16,7 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=660
+VERSION=675
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -67,7 +67,7 @@ def search_mask(c):
 PASSIVE={'':0,'jumping_coach':1,'reflexive_retaliation':2,'fur_coat':3,'safeguard_ex':4,'legendary_pulse':5,'body_trap':6,
  'volt_charge':7,'aqua_charge':8,'electrocreation':9,'ice_maker':10,'roar_in_unison':11,'watch_over':12,
  'sunny_heal':13,'mach_draw':14,'ignition':15,'thunderclap_flash':16,'energy_plunder':17,'wash_out':18,
- 'immunity':19,'metal_scrum':20}
+ 'immunity':19,'metal_scrum':20,'flame_aura':21,'nightmare_aura':22}
 # Shared activated profiles: energy type (-1 any), self=1 or active=2, amount, recoil, heal, draw.
 ABILITY_RULES={'volt_charge':(3,1,1,0,0,0),'aqua_charge':(2,1,1,0,0,0),'electrocreation':(3,2,1,0,0,0),
  'ice_maker':(2,2,1,0,0,0),'roar_in_unison':(6,1,2,30,0,0),'watch_over':(-1,0,0,0,20,0),
@@ -351,6 +351,7 @@ def rising_target(p):
 
 def activate_family(b,p):
     for m in p.all_in_play():
+        if b.finished:return
         effect=m.ability
         if m.ability_used_turn==b.turn:continue
         if effect=='energy_plunder' and any(x is not m and 'darkness' in x.energy for x in p.all_in_play()):
@@ -414,13 +415,17 @@ def pilot_turn(b):
         for m in p.all_in_play():
             if m.entered_at==b.turn or m.evolved_at==b.turn:continue
             evo=next((c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1 and c.evolves_from.casefold()==m.hand_parent() and c.hp>m.damage),None)
-            if evo is not None:b.evolve(m,evo)
+            if evo is not None:
+                b.evolve(m,evo)
+                if b.finished:b.end_turn();return
     for m in p.all_in_play():
         if m.tool is None:
             tool=next((c for c in p.hand if c.kind=='tool'),None)
             if tool is not None:b.equip_tool(tool,m)
     activate_family(b,p)
+    if b.finished:b.end_turn();return
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
+    if b.finished:b.end_turn();return
     if best_attack(p.active) is None and p.bench:
         for c in tuple(p.hand):
             if c.kind=='item' and MOBILITY.get(c.effect,(-2,0,0))[2] and Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium)>0:b.play_trainer(c)
@@ -449,7 +454,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_660
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_675
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
