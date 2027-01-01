@@ -1,6 +1,6 @@
 """Full native continuation research contract; no app integration.
 
-Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions and parameterized trainer and mobility effects, with explicitly supported abilities, Tools and Stadium effects,
+Input is an actual Python Battle between-turn checkpoint. Scope: decks with a single Zone energy type and ordered mixed attachments with ordinary evolutions and parameterized trainer and mobility effects, with explicitly supported abilities, Tools and Stadium effects,
 and parameterized attack, Tool and passive families. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
@@ -16,7 +16,7 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=615
+VERSION=630
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -42,9 +42,9 @@ DISCARD_RULES={'discard_self_fire_1':(1,1,IDS['fire']),'discard_self_fire_2':(1,
 # Post-hit nonlethal self-effects: healing, own draw, opposing draw.
 AFTER_RULES={'sunny_wind':(20,0,0),'dual_draw':(0,1,1)}
 RECOIL_RULES={'recoil_10':(10,0),'recoil_20':(20,0),'recoil_50':(50,0),'head_smash_recoil':(50,1)}
-# Fixed grants must match the single supported Energy Zone; conditional grants do nothing otherwise.
-# amount, element, mandatory match, top-of-deck discard count, until-tails damage.
-ATTACH_ATTACKS={'zone_lightning_to_self':(1,IDS['lightning'],1,0,0),'amass_fighting_2':(2,IDS['fighting'],1,0,0),
+# Grant mode: 0 conditional Zone, 1 fixed typed grant, 2 requires matching Zone.
+# amount, element, grant mode, top-of-deck discard count, until-tails damage.
+ATTACH_ATTACKS={'zone_lightning_to_self':(1,IDS['lightning'],2,0,0),'amass_fighting_2':(2,IDS['fighting'],1,0,0),
  'amass_metal_1':(1,IDS['metal'],1,0,0),'growth_spurt':(1,IDS['grass'],1,0,0),'synthesis':(2,IDS['grass'],1,0,0),
  'training':(1,IDS['fighting'],0,0,0),'crushing_rampage':(0,-1,0,2,0),'world_wrecker':(0,-1,0,1,0),
  'shredding_claw':(0,-1,0,0,50)}
@@ -139,10 +139,10 @@ _PLAYER_OTHER=tuple((k,v) for k,v in _PLAYER_DEFAULT.items() if k not in _PLAYER
 _MON_OTHER=tuple((k,v) for k,v in _MON_DEFAULT.items() if k not in _MON_FIELDS)
 
 def required_zone(c):
-    return {KINDS[ATTACH_ATTACKS[a.effect][1]] for a in c.attacks if a.effect in ATTACH_ATTACKS and ATTACH_ATTACKS[a.effect][2]} | ({'lightning'} if c.ability=='thunderclap_flash' else set())
+    return {KINDS[ATTACH_ATTACKS[a.effect][1]] for a in c.attacks if a.effect in ATTACH_ATTACKS and ATTACH_ATTACKS[a.effect][2]==2}
 
 def validate_zone(cards,zone):
-    require(all(required_zone(c)<={zone} for c in cards),'Off-zone fixed energy attachment')
+    require(all(required_zone(c)<={zone} for c in cards),'Required Energy Zone missing')
 
 class CardIds:
     """Identity fast path, exact value lookup for equal independently allocated cards."""
@@ -200,11 +200,11 @@ def preflight(b,cache=None,prepared=False,profile=None):
     for i,p in enumerate(b.players):
         require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
         zone=p.energy_types[0];state=vars(p)
-        require(cat.zone_requirements[i]<={zone},'Off-zone fixed energy attachment')
+        require(cat.zone_requirements[i]<={zone},'Required Energy Zone missing')
         require(state.keys()==_PLAYER_DEFAULT.keys() and all(state[k]==v for k,v in _PLAYER_OTHER),'Unsupported player effect state')
         require(p.zone_next==zone and p.zone_energy in (None,zone) and p.active is not None and
                 len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30 and 0<=p.retreat_discount<=40,'Invalid board')
-        require(all(k==zone or v==0 for k,v in p.energy_discard.items()) and 0<=p.energy_discard[zone]<=512,'Unsupported discarded energy')
+        require(all(k in KINDS[:8] and type(v) is int and 0<=v<=512 for k,v in p.energy_discard.items()) and sum(p.energy_discard.values())<=512,'Unsupported discarded energy')
         mons=p.all_in_play()
         physical=[*p.deck,*p.hand,*p.discarded_pokemon,*p.discarded_items,*p.discarded_tools]
         for m in mons:physical.extend((*m.pre_evolutions,m.card));physical.extend([m.tool] if m.tool is not None else [])
@@ -222,7 +222,7 @@ def preflight(b,cache=None,prepared=False,profile=None):
                 all(state[k]==v for k,v in _MON_OTHER),'Unsupported in-play effect')
             require(m.tool is None or m.tool.kind=='tool' and m.tool.effect in TOOL_RULES,'Unsupported attached tool')
             require(type(m.damage) is int and 0<=m.damage<m.max_hp and len(m.energy)<=256 and -1<=m.ability_used_turn<b.turn and
-                all(e==zone for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
+                type(m.energy) is list and all(type(e) is str and e in KINDS[:8] for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
                 m.card.kind=='pokemon' and len(m.pre_evolutions)==m.card.stage and all(c.kind=='pokemon' and c.stage==k for k,c in enumerate(m.pre_evolutions)) and
                 all(child.evolves_from.casefold()==parent.name.casefold() for parent,child in zip(m.pre_evolutions,(*m.pre_evolutions[1:],m.card))), 'Unsupported in-play values')
     require(b.stadium is None or missing_total[ids[b.stadium]]>0,'Stadium inventory mismatch')
@@ -231,10 +231,10 @@ def preflight(b,cache=None,prepared=False,profile=None):
 
 def player_row(p,ids):
     zone=p.energy_types[0]
-    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),p.energy_discard[zone],int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),*(p.energy_discard[e] for e in KINDS[:8]),int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
     for seq in (p.deck,p.hand,p.discarded_pokemon,p.discarded_items,p.discarded_tools):
         result.extend([len(seq),*(ids[c] for c in seq)])
-    def mon(m):return [ids[m.card],m.damage,len(m.energy),m.entered_at,m.entered_active_at,m.evolved_at,m.ability_used_turn,-1 if m.tool is None else ids[m.tool],len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
+    def mon(m):return [ids[m.card],m.damage,len(m.energy),*(IDS[e] for e in m.energy),m.entered_at,m.entered_active_at,m.evolved_at,m.ability_used_turn,-1 if m.tool is None else ids[m.tool],len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
     result.append(int(p.active is not None))
     if p.active:result.extend(mon(p.active))
     result.append(len(p.bench))
@@ -257,10 +257,8 @@ def encode_catalog(cards):
         kind=TRAINERS.get((c.kind,c.effect),0)
         out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
         for a in c.attacks:
-            mask=0
-            for e in a.cost:
-                if e!='colorless':mask|=1<<IDS[e]
-            out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0))])
+            counts=Counter(a.cost)
+            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0))])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None):
@@ -296,7 +294,7 @@ def heal_target(card,p):
     amount,mode,element,stage,group=HEAL_RULES.get(card.effect,(0,0,-1,-1,0))
     m=p.active
     if not amount:return None
-    if group:return m if p.energy_types[0]==KINDS[element] and any(x.damage and x.energy for x in p.all_in_play()) else None
+    if group:return m if any(x.damage and KINDS[element] in x.energy for x in p.all_in_play()) else None
     return m if m.damage and (element<0 or m.card.element==KINDS[element]) and (stage<0 or m.card.stage==stage) else None
 
 def rising_target(p):
@@ -307,12 +305,12 @@ def activate_family(b,p):
     for m in p.all_in_play():
         effect=m.ability
         if m.ability_used_turn==b.turn:continue
-        if effect=='energy_plunder' and p.energy_types[0]=='darkness' and any(x is not m and x.energy for x in p.all_in_play()):
+        if effect=='energy_plunder' and any(x is not m and 'darkness' in x.energy for x in p.all_in_play()):
             b.use_ability(m)
-        elif effect=='wash_out' and p.energy_types[0]=='water' and p.active.card.element=='water':
+        elif effect=='wash_out' and p.active.card.element=='water':
             for donor in p.bench:
                 if donor.card.element=='water':
-                    for _ in range(len(donor.energy)):b.use_ability(m,donor)
+                    for _ in range(donor.energy.count('water')):b.use_ability(m,donor)
         elif effect in ABILITY_RULES:
             zone,target,n,recoil,heal,draw=ABILITY_RULES[effect]
             if zone>=0 and p.energy_types[0]!=KINDS[zone]:continue
@@ -394,10 +392,10 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_615
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_630
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
-        self.out=(ctypes.c_int32*65536)()
+        self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
     def __call__(self,b,profile=None,use_cache=True,reuse_rng=True):
         from time import perf_counter
@@ -435,7 +433,7 @@ def fixture(seed,prefix=0):
             for j in range(1+rng.randrange(2)):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
                 damage=rng.randrange(0,91,10);effect=rng.choice(EFFECTS)
-                while effect in ATTACH_ATTACKS and ATTACH_ATTACKS[effect][2] and KINDS[ATTACH_ATTACKS[effect][1]]!=zone:effect=rng.choice(EFFECTS)
+                while effect in ATTACH_ATTACKS and ATTACH_ATTACKS[effect][2]==2 and KINDS[ATTACH_ATTACKS[effect][1]]!=zone:effect=rng.choice(EFFECTS)
                 mode,n,element=DISCARD_RULES.get(effect,(0,0,-1))
                 if mode==1:cost=(KINDS[element],)*n
                 if seed%16==0:damage,effect=0,''  # explicit turn-limit draw
@@ -447,9 +445,6 @@ def fixture(seed,prefix=0):
             c=Card(f'{side}-{i}',name,'pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=zone if seed%3==0 else rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
                 retreat=rng.randrange(3),attacks=tuple(attacks),ability=tuple(PASSIVE)[(seed+i+side)%len(PASSIVE)] if seed%4 and (i%3==0 or seed%5==0) else '')
-            if c.ability=='thunderclap_flash' and zone!='lightning':
-                from dataclasses import replace
-                c=replace(c,ability='')
             deck.extend((c,c))
         if trainer_keys:
             for k,e in trainer_keys:
