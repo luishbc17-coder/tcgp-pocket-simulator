@@ -1,8 +1,8 @@
-name: Paired policy residual hotspot audit
+name: Native compact projection full-match pilot
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/policy515.py','tests/test_policy515.py','tools/profile520.py','.github/workflows/paired-policy.yml']
+    paths: ['tools/projection525.py','tools/projection_benchmark525.py','tests/test_projection525.py','native/projection525.rs','.github/workflows/paired-policy.yml']
 permissions:
   contents: read
   actions: read
@@ -19,16 +19,23 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: d02a5c6487a2b88c2ba3e3d906d86dada0c61350
+          path: structural-ref
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: |
           git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
-          printf '%s\n' .github/workflows/paired-policy.yml tests/test_policy515.py tools/policy515.py tools/profile520.py | sort > expected.txt
+          printf '%s\n' .github/workflows/paired-policy.yml native/projection525.rs tests/test_policy515.py tests/test_projection525.py tools/policy515.py tools/profile520.py tools/projection525.py tools/projection_benchmark525.py | sort > expected.txt
           cmp changed.txt expected.txt
-          python -m py_compile tools/policy515.py tools/profile520.py
-          POLICY_PHASE=515 python -m unittest discover -s tests -p test_policy515.py -v
-          python -m tools.profile520 schedule
+          python -m py_compile tools/projection525.py tools/projection_benchmark525.py
+          rustc --edition=2021 --test native/projection525.rs -o /tmp/projection525-tests
+          /tmp/projection525-tests
+          rustc --edition=2021 --crate-type cdylib -O native/projection525.rs -o /tmp/libprojection525.so
+          cd structural-ref
+          PYTHONPATH=.:tools:.. PROJECTION525_LIB=/tmp/libprojection525.so python -m unittest discover -s ../tests -p test_projection525.py -v
   measure:
     needs: verify
     runs-on: ubuntu-latest
@@ -51,7 +58,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install -r structural-ref/requirements.txt
+      - run: |
+          python -m pip install -r structural-ref/requirements.txt
+          rustc --edition=2021 --crate-type cdylib -O native/projection525.rs -o /tmp/libprojection525.so
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
@@ -65,22 +74,26 @@ jobs:
           export PYTHONPATH=.:tools:../audit-ref:../audit-ref/tools:..
           python - <<'PY'
           from pathlib import Path
-          import checkpoint_trial_backend,structural_copy,tools.structural504,tools.experiment434,tools.policy515
+          import checkpoint_trial_backend,structural_copy,tools.structural504,tools.experiment434,tools.projection525
           root=Path.cwd()
           for m in (checkpoint_trial_backend,structural_copy,tools.structural504):
               assert Path(m.__file__).resolve().is_relative_to(root),m.__file__
           assert Path(tools.experiment434.__file__).resolve().is_relative_to(root.parent/'audit-ref')
-          assert Path(tools.policy515.__file__).resolve()==root.parent/'tools'/'policy515.py'
+          assert Path(tools.projection525.__file__).resolve()==root.parent/'tools'/'projection525.py'
           PY
           i=${{ matrix.case }}
-          if (( i % 2 == 0 )); then modes="reference candidate"; else modes="candidate reference"; fi
+          case $((i % 3)) in
+            0) modes="reference python rust";;
+            1) modes="python rust reference";;
+            2) modes="rust reference python";;
+          esac
           for mode in $modes; do
-            python ../tools/profile520.py prior/cards.json "$i" "$mode"
+            python ../tools/projection_benchmark525.py prior/cards.json "$i" "$mode" /tmp/libprojection525.so
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: profile520-${{ matrix.case }}
-          path: structural-ref/profile520-*.json
+          name: projection525-${{ matrix.case }}
+          path: structural-ref/projection525-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -96,16 +109,16 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: profile520-*
+          pattern: projection525-*
           merge-multiple: true
           path: structural-ref
       - run: |
           cd structural-ref
-          PYTHONPATH=.:tools:.. python ../tools/profile520.py report
+          PYTHONPATH=.:tools:.. python ../tools/projection_benchmark525.py report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics520
+          name: metrics525
           path: |
-            structural-ref/metrics520.json
-            structural-ref/profile520-*.json
+            structural-ref/metrics525.json
+            structural-ref/projection525-*.json
           if-no-files-found: error
