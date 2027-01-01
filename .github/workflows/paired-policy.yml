@@ -1,8 +1,8 @@
-name: Native compact projection full-match pilot
+name: Cached native future evaluation full-match pilot
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/projection525.py','tools/projection_benchmark525.py','tests/test_projection525.py','native/projection525.rs','.github/workflows/paired-policy.yml']
+    paths: ['tools/future530.py','tools/future_benchmark530.py','tests/test_future530.py','native/future530.rs','.github/workflows/paired-policy.yml']
 permissions:
   contents: read
   actions: read
@@ -28,14 +28,14 @@ jobs:
           python-version: '3.12'
       - run: |
           git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
-          printf '%s\n' .github/workflows/paired-policy.yml native/projection525.rs tests/test_policy515.py tests/test_projection525.py tools/policy515.py tools/profile520.py tools/projection525.py tools/projection_benchmark525.py | sort > expected.txt
+          printf '%s\n' .github/workflows/paired-policy.yml native/projection525.rs tests/test_policy515.py tests/test_projection525.py tools/policy515.py tools/profile520.py tools/projection525.py tools/projection_benchmark525.py native/future530.rs tests/test_future530.py tools/future530.py tools/future_benchmark530.py | sort > expected.txt
           cmp changed.txt expected.txt
-          python -m py_compile tools/projection525.py tools/projection_benchmark525.py
-          rustc --edition=2021 --test native/projection525.rs -o /tmp/projection525-tests
-          /tmp/projection525-tests
-          rustc --edition=2021 --crate-type cdylib -O native/projection525.rs -o /tmp/libprojection525.so
+          python -m py_compile tools/future530.py tools/future_benchmark530.py
+          rustc --edition=2021 --test native/future530.rs -o /tmp/future530-tests
+          /tmp/future530-tests
+          rustc --edition=2021 --crate-type cdylib -O native/future530.rs -o /tmp/libfuture530.so
           cd structural-ref
-          PYTHONPATH=.:tools:.. PROJECTION525_LIB=/tmp/libprojection525.so python -m unittest discover -s ../tests -p test_projection525.py -v
+          PYTHONPATH=.:tools:.. FUTURE530_LIB=/tmp/libfuture530.so python -m unittest discover -s ../tests -p test_future530.py -v
   measure:
     needs: verify
     runs-on: ubuntu-latest
@@ -60,7 +60,7 @@ jobs:
           python-version: '3.12'
       - run: |
           python -m pip install -r structural-ref/requirements.txt
-          rustc --edition=2021 --crate-type cdylib -O native/projection525.rs -o /tmp/libprojection525.so
+          rustc --edition=2021 --crate-type cdylib -O native/future530.rs -o /tmp/libfuture530.so
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
@@ -74,12 +74,12 @@ jobs:
           export PYTHONPATH=.:tools:../audit-ref:../audit-ref/tools:..
           python - <<'PY'
           from pathlib import Path
-          import checkpoint_trial_backend,structural_copy,tools.structural504,tools.experiment434,tools.projection525
+          import checkpoint_trial_backend,structural_copy,tools.structural504,tools.experiment434,tools.future530
           root=Path.cwd()
           for m in (checkpoint_trial_backend,structural_copy,tools.structural504):
               assert Path(m.__file__).resolve().is_relative_to(root),m.__file__
           assert Path(tools.experiment434.__file__).resolve().is_relative_to(root.parent/'audit-ref')
-          assert Path(tools.projection525.__file__).resolve()==root.parent/'tools'/'projection525.py'
+          assert Path(tools.future530.__file__).resolve()==root.parent/'tools'/'future530.py'
           PY
           i=${{ matrix.case }}
           case $((i % 3)) in
@@ -88,12 +88,12 @@ jobs:
             2) modes="rust reference python";;
           esac
           for mode in $modes; do
-            python ../tools/projection_benchmark525.py prior/cards.json "$i" "$mode" /tmp/libprojection525.so
+            python ../tools/future_benchmark530.py prior/cards.json "$i" "$mode" /tmp/libfuture530.so
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: projection525-${{ matrix.case }}
-          path: structural-ref/projection525-*.json
+          name: future530-${{ matrix.case }}
+          path: structural-ref/future530-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -109,16 +109,16 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: projection525-*
+          pattern: future530-*
           merge-multiple: true
           path: structural-ref
       - run: |
           cd structural-ref
-          PYTHONPATH=.:tools:.. python ../tools/projection_benchmark525.py report
+          PYTHONPATH=.:tools:.. python ../tools/future_benchmark530.py report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics525
+          name: metrics530
           path: |
-            structural-ref/metrics525.json
-            structural-ref/projection525-*.json
+            structural-ref/metrics530.json
+            structural-ref/future530-*.json
           if-no-files-found: error
