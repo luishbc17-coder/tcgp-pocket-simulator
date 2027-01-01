@@ -19,7 +19,7 @@ def schedule(start=START,seed=504732):
                 rows.append((p,o,ds[k],ds[k+1],start+len(rows),(p^o^j)+2*j))
     return rows
 
-def compare(args,mode,*,routed=False):
+def compare(args,mode,*,routed=False,runner=None):
     from checkpoint_trial_backend import run_checkpoint_trial,run_structural_trial,select_structural_trial
     h=sha256();n=0;stats={}
     def observe(result,visited):
@@ -28,8 +28,9 @@ def compare(args,mode,*,routed=False):
         n+=1
     t,c=perf_counter(),process_time()
     candidate=select_structural_trial if routed else run_structural_trial
-    raw=(candidate(args,branch_observer=observe,stats=stats) if mode=='candidate'
-         else run_checkpoint_trial(args,branch_observer=observe))
+    if runner is not None:raw=runner(args,branch_observer=observe,stats=stats)
+    else:raw=(candidate(args,branch_observer=observe,stats=stats) if mode=='candidate'
+              else run_checkpoint_trial(args,branch_observer=observe))
     if routed and mode=='candidate':
         if raw.pop('backend')['used']!='structural':raise ValueError('Unexpected fallback in benchmark')
     wall,cpu=perf_counter()-t,process_time()-c
@@ -40,17 +41,17 @@ def compare(args,mode,*,routed=False):
                 wall_seconds=wall,cpu_seconds=cpu,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                 counters=stats)
 
-def run(path,i,mode,*,tasks=None,prefix='structural504',routed=False):
+def run(path,i,mode,*,tasks=None,prefix='structural504',routed=False,runner=None):
     from tools import experiment434
-    if mode not in MODES:raise ValueError('Unknown mode')
+    if runner is None and mode not in MODES:raise ValueError('Unknown mode')
     task=(tasks or schedule())[i]
     # Fixture loader only: no runtime method or copy hooks.
-    with patch.object(experiment434,'jobs',lambda w:iter([task]) if w==i else iter(())), patch.object(experiment434,'compare',lambda args:compare(args,mode,routed=routed)):
+    with patch.object(experiment434,'jobs',lambda w:iter([task]) if w==i else iter(())), patch.object(experiment434,'compare',lambda args:compare(args,mode,routed=routed,runner=runner)):
         experiment434.run(path,str(i))
     Path(f'hybrid434-{i}.json').rename(f'{prefix}-{i}-{mode}.json')
 
-def validate_pair(a,b,task):
-    for mode,r in zip(MODES,(a,b)):
+def validate_pair(a,b,task,modes=MODES):
+    for mode,r in zip(modes,(a,b)):
         if r['mode']!=mode or r['schedule']!=list(task) or r['seed']!=task[4] or r['trace']['seed']!=task[4]:
             raise ValueError('Pair identity')
         if not all(math.isfinite(r[k]) and r[k]>0 for k in ('wall_seconds','cpu_seconds','peak_rss_kib')):
@@ -62,11 +63,11 @@ def validate_pair(a,b,task):
     if b['branches'] and not all(b['counters'].get(k,0)>0 for k in ('graph_copies','rng_copies','immutable_objects','projection_copies')):
         raise ValueError('Candidate not exercised')
 
-def report(*,tasks=None,prefix='structural504'):
+def report(*,tasks=None,prefix='structural504',modes=MODES,output=None,validate_extra=None):
     rows=[];provenance=None
     for i,task in enumerate(tasks or schedule()):
         pair=[]
-        for mode in MODES:
+        for mode in modes:
             d=json.loads(Path(f'{prefix}-{i}-{mode}.json').read_text())
             ident={k:d[k] for k in ('reference','main_sha','rule_sha','panels','train')}
             if provenance is not None and ident!=provenance:raise ValueError('Provenance mismatch')
@@ -75,7 +76,9 @@ def report(*,tasks=None,prefix='structural504'):
             if [len(set(p)) for p in panels]!=[40,12] or len(set(train))!=96 or set(sum(panels,[]))&set(train) or set(panels[0])&set(panels[1]):
                 raise ValueError('Holdout overlap')
             row,=d['rows'];pair.append(row)
-        validate_pair(*pair,task);rows.append(pair)
+        validate_pair(*pair,task,modes=modes)
+        if validate_extra:validate_extra(*pair)
+        rows.append(pair)
     def total(mode,key,ps=rows):return sum(p[mode][key] for p in ps)
     def speed(ps):return total(0,'wall_seconds',ps)/total(1,'wall_seconds',ps)
     strata={f'{p}_{o}':speed([r for r in rows if r[0]['schedule'][:2]==[p,o]]) for p in (0,1) for o in (0,1)}
@@ -96,8 +99,11 @@ def report(*,tasks=None,prefix='structural504'):
              limitations=['Fresh Linux process peak RSS includes imports and model; not allocation-level memory.',
                           'Exact rollout/trace parity on sampled holdouts, not exhaustive equivalence.',
                           'Default and optional UI routes unchanged; full regression is a separate required job.'])
-    Path(f'metrics{prefix[-3:]}.json').write_text(json.dumps(out,allow_nan=False))
-    print(f'RESULT{prefix[-3:]}',json.dumps(out,allow_nan=False))
+    out['modes']=list(modes)
+    out['counters']={mode:{k:(max if k.startswith('max_') else sum)(p[i]['counters'].get(k,0) for p in rows) for k in sorted(set().union(*(p[i]['counters'] for p in rows)))} for i,mode in enumerate(modes)}
+    Path((output or f'metrics{prefix[-3:]}')+'.json').write_text(json.dumps(out,allow_nan=False))
+    print(output or f'RESULT{prefix[-3:]}',json.dumps(out,allow_nan=False))
+    return out
 
 if __name__=='__main__':
     if sys.argv[1]=='report': report()
