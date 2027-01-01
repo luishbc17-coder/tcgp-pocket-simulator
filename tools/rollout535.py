@@ -1,7 +1,7 @@
 """Full native continuation research contract; no app integration.
 
 Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy decks with ordinary evolutions and parameterized trainer and mobility effects, no abilities/tools/stadium,
-and five supported attack effects. A deterministic test pilot drives both backends, NOT the standard IA.
+and parameterized fixed/board/energy-based coin attacks. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
 import struct
@@ -15,9 +15,12 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=560
-MAX_WORDS=512
-EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1')
+VERSION=565
+MAX_WORDS=2048
+EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike')
+# (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
+COIN_RULES={'coin_bonus_30':(1,0,-1,30,1),'rabbit_jumping':(2,3,-1,-1,0),'slam_20_twice':(2,0,-1,20,0),'two_coins_30_each':(2,0,-1,30,0),'three_coins_20_each':(3,0,-1,20,0),'psychic_blaster':(0,0,IDS['psychic'],-1,0),'tail_strike':(1,0,-1,20,1)}
+PASSIVE={'':0,'jumping_coach':1}
 TRAINERS={('supporter','research'):1,('item','potion'):2,('item','pokeball'):3,('supporter','serenas_choice'):4,('supporter','copycat'):5,('item','x_speed'):6,('item','red_card'):7,('item','super_potion'):8,('supporter','sabrina'):9,('supporter','cyrus'):10,('item','repel'):11,('item','max_repel'):12,('supporter','leaf'):13}
 # Shared mobility parameters: required opposing stage (-1 any, -2 no switch),
 # damaged-only target, retreat discount. No card-specific transition implementation.
@@ -50,7 +53,7 @@ def validate_card(c):
         require(type(c) is Card and not c.tags and not c.ability and not c.attacks,'Unsupported trainer metadata')
         return
     require(type(c) is Card and c.kind=='pokemon' and c.stage in (0,1,2) and bool(c.evolves_from)==bool(c.stage) and
-        not c.ability and not c.effect and not c.tags and not c.second_type and
+        c.ability in PASSIVE and not c.effect and not c.tags and not c.second_type and
         type(c.hp) is int and 1<=c.hp<=500 and type(c.points) is int and 1<=c.points<=3 and
         type(c.retreat) is int and 0<=c.retreat<=10 and c.element in IDS and
         (not c.weakness or c.weakness in IDS) and 1<=len(c.attacks)<=4,'Unsupported card')
@@ -123,12 +126,12 @@ def pack(b):
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0))])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0)])
         for a in c.attacks:
             mask=0
             for e in a.cost:
                 if e!='colorless':mask|=1<<IDS[e]
-            out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect)])
+            out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0))])
     out.extend([b.turn,b.current,b.first,*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS,*tape_for(b)])
     return out
 
@@ -195,7 +198,7 @@ def reference(b):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_560
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_565
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*65536)()
@@ -210,7 +213,7 @@ class NativeRollout:
             size=self.out[i];i+=1
             if size<7 or size>n-i:raise ValueError('Invalid trace boundary')
             frames.append(list(self.out[i:i+size]));i+=size
-        if len(frames)>MAX_TURNS+1 or frames[-1][4]!=1 or not 0<=frames[-1][5]<=MAX_TURNS or not 0<=frames[-1][6]<=MAX_WORDS:
+        if len(frames)>MAX_TURNS+1 or frames[-1][4]!=1 or not 0<=frames[-1][5]<=frames[-1][6] or not 0<=frames[-1][6]<=MAX_WORDS:
             raise ValueError('Native incomplete result')
         return frames,rng_after(b.rng.getstate(),frames[-1][6])
 
@@ -233,7 +236,7 @@ def fixture(seed,prefix=0):
             parent=f'Fixture {side}-{i-1}' if stage else ''
             c=Card(f'{side}-{i}',f'Fixture {side}-{i}','pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
-                retreat=rng.randrange(3),attacks=tuple(attacks))
+                retreat=rng.randrange(3),attacks=tuple(attacks),ability='jumping_coach' if seed%4 and i%3==0 else '')
             deck.extend((c,c))
         if trainer_keys:
             for k,e in trainer_keys:
