@@ -1,5 +1,4 @@
 """Paired complete native continuation benchmark; no quality/production claim."""
-import importlib.util
 import json
 import math
 import resource
@@ -10,27 +9,17 @@ from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_car
 
 WORKERS=8
 PER=128
-START=837_000_000
-MODES=('python','rust545','rust')
-BASELINE_COMMIT='47a7b960dd7bc45cd7fc807e55ac5cad1e943620'
-BASELINE_PATH='/tmp/rollout545_baseline.py'
-
-def baseline_module():
-    spec=importlib.util.spec_from_file_location('rollout545_baseline',BASELINE_PATH)
-    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    return module
+START=839_000_000
 
 def run(worker,mode,lib):
-    if not 0<=worker<WORKERS or mode not in MODES:raise ValueError('Worker/mode')
-    import tools.rollout535 as current
-    module=current if mode=='rust' else baseline_module()
+    if not 0<=worker<WORKERS or mode not in ('python','rust'):raise ValueError('Worker/mode')
     init=perf_counter()
-    fn=module.reference if mode=='python' else module.NativeRollout(lib)
+    fn=reference if mode=='python' else NativeRollout(lib)
     initialization=perf_counter()-init
-    rows=[];probes=dict(tape=0.,pack=0.,calls=0)
+    rows=[]
     for i in range(PER):
         seed=START+worker*PER+i;prefix=i%5
-        b=module.fixture(seed,prefix)
+        b=fixture(seed,prefix)
         t,c=perf_counter(),process_time()
         result=fn(b)
         wall,cpu=perf_counter()-t,process_time()-c
@@ -38,14 +27,8 @@ def run(worker,mode,lib):
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
             terminal=frames[-1][:7],wall=wall,cpu=cpu))
-        if mode!='python' and i%16==0:
-            for label,f in (('tape',module.tape_for),('pack',module.pack)):
-                t=perf_counter()
-                for _ in range(8):f(b)
-                probes[label]+=perf_counter()-t
-            probes['calls']+=8
-    Path(f'rollout550-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
-        initialization_seconds=initialization,probes=probes,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
+    Path(f'rollout555-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+        initialization_seconds=initialization,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def coverage(path):
     # Existing user deck registry; no roster edits, no promotion.
@@ -87,51 +70,44 @@ def coverage(path):
         eligible+=1
     out=dict(registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage545.json').write_text(json.dumps(out))
-    print('COVERAGE545',json.dumps(out))
+    Path('coverage555.json').write_text(json.dumps(out))
+    print('COVERAGE555',json.dumps(out))
 
 def report():
-    totals={m:dict(wall=0.,cpu=0.,init=0.,rss=[],tape=0.,pack=0.,calls=0) for m in MODES}
-    frames=coins=draws=words=0;speedups=[];seeds=set();native_gains=[]
+    totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
+    frames=coins=draws=words=0;speedups=[];seeds=set()
     for w in range(WORKERS):
-        arms=[]
-        for m in MODES:
-            d=json.loads(Path(f'rollout550-{w}-{m}.json').read_text())
+        pair=[]
+        for k,m in enumerate(('python','rust')):
+            d=json.loads(Path(f'rollout555-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
-            t=totals[m];t['init']+=d['initialization_seconds'];t['rss'].append(d['peak_rss_kib'])
-            probe=d['probes']
-            if probe['calls']!=(0 if m=='python' else 64):raise ValueError('Probe count')
-            for k in ('tape','pack','calls'):t[k]+=probe[k]
+            totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
                 if r['seed']!=START+w*PER+i or r['prefix']!=i%5 or not all(math.isfinite(r[x]) and r[x]>0 for x in ('wall','cpu')):
                     raise ValueError('Invalid identity or timing')
-                t['wall']+=r['wall'];t['cpu']+=r['cpu']
-            arms.append(d['rows'])
-        for a,b,c in zip(*arms):
-            if any(a[x]!=b[x] or a[x]!=c[x] for x in ('seed','prefix','digest','frames','terminal')):raise ValueError('Trajectory/RNG mismatch')
+                totals[k]['wall']+=r['wall'];totals[k]['cpu']+=r['cpu']
+            pair.append(d['rows'])
+        for a,b in zip(*pair):
+            if any(a[x]!=b[x] for x in ('seed','prefix','digest','frames','terminal')):raise ValueError('Trajectory/RNG mismatch')
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
-        w0,w1,w2=(sum(r['wall'] for r in arm) for arm in arms)
-        speedups.append(w0/w2);native_gains.append(w1/w2)
+        speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    old,new=totals['rust545'],totals['rust']
+    cov=json.loads(Path('coverage555.json').read_text())
+    cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
     out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
-        baseline_commit=BASELINE_COMMIT,wall_seconds={m:totals[m]['wall'] for m in MODES},
-        cpu_seconds={m:totals[m]['cpu'] for m in MODES},init_seconds={m:totals[m]['init'] for m in MODES},
-        peak_rss_kib={m:totals[m]['rss'] for m in MODES},
-        speedup=totals['python']['wall']/new['wall'],baseline_speedup=totals['python']['wall']/old['wall'],
-        native_boundary_speedup=old['wall']/new['wall'],native_boundary_reduction=1-new['wall']/old['wall'],
-        native_cpu_reduction=1-new['cpu']/old['cpu'],shard_speedups=speedups,shard_native_gains=native_gains,
-        probes={m:{k:totals[m][k] for k in ('tape','pack','calls')} for m in ('rust545','rust')},
-        registered_deck_coverage=dict(registered_candidates=338,native_subset_eligible=0,source_run=53111016218,
-            scope='Prior pinned audit, unchanged supported rules and roster; not rerun.'),
-        verdict='VERTICAL_SLICE_ONLY_NOT_RELEASE',promoted=False,
-        limitations=['Identical synthetic checkpoints across three arms; no production or IA quality claim.',
-            'Same native library and ABI in both Rust arms; only Python boundary optimization differs.',
-            'Timing excludes fixture setup; includes full continuation, trace and reconstruction.',
-            'Probe times measured separately after each selected timed continuation; no subtraction from full benchmark.',
-            'No additional registered deck coverage claimed.'])
-    Path('metrics550.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT550',json.dumps(out,allow_nan=False))
+        wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
+        cpu_seconds={m:totals[i]['cpu'] for i,m in enumerate(('python','rust'))},
+        init_seconds={m:totals[i]['init'] for i,m in enumerate(('python','rust'))},
+        peak_rss_kib={m:totals[i]['rss'] for i,m in enumerate(('python','rust'))},
+        speedup=totals[0]['wall']/totals[1]['wall'],cpu_ratio=cpu,peak_rss_ratio=rss,shard_speedups=speedups,
+        registered_deck_coverage=cov,verdict='VERTICAL_SLICE_ONLY_NOT_RELEASE',promoted=False,
+        limitations=['Synthetic legal Basic/evolution/trainer decks, not the production roster or ISMCTS policy.',
+            'Resume from Python-initialized checkpoints; opening shuffling/selection excluded from timings.',
+            'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
+            'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
+            'One native call per complete continuation; unsupported states rejected before entry.'])
+    Path('metrics555.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT555',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
