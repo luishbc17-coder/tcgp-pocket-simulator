@@ -4,6 +4,8 @@ Input is an actual Python Battle between-turn checkpoint. Scope: mono-energy dec
 and five supported attack effects. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
+import struct
+from array import array
 import hashlib
 import json
 from collections import Counter
@@ -109,7 +111,8 @@ def frame(b,ids,initial_coins,initial_words):
 
 def tape_for(b):
     rng=Random();rng.setstate(b.rng.getstate())
-    return [ctypes.c_int32(rng.getrandbits(32)).value for _ in range(MAX_WORDS)]
+    raw=rng.getrandbits(MAX_WORDS*32).to_bytes(MAX_WORDS*4,'little')
+    return list(struct.unpack(f'<{MAX_WORDS}i',raw))
 
 def pack(b):
     cards,ids=preflight(b)
@@ -158,7 +161,7 @@ def pilot_turn(b):
 
 def rng_after(state,n):
     rng=Random();rng.setstate(state)
-    for _ in range(n):rng.getrandbits(32)
+    if n:rng.getrandbits(n*32)
     return rng.getstate()
 
 def reference(b):
@@ -178,7 +181,9 @@ class NativeRollout:
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*65536)()
     def __call__(self,b):
-        data=pack(b);arr=(ctypes.c_int32*len(data))(*data)
+        data=array('i',pack(b))
+        if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
+        arr=(ctypes.c_int32*len(data)).from_buffer(data)
         n=self.fn(arr,len(arr),self.out,len(self.out))
         if not 0<n<=len(self.out):raise ValueError('Native state rejected')
         i=0;frames=[]
