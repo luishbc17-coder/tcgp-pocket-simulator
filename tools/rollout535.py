@@ -1,0 +1,186 @@
+"""Full native continuation research contract; no app integration.
+
+Input is an actual Python Battle between-turn checkpoint. Scope: all-Basic
+mono-energy decks, no abilities/tools/trainers/stadium, plain and coin-bonus
+attacks. A deterministic test pilot drives both backends, NOT the standard IA.
+"""
+import ctypes
+import hashlib
+import json
+from collections import Counter
+from dataclasses import fields
+from random import Random
+from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
+
+KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
+IDS={v:i for i,v in enumerate(KINDS)}
+VERSION=535
+
+class UnsupportedCheckpoint(ValueError):pass
+
+class CountedBattle(Battle):
+    def __init__(self,*args,**kwargs):
+        self.coin_count=0
+        super().__init__(*args,**kwargs)
+    def _effect_coin(self,owner,source):
+        self.coin_count+=1
+        return super()._effect_coin(owner,source)
+
+def require(ok,message):
+    if not ok:raise UnsupportedCheckpoint(message)
+
+def validate_card(c):
+    require(type(c) is Card and c.kind=='pokemon' and c.stage==0 and not c.evolves_from and
+        not c.ability and not c.effect and not c.tags and not c.second_type and
+        type(c.hp) is int and 1<=c.hp<=500 and type(c.points) is int and 1<=c.points<=3 and
+        type(c.retreat) is int and 0<=c.retreat<=10 and c.element in IDS and
+        (not c.weakness or c.weakness in IDS) and 1<=len(c.attacks)<=4,'Unsupported card')
+    for a in c.attacks:
+        require(type(a) is Attack and a.effect in ('','coin_bonus_30') and
+            type(a.damage) is int and 0<=a.damage<=500 and type(a.cost) is tuple and
+            len(a.cost)<=10 and all(e in IDS for e in a.cost),'Unsupported attack')
+
+def catalog(b):
+    cards=list(dict.fromkeys(c for p in b.players for c in p.starting_roster))
+    for c in cards:validate_card(c)
+    require(1<=len(cards)<=80,'Catalog size')
+    return cards,{c:i for i,c in enumerate(cards)}
+
+def preflight(b):
+    require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
+            and b.stadium is None and b.winner is None and type(b.rng) is Random and
+            0<=b.turn<MAX_TURNS and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
+    cards,ids=catalog(b)
+    supported={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
+               'energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
+    mon_fields={'card','damage','energy','entered_at','entered_active_at'}
+    for p in b.players:
+        require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
+        zone=p.energy_types[0];default=Player([],p.energy_types)
+        require(set(vars(p))==set(vars(default)) and all(getattr(p,f.name)==getattr(default,f.name)
+            for f in fields(Player) if f.name not in supported),'Unsupported player effect state')
+        require(p.zone_next==zone and p.zone_energy in (None,zone) and p.active is not None and
+                len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30,'Invalid board')
+        require(all(k==zone or v==0 for k,v in p.energy_discard.items()) and 0<=p.energy_discard[zone]<=60,'Unsupported discarded energy')
+        physical=[*p.deck,*p.hand,*p.discarded_pokemon,*[m.card for m in p.all_in_play()]]
+        require(len(physical)==20 and Counter(physical)==Counter(p.starting_roster) and
+                all(c in ids for c in physical),'Physical inventory mismatch')
+        for m in p.all_in_play():
+            default_mon=InPlay(m.card)
+            require(type(m) is InPlay and set(vars(m))==set(vars(default_mon)) and
+                all(getattr(m,f.name)==getattr(default_mon,f.name) for f in fields(InPlay) if f.name not in mon_fields),
+                'Unsupported in-play effect')
+            require(type(m.damage) is int and 0<=m.damage<m.max_hp and len(m.energy)<=30 and
+                all(e==zone for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn,'Unsupported in-play values')
+    return cards,ids
+
+def player_row(p,ids):
+    zone=p.energy_types[0]
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),p.energy_discard[zone]]
+    for seq in (p.deck,p.hand,p.discarded_pokemon):
+        result.extend([len(seq),*(ids[c] for c in seq)])
+    def mon(m):return [ids[m.card],m.damage,len(m.energy),m.entered_at,m.entered_active_at]
+    result.append(int(p.active is not None))
+    if p.active:result.extend(mon(p.active))
+    result.append(len(p.bench))
+    for m in p.bench:result.extend(mon(m))
+    return result
+
+def frame(b,ids,initial_coins):
+    return [b.turn,b.current,b.first,-1 if b.winner is None else b.winner,int(b.finished),b.coin_count-initial_coins,
+            *player_row(b.players[0],ids),*player_row(b.players[1],ids)]
+
+def tape_for(b):
+    rng=Random();rng.setstate(b.rng.getstate())
+    return [int(rng.choice((True,False))) for _ in range(MAX_TURNS)]
+
+def pack(b):
+    cards,ids=preflight(b)
+    out=[VERSION,len(cards)]
+    for c in cards:
+        out.extend([c.hp,c.points,c.retreat,IDS[c.element],IDS[c.weakness] if c.weakness else -1,len(c.attacks)])
+        for a in c.attacks:
+            mask=0
+            for e in a.cost:
+                if e!='colorless':mask|=1<<IDS[e]
+            out.extend([len(a.cost),mask,a.damage,int(a.effect=='coin_bonus_30')])
+    out.extend([b.turn,b.current,b.first,*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_TURNS,*tape_for(b)])
+    return out
+
+def best_attack(mon):
+    paid=[a for a in mon.available_attacks if Battle.can_pay_energy(mon,a)]
+    return max(paid,key=lambda a:a.damage+15*int(a.effect=='coin_bonus_30')) if paid else None
+
+def pilot_turn(b):
+    b.begin_turn();p=b.players[b.current]
+    while p.hand and len(p.bench)<3:b.bench_basic(p.hand[0])
+    if not (b.turn==0 and b.current==b.first):b.attach(p.active)
+    if best_attack(p.active) is None and len(p.active.energy)>=Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium):
+        choices=[(m,best_attack(m)) for m in p.bench]
+        choices=[(m,a) for m,a in choices if a is not None]
+        if choices:b.retreat(max(choices,key=lambda x:x[1].damage+15*int(x[1].effect=='coin_bonus_30'))[0])
+    attack=best_attack(p.active)
+    if attack:b.attack(attack)
+    else:b.end_turn()
+
+def rng_after(state,n):
+    rng=Random();rng.setstate(state)
+    for _ in range(n):rng.choice((True,False))
+    return rng.getstate()
+
+def reference(b):
+    _,ids=preflight(b);start=b.coin_count;state=b.rng.getstate()
+    trace=[frame(b,ids,start)]
+    while not b.finished:
+        pilot_turn(b);trace.append(frame(b,ids,start))
+    consumed=trace[-1][5]
+    if rng_after(state,consumed)!=b.rng.getstate():raise ValueError('Unmodeled RNG consumption')
+    return trace,b.rng.getstate()
+
+class NativeRollout:
+    def __init__(self,path):
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_535
+        self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
+        self.fn.restype=ctypes.c_ssize_t
+        self.out=(ctypes.c_int32*65536)()
+    def __call__(self,b):
+        data=pack(b);arr=(ctypes.c_int32*len(data))(*data)
+        n=self.fn(arr,len(arr),self.out,len(self.out))
+        if not 0<n<=len(self.out):raise ValueError('Native state rejected')
+        i=0;frames=[]
+        while i<n:
+            size=self.out[i];i+=1
+            if size<6 or size>n-i:raise ValueError('Invalid trace boundary')
+            frames.append(list(self.out[i:i+size]));i+=size
+        if len(frames)>MAX_TURNS+1 or frames[-1][4]!=1 or not 0<=frames[-1][5]<=MAX_TURNS:
+            raise ValueError('Native incomplete result')
+        return frames,rng_after(b.rng.getstate(),frames[-1][5])
+
+def fixture(seed,prefix=0):
+    """Synthetic, not competitive/meta decks; initialization uses real Python Battle."""
+    rng=Random(seed^535_000)
+    decks=[];zones=[]
+    for side in (0,1):
+        zone=rng.choice(KINDS[:8]);zones.append(zone);deck=[]
+        for i in range(10):
+            attacks=[]
+            for j in range(1+rng.randrange(2)):
+                cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
+                damage=rng.randrange(0,91,10);effect=rng.choice(('','coin_bonus_30'))
+                if seed%16==0:damage,effect=0,''  # explicit turn-limit draw
+                attacks.append(Attack(f'fixture-{side}-{i}-{j}',cost,damage,effect))
+            c=Card(f'{side}-{i}',f'Fixture {side}-{i}','pokemon',hp=rng.randrange(50,151,10),
+                points=rng.choice((1,1,1,2,3)),element=rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
+                retreat=rng.randrange(3),attacks=tuple(attacks))
+            deck.extend((c,c))
+        decks.append(deck)
+    def fresh():return CountedBattle(*decks,(zones[0],),(zones[1],),seed=seed,force_first=seed%2)
+    b=fresh()
+    for _ in range(prefix):
+        pilot_turn(b)
+        if b.finished:return fresh()
+    return b
+
+def digest(result):
+    trace,rng=result
+    return hashlib.sha256(json.dumps([trace,rng],separators=(',',':'),allow_nan=False).encode()).hexdigest()
