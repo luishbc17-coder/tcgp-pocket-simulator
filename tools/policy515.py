@@ -3,6 +3,7 @@ import cProfile
 import hashlib
 import json
 import math
+import os
 import pstats
 import random
 import resource
@@ -12,18 +13,24 @@ from statistics import mean
 from time import perf_counter, process_time
 from unittest.mock import patch
 
-START = 817_000_000
-WORKERS = 16
+PHASE = os.getenv('POLICY_PHASE','515')
+if PHASE not in ('515','518'):
+    raise ValueError('Unknown benchmark phase')
+START = 817_000_000 if PHASE=='515' else 827_000_000
+WORKERS = 16 if PHASE=='515' else 32
+PREFIX = f'policy{PHASE}'
 MODES = ('reference', 'neural195', 'mobility_ablation', 'ismcts4')
 OUTCOMES = {'left': 1.0, 'draw': .5, 'right': 0.0}
 
 def jobs(worker):
     if not 0 <= worker < WORKERS:
         raise ValueError('worker')
-    cohort, k = divmod(worker, 8)
+    cohort, k = divmod(worker, WORKERS//2)
     size = (40, 12)[cohort]
     rng = random.Random(51501 + cohort)
-    pairs = rng.sample([(i,j) for i in range(size) for j in range(i+1,size)], 8)
+    pool = [(i,j) for i in range(size) for j in range(i+1,size)]
+    pilot = rng.sample(pool,8)
+    pairs = pilot if PHASE=='515' else random.Random(51801+cohort).sample([p for p in pool if p not in pilot],16)
     i,j = pairs[k]
     if k % 2:
         i,j = j,i
@@ -76,7 +83,7 @@ def compare(args):
         arms[mode] = dict(trace=raw,wall_seconds=wall,cpu_seconds=cpu)
     # Separate un-timed profile, one case in each cohort, trace parity enforced.
     profile = []
-    if args[5] in (START,START+32):
+    if args[5] in (START,START+WORKERS*2):
         prof=cProfile.Profile()
         out=prof.runcall(functions['ismcts4'])
         out.pop('elapsed_seconds',None)
@@ -131,12 +138,12 @@ def run(path,worker):
     from tools import experiment434
     with patch.object(experiment434,'jobs',jobs),patch.object(experiment434,'compare',compare):
         experiment434.run(path,str(worker))
-    Path(f'hybrid434-{worker}.json').rename(f'policy515-{worker}.json')
+    Path(f'hybrid434-{worker}.json').rename(f'{PREFIX}-{worker}.json')
 
 def report():
     allrows=[];provenance=None
     for worker in range(WORKERS):
-        d=json.loads(Path(f'policy515-{worker}.json').read_text())
+        d=json.loads(Path(f'{PREFIX}-{worker}.json').read_text())
         ident={k:d[k] for k in ('reference','main_sha','rule_sha','panels','train')}
         if provenance is not None and ident!=provenance:
             raise ValueError('Provenance')
@@ -146,7 +153,7 @@ def report():
         for row,task in zip(d['rows'],jobs(worker)):
             validate(row,task)
             allrows.append(row)
-    if len({r['seed'] for r in allrows})!=64:
+    if len({r['seed'] for r in allrows})!=WORKERS*4:
         raise ValueError('Seed duplication')
     p,t=provenance['panels'],provenance['train']
     if [len(set(x)) for x in p]!=[40,12] or len(set(t))!=96 or set(p[0])&set(p[1]) or set(p[0]+p[1])&set(t):
@@ -159,15 +166,42 @@ def report():
     profiles=[dict(seed=r['seed'],hotspots=r['profile']) for r in allrows if r['profile']]
     if len(profiles)!=2:
         raise ValueError('Missing profiles')
-    out=dict(groups=groups,profiles=profiles,cases=len(allrows),promoted=False,
+    out=dict(groups=groups,profiles=profiles,cases=len(allrows),phase=PHASE,promoted=False,
         verdict='PILOT_ONLY_INDEPENDENT_REPLICATION_REQUIRED',
-        limitations=['32 paired cases per opponent; cluster interval conditional on sampled reusable holdout decks.',
+        limitations=[f'{len(allrows)//2} paired cases per opponent; cluster interval conditional on sampled reusable holdout decks.',
             'Common seeds initialize identical RNG but diverging policies may consume RNG differently.',
             'MobilityOnly is the existing ablation_m, not the previously rejected point-mobility experiment.',
             'Process RSS includes all arms and separate profile; it is not a per-arm memory comparison.',
             'No new rules, weights, model, default, or backend. No automatic promotion.'])
-    Path('metrics515.json').write_text(json.dumps(out,allow_nan=False))
-    print('POLICY515',json.dumps({k:v for k,v in out.items() if k!='profiles'},allow_nan=False))
+    if PHASE=='518':
+        oldrows=[]
+        for w in range(16):
+            d=json.loads(Path(f'pilot515/policy515-{w}.json').read_text())
+            if any(d[k]!=provenance[k] for k in provenance):
+                raise ValueError('Frozen fixture/model mismatch with pilot')
+            oldrows.extend(d['rows'])
+        def matchup(r):
+            p,_,i,j,_,_=r['schedule']
+            return p,min(i,j),max(i,j)
+        if len(oldrows)!=64 or len({matchup(r) for r in oldrows})!=16 or len({matchup(r) for r in allrows})!=32:
+            raise ValueError('Incomplete matchup panels')
+        if {matchup(r) for r in oldrows}&{matchup(r) for r in allrows} or {r['seed'] for r in oldrows}&{r['seed'] for r in allrows}:
+            raise ValueError('Pilot/replication collision')
+        # Quality screen only. No product latency, independent deck roster or production promotion.
+        oldgroups=json.loads(Path('pilot515/metrics515.json').read_text())['groups']
+        out['quality_screen']={}
+        for rival in ('strategic','planning'):
+            for m in ('ismcts4','neural195','mobility_ablation'):
+                a=oldgroups[rival][m];b=groups[rival][m]
+                out['quality_screen'][f'{rival}:{m}']=dict(
+                    pilot_delta_pp=a['delta_pp'],replication_delta_pp=b['delta_pp'],
+                    both_at_least_3pp=min(a['delta_pp'],b['delta_pp'])>=3,
+                    both_lower_positive=min(a['cluster_bootstrap_95_pp'][0],b['cluster_bootstrap_95_pp'][0])>0,
+                    no_negative_replication_cohort=min(v[m]['delta_pp'] for v in groups[rival]['cohorts'].values())>=0)
+        out['verdict']='REPLICATION_REPORTED_NOT_RELEASE'
+        out['limitations'].append('New unordered matchup pairs and seeds; same frozen deck cohorts, not unseen deck identities.')
+    Path(f'metrics{PHASE}.json').write_text(json.dumps(out,allow_nan=False))
+    print(f'POLICY{PHASE}',json.dumps({k:v for k,v in out.items() if k!='profiles'},allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
