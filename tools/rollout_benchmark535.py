@@ -3,32 +3,43 @@ import json
 import math
 import resource
 import sys
+from array import array
 from pathlib import Path
 from time import perf_counter,process_time
-from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_card,UnsupportedCheckpoint,EFFECTS,TRAINERS,PASSIVE,CountedBattle
+from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_card,UnsupportedCheckpoint,EFFECTS,TRAINERS,PASSIVE,CountedBattle,pack
 
 WORKERS=8
 PER=128
-START=845_000_000
+START=851_000_000
 
 def run(worker,mode,lib):
     if not 0<=worker<WORKERS or mode not in ('python','rust'):raise ValueError('Worker/mode')
     init=perf_counter()
     fn=reference if mode=='python' else NativeRollout(lib)
     initialization=perf_counter()-init
-    rows=[]
+    rows=[];profiles=[]
     for i in range(PER):
         seed=START+worker*PER+i;prefix=i%5
         b=fixture(seed,prefix)
         t,c=perf_counter(),process_time()
         result=fn(b)
         wall,cpu=perf_counter()-t,process_time()-c
+        if mode=='rust' and i%8==0:
+            parts={};check=fn(b,profile=parts)
+            if check!=result:raise ValueError('Profile changed result')
+            # Separate microbenchmark on the identical checkpoint; not mixed into rollout time.
+            times={}
+            for label in ('list','raw') if i%16==0 else ('raw','list'):
+                begin=perf_counter()
+                payload=array('i',pack(b)) if label=='list' else pack(b,raw_array=True)
+                times[label]=perf_counter()-begin
+            parts.update(pack_list=times['list'],pack_raw=times['raw']);profiles.append(parts)
         frames,_=result
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
             terminal=frames[-1][:8],wall=wall,cpu=cpu))
-    Path(f'rollout570-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
-        initialization_seconds=initialization,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
+    Path(f'rollout585-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+        initialization_seconds=initialization,profiles=profiles,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def family(reason):
     if reason.startswith('trainer:tool:'):return 'tools'
@@ -58,16 +69,19 @@ def registered_pairs(eligible,lib):
         # Every selected roster is tested against itself and adjacent roster, in both seats.
         for right in sorted({left,names[(i+1)%len(names)],names[(i-1)%len(names)]}):
             for k in range(32):
-                seed=845400000+len(rows)
+                seed=851400000+len(rows)
                 cards0,z0=eligible[left];cards1,z1=eligible[right]
                 results={}
                 for mode in ('python','rust') if k%2==0 else ('rust','python'):
                     b=CountedBattle(list(cards0),list(cards1),z0,z1,seed=seed,force_first=k%2)
                     t=perf_counter();result=(reference if mode=='python' else native)(b);elapsed=perf_counter()-t
                     wall[mode]+=elapsed;results[mode]=result
-                if results['python']!=results['rust']:raise ValueError(f'Registered trajectory mismatch {left} {right} {seed}')
+                if results['python']!=results['rust']:
+                    for i,(a,b) in enumerate(zip(results['python'][0],results['rust'][0])):
+                        if a!=b:raise ValueError(f'Registered trajectory mismatch {left} {right} {seed} frame {i}: Python={a} Rust={b}')
+                    raise ValueError(f'Registered trajectory/RNG mismatch {left} {right} {seed}')
                 trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:8],digest=digest(results['python'])))
-    Path('registered570.json').write_text(json.dumps(rows,allow_nan=False))
+    Path('registered585.json').write_text(json.dumps(rows,allow_nan=False))
     return dict(rosters_tested=names,paired_continuations=len(rows),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,speedup=wall['python']/wall['rust'],scope='Registered lists, Python opening, constrained common pilot; self + adjacent opponents in both seats, 32 pairs per ordered matchup; not standard IA.')
 
 def coverage(path,lib):
@@ -118,34 +132,39 @@ def coverage(path,lib):
     actual=registered_pairs(eligible_specs,lib)
     out=dict(registered_pairs=actual,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              family_deck_counts=family_counts,family_only_candidates=family_only,blocker_count_histogram=hist,family_count_histogram=family_hist,
-             closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:10],
+             closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:32],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage570.json').write_text(json.dumps(out))
-    print('COVERAGE570',json.dumps(out))
+    Path('coverage585.json').write_text(json.dumps(out))
+    print('COVERAGE585',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
-    frames=coins=draws=words=0;speedups=[];seeds=set()
+    frames=coins=draws=words=0;speedups=[];seeds=set();profiles=[];latency={m:[] for m in ('python','rust')}
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout570-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout585-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
                 if r['seed']!=START+w*PER+i or r['prefix']!=i%5 or not all(math.isfinite(r[x]) and r[x]>0 for x in ('wall','cpu')):
                     raise ValueError('Invalid identity or timing')
-                totals[k]['wall']+=r['wall'];totals[k]['cpu']+=r['cpu']
-            pair.append(d['rows'])
+                totals[k]['wall']+=r['wall'];totals[k]['cpu']+=r['cpu'];latency[m].append(r['wall'])
+            pair.append(d['rows']);profiles.extend(d.get('profiles',[]))
         for a,b in zip(*pair):
             if any(a[x]!=b[x] for x in ('seed','prefix','digest','frames','terminal')):raise ValueError('Trajectory/RNG mismatch')
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage570.json').read_text())
+    cov=json.loads(Path('coverage585.json').read_text())
     cpu=totals[1]['cpu']/totals[0]['cpu'];rss=max(totals[1]['rss'])/max(totals[0]['rss'])
-    out=dict(paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
+    if len(profiles)!=WORKERS*(PER//8) or any(not all(math.isfinite(v) and v>0 for v in p.values()) for p in profiles):raise ValueError('Incomplete phase profile')
+    phases={k:sum(p[k] for p in profiles)/len(profiles) for k in profiles[0]}
+    def quantile(values,q):return sorted(values)[math.ceil(len(values)*q)-1]
+    profile=dict(samples=len(profiles),mean_seconds=phases,phase_fractions={k:phases[k]/sum(phases[j] for j in ('preflight_pack_rng','native_call','decode_rng_restore')) for k in ('preflight_pack_rng','native_call','decode_rng_restore')},
+        pack_raw_vs_list_speedup=phases['pack_list']/phases['pack_raw'],latency_seconds={m:{'p50':quantile(values,.5),'p95':quantile(values,.95),'max':max(values)} for m,values in latency.items()},scope='Same-checkpoint packing A/B, separate instrumented calls; aggregate process RSS includes fixture setup.')
+    out=dict(profile=profile,paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
         cpu_seconds={m:totals[i]['cpu'] for i,m in enumerate(('python','rust'))},
         init_seconds={m:totals[i]['init'] for i,m in enumerate(('python','rust'))},
@@ -157,11 +176,12 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics570.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT570',json.dumps(out,allow_nan=False))
+    Path('metrics585.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT585',json.dumps(out,allow_nan=False))
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
     elif sys.argv[1]=='coverage':coverage(sys.argv[2],sys.argv[3])
     else:run(int(sys.argv[1]),sys.argv[2],sys.argv[3])
+
 
