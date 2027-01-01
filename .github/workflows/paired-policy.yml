@@ -1,17 +1,17 @@
-name: Paired policy quality and native hotspot replication
+name: Paired policy residual hotspot audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/policy515.py', 'tests/test_policy515.py', '.github/workflows/paired-policy.yml']
+    paths: ['tools/policy515.py','tests/test_policy515.py','tools/profile520.py','.github/workflows/paired-policy.yml']
 permissions:
   contents: read
   actions: read
 env:
-  PYTHONPATH: .:tools:tests:audit-ref:audit-ref/tools:audit-ref/tests
   OPENBLAS_NUM_THREADS: '1'
   OMP_NUM_THREADS: '1'
   MKL_NUM_THREADS: '1'
   PYTHONHASHSEED: '0'
+  POLICY_PHASE: '518'
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -24,10 +24,11 @@ jobs:
           python-version: '3.12'
       - run: |
           git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
-          printf '%s\n' .github/workflows/paired-policy.yml tests/test_policy515.py tools/policy515.py | sort > expected.txt
+          printf '%s\n' .github/workflows/paired-policy.yml tests/test_policy515.py tools/policy515.py tools/profile520.py | sort > expected.txt
           cmp changed.txt expected.txt
-          python -m py_compile tools/policy515.py
-          python -m unittest discover -s tests -p test_policy515.py -v
+          python -m py_compile tools/policy515.py tools/profile520.py
+          POLICY_PHASE=515 python -m unittest discover -s tests -p test_policy515.py -v
+          python -m tools.profile520 schedule
   measure:
     needs: verify
     runs-on: ubuntu-latest
@@ -36,9 +37,13 @@ jobs:
       fail-fast: false
       max-parallel: 8
       matrix:
-        worker: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31]
+        case: [0,1,2,3,4,5,6,7]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: d02a5c6487a2b88c2ba3e3d906d86dada0c61350
+          path: structural-ref
       - uses: actions/checkout@v4
         with:
           ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
@@ -46,50 +51,61 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: pip
-      - run: python -m pip install -r requirements.txt
+      - run: python -m pip install -r structural-ref/requirements.txt
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
       - run: |
+          cd structural-ref
+          test "$(git rev-parse HEAD)" = d02a5c6487a2b88c2ba3e3d906d86dada0c61350
           for file in candidate195.json memory/models/candidate215.json prior/cards.json prior/candidate215.json; do
-            install -D -m 0644 "checkpoint-inputs/$file" "$file"
-            cmp "checkpoint-inputs/$file" "$file"
+            install -D -m 0644 "../checkpoint-inputs/$file" "$file"
+            cmp "../checkpoint-inputs/$file" "$file"
           done
+          export PYTHONPATH=.:tools:../audit-ref:../audit-ref/tools:..
           python - <<'PY'
           from pathlib import Path
-          import checkpoint_trial_backend,battle_engine,planning_agent,strategic_agent,tools.experiment434
+          import checkpoint_trial_backend,structural_copy,tools.structural504,tools.experiment434,tools.policy515
           root=Path.cwd()
-          for m in (checkpoint_trial_backend,battle_engine,planning_agent,strategic_agent):
-              assert Path(m.__file__).resolve().is_relative_to(root) and not Path(m.__file__).resolve().is_relative_to(root/'audit-ref')
-          assert Path(tools.experiment434.__file__).resolve().is_relative_to(root/'audit-ref')
+          for m in (checkpoint_trial_backend,structural_copy,tools.structural504):
+              assert Path(m.__file__).resolve().is_relative_to(root),m.__file__
+          assert Path(tools.experiment434.__file__).resolve().is_relative_to(root.parent/'audit-ref')
+          assert Path(tools.policy515.__file__).resolve()==root.parent/'tools'/'policy515.py'
           PY
-          POLICY_PHASE=518 python -m tools.policy515 prior/cards.json ${{ matrix.worker }}
+          i=${{ matrix.case }}
+          if (( i % 2 == 0 )); then modes="reference candidate"; else modes="candidate reference"; fi
+          for mode in $modes; do
+            python ../tools/profile520.py prior/cards.json "$i" "$mode"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: policy518-${{ matrix.worker }}
-          path: policy518-*.json
+          name: profile520-${{ matrix.case }}
+          path: structural-ref/profile520-*.json
           if-no-files-found: error
   report:
     needs: measure
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: d02a5c6487a2b88c2ba3e3d906d86dada0c61350
+          path: structural-ref
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: policy518-*
+          pattern: profile520-*
           merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 53084064939 -n metrics515 -D pilot515
-      - run: POLICY_PHASE=518 python -m tools.policy515 report
+          path: structural-ref
+      - run: |
+          cd structural-ref
+          PYTHONPATH=.:tools:.. python ../tools/profile520.py report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics518
+          name: metrics520
           path: |
-            metrics518.json
-            policy518-*.json
+            structural-ref/metrics520.json
+            structural-ref/profile520-*.json
           if-no-files-found: error
