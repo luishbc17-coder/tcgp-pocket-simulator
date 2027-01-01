@@ -35,6 +35,22 @@ fn evaluate(input: &[u8]) -> Result<Vec<u8>, &'static str> {
     Ok(result)
 }
 
+/// Isolated FFI batch entry point. Caller owns non-overlapping buffers of the
+/// stated lengths; the wrapper validates all row data before writing output.
+#[no_mangle]
+pub unsafe extern "C" fn energy_batch_514(input: *const u8, len: usize, output: *mut u8, capacity: usize) -> isize {
+    if input.is_null() || output.is_null() || len > 1_048_576 || capacity > 65_536 { return -1; }
+    // SAFETY: the experimental ctypes wrapper supplies valid live buffers.
+    let bytes = unsafe { std::slice::from_raw_parts(input,len) };
+    match evaluate(bytes) {
+        Ok(result) if result.len() <= capacity => {
+            unsafe { std::ptr::copy_nonoverlapping(result.as_ptr(),output,result.len()); }
+            result.len() as isize
+        }
+        _ => -2
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
@@ -53,6 +69,14 @@ mod tests {
         assert_eq!(payable(&[0,1],&[0,0],2),Ok(false));
         assert_eq!(payable(&[0],&[8],2),Ok(false));
         assert_eq!(payable(&[],&[], -1),Ok(true));
+    }
+    #[test] fn ffi_batch() {
+        let row=[1u8,1,1,0,0,0];
+        let mut out=[0u8;1];
+        assert_eq!(unsafe { energy_batch_514(row.as_ptr(),row.len(),out.as_mut_ptr(),out.len()) },1);
+        assert_eq!(out,[1]);
+        assert_eq!(unsafe { energy_batch_514(row.as_ptr(),1,out.as_mut_ptr(),out.len()) },-2);
+        assert_eq!(unsafe { energy_batch_514(row.as_ptr(),row.len(),out.as_mut_ptr(),0) },-2);
     }
     #[test] fn malformed() {
         assert!(evaluate(&[1]).is_err());
