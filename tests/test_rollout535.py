@@ -1,8 +1,25 @@
 import os
 import unittest
-from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest
+import ctypes
+from random import Random
+from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS
 
 class TestRollout535(unittest.TestCase):
+    def test_bulk_rng_matches_wordwise(self):
+        for seed in range(32):
+            b=fixture(835000000+seed,seed%5)
+            state=b.rng.getstate()
+            for offset in (0,1,623,624,625,1250):
+                r=Random();r.setstate(state);r.getrandbits(offset*32)
+                b.rng.setstate(r.getstate())
+                start=r.getstate()
+                expected=[ctypes.c_int32(r.getrandbits(32)).value for _ in range(MAX_WORDS)]
+                self.assertEqual(tape_for(b),expected)
+                self.assertEqual(b.rng.getstate(),start)
+                for count in (0,1,17,511,512):
+                    rr=Random();rr.setstate(start)
+                    for _ in range(count):rr.getrandbits(32)
+                    self.assertEqual(rng_after(start,count),rr.getstate())
     def test_reference_checkpoints(self):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat")}
