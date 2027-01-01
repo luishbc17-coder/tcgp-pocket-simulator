@@ -16,7 +16,7 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=645
+VERSION=660
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -51,7 +51,8 @@ ATTACH_ATTACKS={'zone_lightning_to_self':(1,IDS['lightning'],2,0,0),'amass_fight
 # Shared non-damaging search / shuffle attacks: immutable predicate code.
 SEARCH_ATTACKS={'search_eevee_evolution':1,'search_rockruff_evolution':2,'find_friend_any':3,
  'call_family_basic':4,'search_colorless_1':5,'astonish_shuffle':6}
-EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES,*RECOIL_RULES,*ATTACH_ATTACKS,*SEARCH_ATTACKS)
+MOBILITY_ATTACKS={'teleport':1,'push_down':2,'volt_switch':3}
+EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES,*RECOIL_RULES,*ATTACH_ATTACKS,*SEARCH_ATTACKS,*MOBILITY_ATTACKS)
 # Random indexed deck search masks are reused by attack and trainer families.
 SEARCH_TRAINERS={'gladion':32,'cabbie_stadium_search':64,'juliana_stage2_search':128}
 def search_mask(c):
@@ -92,7 +93,8 @@ TOOL_RULES={
 TRAINERS.update({('tool',effect):30+i for i,effect in enumerate(TOOL_RULES)})
 TRAINERS.update({('supporter','gladion'):48,('supporter','cabbie_stadium_search'):49,
  ('supporter','juliana_stage2_search'):50,('item','hand_scope'):51,('item','pokedex'):52,
- ('item','rotom_dex'):53,('item','mythical_slab'):54,('item','fishing_net'):55})
+ ('item','rotom_dex'):53,('item','mythical_slab'):54,('item','fishing_net'):55,
+ ('supporter','blues_provocation'):56,('supporter','skyla'):57,('supporter','lyra'):58,('supporter','lana'):59,('item','pokemon_flute'):60})
 # (draw flips, hand cap, draw count or zero=fill, end floor, water heal, psychic retreat, stage1 damage)
 STADIUM_RULES={'abandoned_station':(1,10,1,0,0,0,0),'arcade':(3,7,0,0,0,0,0),'hiking_trail':(0,0,0,3,0,0,0),'soothing_shore':(0,0,0,0,20,0,0),'training_area':(0,0,0,0,0,0,10),'peculiar_plaza':(0,0,0,0,0,2,0)}
 # heal amount, mode (0 fixed, 1 heads until tails, 2 return on heads), required element, stage, group
@@ -102,6 +104,7 @@ HEAL_RULES={'sweet_honey':(20,1,-1,-1,0),'lucky_ice_pop':(20,2,-1,-1,0),
 DRAW_STADIUMS={e:1<<TRAINERS[('stadium',e)] for e,r in STADIUM_RULES.items() if r[0]}
 # Shared mobility parameters: required opposing stage (-1 any, -2 no switch),
 # damaged-only target, retreat discount. No card-specific transition implementation.
+BLUE_NAMES=('Venusaur','Charizard','Blastoise','Pidgeot')
 MOBILITY={'sabrina':(-1,0,0),'cyrus':(-1,1,0),'repel':(0,0,0),'max_repel':(2,0,0),'x_speed':(-2,0,1),'leaf':(-2,0,2)}
 
 class UnsupportedCheckpoint(ValueError):pass
@@ -188,6 +191,8 @@ class PreparedCatalog:
         require(1<=len(self.cards)<=80,'Catalog size')
         self.ids=CardIds(self.cards,self.rosters)
         self.counts=tuple(Counter(self.ids[c] for c in roster) for roster in self.rosters)
+        self.dense_counts=tuple(tuple(counts[k] for k in range(len(self.cards))) for counts in self.counts)
+        self.missing_allowed=tuple(c.kind in ('supporter','stadium') for c in self.cards)
         self.zone_requirements=tuple(frozenset().union(*(required_zone(c) for c in roster)) for roster in self.rosters)
         self._prefix=None;self._raw_prefix=None
     @property
@@ -208,7 +213,7 @@ class CatalogCache:
         if self.entry is None or self.entry.key!=key:self.entry=PreparedCatalog(rosters)
         return self.entry
 
-def preflight(b,cache=None,prepared=False,profile=None):
+def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True):
     require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
             and b.winner is None and type(b.rng) is CountedRandom and len(b.players)==2 and
             0<=b.turn<MAX_TURNS and b.first in (0,1) and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
@@ -217,7 +222,7 @@ def preflight(b,cache=None,prepared=False,profile=None):
     if profile is not None:profile['catalog']=perf_counter()-t;t=perf_counter()
     cards,ids=cat.cards,cat.ids
     require(b.stadium is None or b.stadium in ids and b.stadium.effect in STADIUM_RULES,'Unsupported stadium')
-    missing_total=Counter()
+    missing_total=[0]*len(cards) if fast_validation else Counter()
     for i,p in enumerate(b.players):
         require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
         zone=p.energy_types[0];state=vars(p)
@@ -229,12 +234,22 @@ def preflight(b,cache=None,prepared=False,profile=None):
         mons=p.all_in_play()
         physical=[*p.deck,*p.hand,*p.discarded_pokemon,*p.discarded_items,*p.discarded_tools]
         for m in mons:physical.extend((*m.pre_evolutions,m.card));physical.extend([m.tool] if m.tool is not None else [])
-        try:present=Counter(ids[c] for c in physical)
-        except (KeyError,TypeError):raise UnsupportedCheckpoint('Foreign physical card') from None
-        roster=cat.counts[i]
-        missing=roster-present
-        require(not (present-roster) and all(cards[k].kind in ('supporter','stadium') for k in missing),'Physical inventory mismatch')
-        missing_total.update(missing)
+        if fast_validation:
+            # Dense immutable template, copied per call. Never cache current inventory.
+            remaining=list(cat.dense_counts[i])
+            try:
+                for c in physical:remaining[ids[c]]-=1
+            except (KeyError,TypeError):raise UnsupportedCheckpoint('Foreign physical card') from None
+            require(all(n==0 or n>0 and allowed for n,allowed in zip(remaining,cat.missing_allowed)),'Physical inventory mismatch')
+            if b.stadium is not None:
+                k=ids[b.stadium];missing_total[k]+=remaining[k]
+        else:
+            try:present=Counter(ids[c] for c in physical)
+            except (KeyError,TypeError):raise UnsupportedCheckpoint('Foreign physical card') from None
+            roster=cat.counts[i]
+            missing=roster-present
+            require(not (present-roster) and all(cards[k].kind in ('supporter','stadium') for k in missing),'Physical inventory mismatch')
+            missing_total.update(missing)
         require(p.draw_stadiums_used<=DRAW_STADIUMS.keys(),'Unsupported stadium use state')
         require(all(c.kind=='tool' and c.effect in TOOL_RULES for c in p.discarded_tools),'Invalid tool discard')
         for m in mons:
@@ -276,14 +291,14 @@ def encode_catalog(cards):
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
         for a in c.attacks:
             counts=Counter(a.cost)
-            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0)])
+            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0)])
     return out
 
-def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None):
-    cat=preflight(b,cache,prepared=True,profile=profile);ids=cat.ids
+def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True):
+    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation);ids=cat.ids
     t=perf_counter() if profile is not None else 0
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
@@ -321,6 +336,15 @@ def heal_target(card,p):
     if group:return m if any(x.damage and KINDS[element] in x.energy for x in p.all_in_play()) else None
     return m if m.damage and (element<0 or m.card.element==KINDS[element]) and (stage<0 or m.card.stage==stage) else None
 
+def own_switch_target(effect,p,foe):
+    if effect=='blues_provocation' and any(m.card.name in BLUE_NAMES for m in p.all_in_play()):
+        return min(foe.bench,key=lambda m:(m.max_hp-m.damage,m.card.points),default=None)
+    if effect=='lana' and any(m.card.name=='Araquanid' for m in p.all_in_play()):
+        return max(foe.bench,key=lambda m:(len(m.energy),m.max_hp-m.damage),default=None)
+    if (effect=='skyla' and p.active.card.stage==1) or (effect=='lyra' and p.active.damage>0):
+        return max(p.bench,key=lambda m:(len(m.energy),m.max_hp-m.damage),default=None)
+    return None
+
 def rising_target(p):
     if len({m.card.element for m in p.all_in_play()})<3 or not p.bench:return None
     return max(p.bench,key=lambda m:(len(m.energy),m.max_hp-m.damage))
@@ -354,9 +378,9 @@ def pilot_turn(b):
     supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and best_attack(p.active) is None and p.active.card.retreat>0)),None)
     if supporter is not None:b.play_trainer(supporter,switch_target(supporter,foe))
     else:
-        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck))),None)
+        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck))),None)
         if supporter is not None:
-            target=rising_target(p) if supporter.effect=='rising_star' else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS) else p.active
+            target=rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS) else p.active
             b.play_trainer(supporter,target)
     item=next((c for c in p.hand if c.kind=='item' and switch_target(c,foe) is not None),None)
     if item is not None:b.play_trainer(item,switch_target(item,foe))
@@ -372,6 +396,9 @@ def pilot_turn(b):
         if ((c.effect=='hand_scope' and foe.hand) or
             (c.effect in ('pokedex','rotom_dex','mythical_slab') and p.deck) or
             (c.effect=='fishing_net' and any(Battle.fishing_net_matches(x) for x in p.discarded_pokemon))):
+            b.play_trainer(c)
+    for c in tuple(p.hand):
+        if c.effect=='pokemon_flute' and len(foe.bench)<3 and any(x.kind=='pokemon' and x.stage==0 for x in foe.discarded_pokemon):
             b.play_trainer(c)
     for c in tuple(p.hand):
         if c.effect=='potion' and p.active.damage:b.play_trainer(c,p.active)
@@ -422,16 +449,16 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_645
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_660
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
-    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True):
+    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True):
         from time import perf_counter
         t=perf_counter() if profile is not None else 0
         state=b.rng.getstate() if fast_bridge else None
-        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state)
+        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation)
         if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
@@ -465,7 +492,7 @@ def fixture(seed,prefix=0):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
                 damage=rng.randrange(0,91,10);effect=rng.choice(EFFECTS)
                 while effect in ATTACH_ATTACKS and ATTACH_ATTACKS[effect][2]==2 and KINDS[ATTACH_ATTACKS[effect][1]]!=zone:effect=rng.choice(EFFECTS)
-                if effect in SEARCH_ATTACKS:damage=0
+                if effect in SEARCH_ATTACKS or effect=='teleport':damage=0
                 mode,n,element=DISCARD_RULES.get(effect,(0,0,-1))
                 if mode==1:cost=(KINDS[element],)*n
                 if seed%16==0:damage,effect=0,''  # explicit turn-limit draw
@@ -475,10 +502,10 @@ def fixture(seed,prefix=0):
             parent=('Pikachu ex' if named and i==1 else f'Fixture {side}-{i-1}') if stage else ''
             name='Pikachu ex' if named and i==0 else f'Fixture {side}-{i}'+(' ex' if i%3==2 and seed%2 else '')
             # Controlled synthetic search targets; parent identities preserve evolution links.
-            if not named and i==0:name=('Eevee','Rockruff','Type: Null')[seed%3]
+            if not named and i==0:name=('Eevee','Rockruff','Type: Null','Venusaur','Araquanid')[seed%5]
             if not named and i==1 and stage:
-                parent=('Eevee','Rockruff','Type: Null')[seed%3]
-                if seed%3==2:name='Silvally'
+                parent=('Eevee','Rockruff','Type: Null','Venusaur','Araquanid')[seed%5]
+                if seed%5==2:name='Silvally'
             c=Card(f'{side}-{i}',name,'pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=zone if seed%3==0 else rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
                 retreat=rng.randrange(3),attacks=tuple(attacks),ability=tuple(PASSIVE)[(seed+i+side)%len(PASSIVE)] if seed%4 and (i%3==0 or seed%5==0) else '')
