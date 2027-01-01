@@ -15,15 +15,39 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=570
+VERSION=585
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
 COIN_RULES={'coin_bonus_30':(1,0,-1,30,1),'rabbit_jumping':(2,3,-1,-1,0),'slam_20_twice':(2,0,-1,20,0),'two_coins_30_each':(2,0,-1,30,0),'three_coins_20_each':(3,0,-1,20,0),'psychic_blaster':(0,0,IDS['psychic'],-1,0),'tail_strike':(1,0,-1,20,1)}
+# Shared direct modifiers; source indexes are protocol enums, not card branches.
+DAMAGE_RULES={
+ 'opponent_energy_plus_30':(1,-1,30,0),'both_active_energy_5':(2,5,60,0),
+ 'opponent_ability_plus_40':(3,1,40,0),'basic_plus_50':(4,1,50,0),
+ 'evolution_plus_80':(5,1,80,0),'against_ex_plus_30':(6,1,30,0),
+ 'gold_breaker':(6,1,90,0),'own_point_bonus_30':(7,-1,30,0),
+ 'both_benches_times_20':(8,-1,20,1),'frenzied_blade':(8,-1,20,0),
+ 'feisty_flames':(9,1,70,0),'scar_charged_smash':(9,1,60,0),
+ 'merciless_strike':(10,1,50,0),'brave_buddies':(11,1,50,0),
+ 'extra_fighting_plus_50':(12,3,50,0),'power_press_fighting':(12,4,60,0),
+ 'fire_extra_2_plus_60':(13,4,60,0),'lightning_each_plus_20':(14,-1,20,0),
+ 'lightning_board_4_plus_70':(15,4,70,0),'psychic_board_plus_20':(16,-1,20,0),
+}
+# Discard mode: 0 none, 1 typed, 2 random units, 3 all. Typed cost is validated.
+DISCARD_RULES={'discard_self_fire_1':(1,1,IDS['fire']),'discard_self_fire_2':(1,2,IDS['fire']),
+ 'discard_self_lightning_1':(1,1,IDS['lightning']),'discard_2_lightning':(1,2,IDS['lightning']),
+ 'discard_1_self_random':(2,1,-1),'discard_2_self_random':(2,2,-1),'discard_all_self_energy':(3,0,-1)}
+# Post-hit nonlethal self-effects: healing, own draw, opposing draw.
+AFTER_RULES={'sunny_wind':(20,0,0),'dual_draw':(0,1,1)}
+EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES)
 PASSIVE={'':0,'jumping_coach':1}
-TRAINERS={('supporter','research'):1,('item','potion'):2,('item','pokeball'):3,('supporter','serenas_choice'):4,('supporter','copycat'):5,('item','x_speed'):6,('item','red_card'):7,('item','super_potion'):8,('supporter','sabrina'):9,('supporter','cyrus'):10,('item','repel'):11,('item','max_repel'):12,('supporter','leaf'):13,('stadium','abandoned_station'):14,('stadium','arcade'):15,('stadium','hiking_trail'):16,('stadium','soothing_shore'):17,('stadium','training_area'):18,('stadium','peculiar_plaza'):19}
+TRAINERS={('supporter','research'):1,('item','potion'):2,('item','pokeball'):3,('supporter','serenas_choice'):4,('supporter','copycat'):5,('item','x_speed'):6,('item','red_card'):7,('item','super_potion'):8,('supporter','sabrina'):9,('supporter','cyrus'):10,('item','repel'):11,('item','max_repel'):12,('supporter','leaf'):13,('stadium','abandoned_station'):14,('stadium','arcade'):15,('stadium','hiking_trail'):16,('stadium','soothing_shore'):17,('stadium','training_area'):18,('stadium','peculiar_plaza'):19,('item','sweet_honey'):20,('item','lucky_ice_pop'):21,('item','big_malasada'):22,('item','full_heal'):23,('supporter','center_lady'):24,('supporter','erika'):25,('supporter','lillie'):26,('supporter','irida'):27,('supporter','poke_mart_guy'):28,('supporter','rising_star'):29}
 # (draw flips, hand cap, draw count or zero=fill, end floor, water heal, psychic retreat, stage1 damage)
 STADIUM_RULES={'abandoned_station':(1,10,1,0,0,0,0),'arcade':(3,7,0,0,0,0,0),'hiking_trail':(0,0,0,3,0,0,0),'soothing_shore':(0,0,0,0,20,0,0),'training_area':(0,0,0,0,0,0,10),'peculiar_plaza':(0,0,0,0,0,2,0)}
+# heal amount, mode (0 fixed, 1 heads until tails, 2 return on heads), required element, stage, group
+HEAL_RULES={'sweet_honey':(20,1,-1,-1,0),'lucky_ice_pop':(20,2,-1,-1,0),
+ 'big_malasada':(10,0,-1,-1,0),'center_lady':(30,0,-1,-1,0),
+ 'erika':(50,0,IDS['grass'],-1,0),'lillie':(60,0,-1,2,0),'irida':(40,0,IDS['water'],-1,1)}
 DRAW_STADIUMS={e:1<<TRAINERS[('stadium',e)] for e,r in STADIUM_RULES.items() if r[0]}
 # Shared mobility parameters: required opposing stage (-1 any, -2 no switch),
 # damaged-only target, retreat discount. No card-specific transition implementation.
@@ -64,6 +88,8 @@ def validate_card(c):
         require(type(a) is Attack and a.effect in EFFECTS and
             type(a.damage) is int and 0<=a.damage<=500 and type(a.cost) is tuple and
             len(a.cost)<=10 and all(e in IDS for e in a.cost),'Unsupported attack')
+        mode,n,element=DISCARD_RULES.get(a.effect,(0,0,-1))
+        require(mode!=1 or a.cost.count(KINDS[element])>=n,'Typed discard cost not guaranteed')
 
 def catalog(b):
     cards=list(dict.fromkeys(c for p in b.players for c in p.starting_roster))
@@ -128,20 +154,26 @@ def tape_for(b):
     raw=rng.getrandbits(MAX_WORDS*32).to_bytes(MAX_WORDS*4,'little')
     return list(struct.unpack(f'<{MAX_WORDS}i',raw))
 
-def pack(b):
+def pack(b,raw_array=False):
     cards,ids=preflight(b)
     out=[VERSION,len(cards)]
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0))])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0))])
         for a in c.attacks:
             mask=0
             for e in a.cost:
                 if e!='colorless':mask|=1<<IDS[e]
-            out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0))])
-    out.extend([b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS,*tape_for(b)])
-    return out
+            out.extend([len(a.cost),mask,a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0))])
+    out.extend([b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS])
+    if raw_array:
+        rng=Random();rng.setstate(b.rng.getstate());out=array('i',out)
+        words=array('i');words.frombytes(rng.getrandbits(MAX_WORDS*32).to_bytes(MAX_WORDS*4,'little'))
+        import sys
+        if sys.byteorder!='little':words.byteswap()
+        out.extend(words);return out
+    out.extend(tape_for(b));return out
 
 def best_attack(mon):
     paid=[a for a in mon.available_attacks if Battle.can_pay_energy(mon,a)]
@@ -153,6 +185,17 @@ def switch_target(card,foe):
     eligible=[m for m in foe.bench if not damaged or m.damage>0]
     return max(eligible,key=(lambda m:(m.damage,-(m.max_hp-m.damage))) if damaged else (lambda m:(len(m.energy),m.max_hp-m.damage)),default=None)
 
+def heal_target(card,p):
+    amount,mode,element,stage,group=HEAL_RULES.get(card.effect,(0,0,-1,-1,0))
+    m=p.active
+    if not amount:return None
+    if group:return m if p.energy_types[0]==KINDS[element] and any(x.damage and x.energy for x in p.all_in_play()) else None
+    return m if m.damage and (element<0 or m.card.element==KINDS[element]) and (stage<0 or m.card.stage==stage) else None
+
+def rising_target(p):
+    if len({m.card.element for m in p.all_in_play()})<3 or not p.bench:return None
+    return max(p.bench,key=lambda m:(len(m.energy),m.max_hp-m.damage))
+
 def pilot_turn(b):
     b.begin_turn();p=b.players[b.current];foe=b.players[1-b.current]
     stadium=next((c for c in p.hand if c.kind=='stadium' and (b.stadium is None or c.name.casefold()!=b.stadium.name.casefold())),None)
@@ -162,6 +205,11 @@ def pilot_turn(b):
         if flips and p.deck and len(p.hand)<cap:b.use_stadium()
     supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and best_attack(p.active) is None and p.active.card.retreat>0)),None)
     if supporter is not None:b.play_trainer(supporter,switch_target(supporter,foe))
+    else:
+        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None)),None)
+        if supporter is not None:
+            target=rising_target(p) if supporter.effect=='rising_star' else None if supporter.effect in ('irida','poke_mart_guy') else p.active
+            b.play_trainer(supporter,target)
     item=next((c for c in p.hand if c.kind=='item' and switch_target(c,foe) is not None),None)
     if item is not None:b.play_trainer(item,switch_target(item,foe))
     while any(c.kind=='pokemon' and c.stage==0 for c in p.deck):
@@ -175,6 +223,10 @@ def pilot_turn(b):
         if c.effect=='potion' and p.active.damage:b.play_trainer(c,p.active)
     for c in tuple(p.hand):
         if c.effect=='super_potion' and p.active.damage and p.active.energy:b.play_trainer(c,p.active)
+    for effect in ('sweet_honey','lucky_ice_pop','big_malasada'):
+        for _ in range(sum(c.effect==effect for c in p.hand)):
+            c=next((c for c in p.hand if c.effect==effect),None)
+            if c is not None and heal_target(c,p) is not None:b.play_trainer(c,p.active)
     for c in tuple(p.hand):
         if len(p.bench)<3 and c.kind=='pokemon' and c.stage==0:b.bench_basic(c)
     if p.turns_taken>1:
@@ -211,15 +263,19 @@ def reference(b):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_570
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_585
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*65536)()
-    def __call__(self,b):
-        data=array('i',pack(b))
+    def __call__(self,b,profile=None):
+        from time import perf_counter
+        t=perf_counter() if profile is not None else 0
+        data=pack(b,raw_array=True)
+        if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
         n=self.fn(arr,len(arr),self.out,len(self.out))
+        if profile is not None:profile['native_call']=perf_counter()-t;t=perf_counter()
         if not 0<n<=len(self.out):raise ValueError('Native state rejected')
         i=0;frames=[]
         while i<n:
@@ -228,7 +284,9 @@ class NativeRollout:
             frames.append(list(self.out[i:i+size]));i+=size
         if len(frames)>MAX_TURNS+1 or frames[-1][4]!=1 or not 0<=frames[-1][5]<=frames[-1][6] or not 0<=frames[-1][6]<=MAX_WORDS:
             raise ValueError('Native incomplete result')
-        return frames,rng_after(b.rng.getstate(),frames[-1][6])
+        result=frames,rng_after(b.rng.getstate(),frames[-1][6])
+        if profile is not None:profile['decode_rng_restore']=perf_counter()-t
+        return result
 
 def fixture(seed,prefix=0):
     """Synthetic, not competitive/meta decks; initialization uses real Python Battle."""
@@ -236,24 +294,27 @@ def fixture(seed,prefix=0):
     decks=[];zones=[]
     for side in (0,1):
         zone=rng.choice(KINDS[:8]);zones.append(zone);deck=[]
-        all_trainers=list(TRAINERS);cohort=seed%20
+        all_trainers=list(TRAINERS);cohort=seed%(len(all_trainers)+1)
         trainer_keys=[] if cohort==0 else [all_trainers[(cohort-1+j)%len(all_trainers)] for j in range(5)]
+        if cohort==28:trainer_keys[-1]=('item','full_heal')
         for i in range(10-len(trainer_keys)):
             attacks=[]
             for j in range(1+rng.randrange(2)):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
                 damage=rng.randrange(0,91,10);effect=rng.choice(EFFECTS)
+                mode,n,element=DISCARD_RULES.get(effect,(0,0,-1))
+                if mode==1:cost=(KINDS[element],)*n
                 if seed%16==0:damage,effect=0,''  # explicit turn-limit draw
                 attacks.append(Attack(f'fixture-{side}-{i}-{j}',cost,damage,effect))
             stage=(i%3 if seed%4 else 0)
             parent=f'Fixture {side}-{i-1}' if stage else ''
-            c=Card(f'{side}-{i}',f'Fixture {side}-{i}','pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
+            c=Card(f'{side}-{i}',f'Fixture {side}-{i}'+(' ex' if i%3==2 and seed%2 else ''),'pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
                 retreat=rng.randrange(3),attacks=tuple(attacks),ability='jumping_coach' if seed%4 and i%3==0 else '')
             deck.extend((c,c))
         if trainer_keys:
             for k,e in trainer_keys:
-                c=Card(f'{side}-{e}',f'Fixture {side}-{e}',k,effect=e)
+                c=Card(f'{side}-{e}',{'super_potion':'Super Potion','max_repel':'Max Repel','full_heal':'Full Heal'}.get(e,f'Fixture {side}-{e}'),k,effect=e)
                 deck.extend((c,c))
         decks.append(deck)
     def fresh():return CountedBattle(*decks,(zones[0],),(zones[1],),seed=seed,force_first=seed%2)
@@ -266,4 +327,5 @@ def fixture(seed,prefix=0):
 def digest(result):
     trace,rng=result
     return hashlib.sha256(json.dumps([trace,rng],separators=(',',':'),allow_nan=False).encode()).hexdigest()
+
 
