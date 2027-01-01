@@ -1,4 +1,4 @@
-name: Native rollout shared mobility family
+name: Native rollout coin family and registered deck parity
 on:
   pull_request:
     branches: [main]
@@ -39,11 +39,13 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
-      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json
+      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage560
-          path: coverage560.json
+          name: coverage565
+          path: |
+            coverage565.json
+            registered565.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -68,8 +70,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout560-${{ matrix.worker }}
-          path: rollout560-*.json
+          name: rollout565-${{ matrix.worker }}
+          path: rollout565-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -81,18 +83,19 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout560-*
+          pattern: rollout565-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage560
+          name: coverage565
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics560
+          name: metrics565
           path: |
-            metrics560.json
-            coverage560.json
-            rollout560-*.json
+            metrics565.json
+            coverage565.json
+            registered565.json
+            rollout565-*.json
           if-no-files-found: error
 
