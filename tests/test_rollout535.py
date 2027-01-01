@@ -5,7 +5,7 @@ from unittest.mock import patch
 from collections import Counter
 from random import Random
 from battle_engine import Attack,Card,InPlay
-from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn
+from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn,SEARCH_ATTACKS,SEARCH_TRAINERS
 
 class TestRollout535(unittest.TestCase):
     def test_bulk_rng_matches_wordwise(self):
@@ -27,11 +27,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(858100000+i,i%5);d=pack(b)
+            b=fixture(861100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],630)
+            self.assertEqual(d[0],645)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -54,8 +54,9 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(858200000+i,i%5)
+                b=fixture(861200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
+                self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False))
                 reference(b)
         self.assertEqual(set(EFFECTS)-attacks.keys(),set())
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
@@ -192,6 +193,63 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(p.bench[0].energy,bench_after,ability)
             if native:self.assertEqual(native(self.mixed_duel(*args)),reference(self.mixed_duel(*args)),ability)
 
+    def search_duel(self,attack_effect='',trainer_effect='',hand_full=False,deck_empty=False,bench_full=False):
+        lead=Card('fixture-search','Fixture Search','pokemon',hp=120,points=1,element='water',
+                  attacks=(Attack('fixture-search',(),0,attack_effect),))
+        base=Card('fixture-eevee','Eevee','pokemon',hp=80,points=1,element='colorless',attacks=(Attack('fixture',(),10,''),))
+        evo=Card('fixture-evo','Fixture Evolution','pokemon',stage=1,evolves_from='Eevee',hp=100,points=1,element='psychic',attacks=(Attack('fixture',(),10,''),))
+        rock=Card('fixture-rock','Fixture Rock Evolution','pokemon',stage=1,evolves_from='Rockruff',hp=100,points=1,element='water',attacks=(Attack('fixture',(),10,''),))
+        null=Card('fixture-null','Type: Null','pokemon',hp=100,points=1,element='water',attacks=(Attack('fixture',(),10,''),))
+        stage2=Card('fixture-s2','Fixture Stage Two','pokemon',stage=2,evolves_from='Fixture Evolution',hp=120,points=1,element='water',attacks=(Attack('fixture',(),10,''),))
+        stadium=Card('fixture-stadium','Fixture Stadium','stadium',effect='hiking_trail')
+        filler=Card('fixture-foe','Fixture Foe','pokemon',hp=150,points=1,element='water',attacks=(Attack('fixture',(),0,''),))
+        kind='supporter' if trainer_effect in SEARCH_TRAINERS else 'item'
+        trainer=Card('fixture-trainer','Fixture Trainer',kind,effect=trainer_effect) if trainer_effect else filler
+        from dataclasses import replace
+        fillers=[filler,*[replace(filler,id=f'fixture-filler-{i}',name=f'Fixture Filler {i}') for i in range(11)]]
+        deck=[lead,base,evo,rock,null,stage2,stadium,trainer,*fillers]
+        second=[replace(filler,id=f'fixture-other-{i}',name=f'Fixture Other {i}') for i in range(20)]
+        b=CountedBattle(deck,second,('water',),('water',),seed=73,force_first=0)
+        for i,p in enumerate(b.players):
+            roster=list((deck,second)[i]);p.active=InPlay(roster.pop(0),entered_at=-1)
+            p.hand=[];p.bench=[];p.deck=roster
+        p,foe=b.players;foe.hand=[foe.deck.pop()]
+        if trainer_effect:
+            p.deck.remove(trainer);p.hand.append(trainer)
+        if trainer_effect=='fishing_net':p.deck.remove(null);p.discarded_pokemon.append(null)
+        if hand_full:
+            for x in (evo,rock,stage2,stadium):p.deck.remove(x);p.hand.append(x)
+            while len(p.hand)<10:p.hand.append(p.deck.pop())
+        if bench_full:
+            for x in (base,null,filler):
+                p.deck.remove(x);p.bench.append(InPlay(x,entered_at=-1))
+        if deck_empty:
+            p.discarded_pokemon.extend(c for c in p.deck if c.kind=='pokemon')
+            p.discarded_items.extend(c for c in p.deck if c.kind=='item')
+            p.deck.clear()
+        return b
+
+    def test_search_families_and_information_only_items(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        cases=[(effect,'') for effect in SEARCH_ATTACKS]+[('',effect) for effect in (*SEARCH_TRAINERS,'hand_scope','pokedex','rotom_dex','mythical_slab','fishing_net')]
+        for atk,tr in cases:
+            b=self.search_duel(atk,tr);p=b.players[0];before=list(p.deck)
+            pilot_turn(b)
+            if atk in ('search_eevee_evolution','search_rockruff_evolution','find_friend_any','search_colorless_1'):
+                self.assertEqual(len(p.deck),len(before)-1,atk)
+            if atk=='call_family_basic':self.assertEqual(len(p.bench),1)
+            if tr in ('hand_scope','pokedex','rotom_dex'):
+                self.assertEqual(p.deck,before,tr);self.assertEqual(p.discarded_items[-1].effect,tr)
+                self.assertEqual(b.rng.words,0,tr)
+            if tr=='fishing_net':self.assertFalse(p.discarded_pokemon)
+            if native:self.assertEqual(native(self.search_duel(atk,tr)),reference(self.search_duel(atk,tr)),(atk,tr))
+        for atk in SEARCH_ATTACKS:
+            b=self.search_duel(atk,deck_empty=True);pilot_turn(b)
+            if native:self.assertEqual(native(self.search_duel(atk,deck_empty=True)),reference(self.search_duel(atk,deck_empty=True)),atk)
+        b=self.search_duel('call_family_basic',bench_full=True);p=b.players[0];n=len(p.deck);pilot_turn(b)
+        self.assertEqual(len(p.deck),n);self.assertEqual(b.rng.words,0)
+        if native:self.assertEqual(native(self.search_duel('call_family_basic',bench_full=True)),reference(self.search_duel('call_family_basic',bench_full=True)))
+
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
@@ -202,9 +260,9 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=858000000+i;prefix=i%5
+            seed=861000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
-            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False))
+            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
             if n!=ref:
