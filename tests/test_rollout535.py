@@ -22,13 +22,13 @@ class TestRollout535(unittest.TestCase):
                     self.assertEqual(rng_after(start,count),rr.getstate())
     def test_reference_checkpoints(self):
         turns=coins=draws=0
-        events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","-super_potion","-sabrina","-cyrus","-repel","-max_repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:")}
+        events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","-super_potion","-sabrina","-cyrus","-repel","-max_repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(200):
-            b=fixture(842100000+i,i%5);d=pack(b)
+            b=fixture(844100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],565)
+            self.assertEqual(d[0],570)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -47,7 +47,7 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(512):
-            seed=842000000+i;prefix=i%5
+            seed=844000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
