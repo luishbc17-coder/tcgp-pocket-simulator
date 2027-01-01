@@ -1,4 +1,4 @@
-name: Native-owned rollout evolution and deterministic trainers
+name: Native-owned rollout random trainer parity
 on:
   pull_request:
     branches: [main]
@@ -42,8 +42,8 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage540
-          path: coverage540.json
+          name: coverage545
+          path: coverage545.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -68,8 +68,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout540-${{ matrix.worker }}
-          path: rollout540-*.json
+          name: rollout545-${{ matrix.worker }}
+          path: rollout545-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -81,18 +81,18 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout540-*
+          pattern: rollout545-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage540
+          name: coverage545
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         with:
-          name: metrics540
+          name: metrics545
           path: |
-            metrics540.json
-            coverage540.json
-            rollout540-*.json
+            metrics545.json
+            coverage545.json
+            rollout545-*.json
           if-no-files-found: error
 
