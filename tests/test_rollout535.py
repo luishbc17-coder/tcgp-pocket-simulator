@@ -13,7 +13,7 @@ class TestRollout535(unittest.TestCase):
         from battle_engine import RuleAgent
         specs={}
         for j in range(3):
-            b=fixture(872000000+j,0);p=b.players[0]
+            b=fixture(873000000+j,0);p=b.players[0]
             specs[str(j)]=(list(p.starting_roster),p.energy_types)
         rows,summary=python_registry_smoke(specs,agent_type=RuleAgent)
         self.assertEqual(summary['requested_decks'],3)
@@ -48,11 +48,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(872100000+i,i%5);d=pack(b)
+            b=fixture(873100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],705)
+            self.assertEqual(d[0],720)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -75,7 +75,7 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(872200000+i,i%5)
+                b=fixture(873200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False))
                 reference(b)
@@ -83,7 +83,7 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
         self.assertEqual(set(TOOL_RULES)-tools.keys(),set())
         self.assertEqual((set(ABILITY_RULES)|{'energy_plunder','wash_out'})-abilities.keys(),set())
-        self.assertEqual(trainers['full_heal'],0) # status-free contract only
+        # Full Heal is covered by a directed status fixture below.
     def tool_duel(self,left_effect,right_effect,left_ability='',right_ability='',damage=100,left_hp=70,right_hp=100,attacker_name='Fixture Lead',attack_effect='',left_second='',right_second='',weakness=''):
         left=Card('lead','Fixture Lead' if not attacker_name else attacker_name,'pokemon',hp=left_hp,points=1,element='water',second_type=left_second,attacks=(Attack('fixture-hit',(),damage,attack_effect),),ability=left_ability)
         right=Card('foe','Fixture Foe','pokemon',hp=right_hp,points=1,element='metal',second_type=right_second,weakness=weakness,retreat=3,attacks=(Attack('fixture-hit',(),20,''),),ability=right_ability)
@@ -122,6 +122,53 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(b.winner,0)
         b=self.tool_duel(**cases[1]);self.assertEqual(b.players[1].active.max_hp,130)
         pilot_turn(b);self.assertEqual(b.players[1].active.damage,100)
+    def sleep_duel(self,seed,attack_effect='soothing_lullaby',shield='',cure='',starting_sleep=0,equip=False):
+        from dataclasses import replace
+        a=Card('sleep-a','Fixture A','pokemon',hp=150,points=1,element='water',attacks=(Attack('a',(),10,attack_effect),))
+        v=Card('sleep-v','Fixture V','pokemon',hp=150,points=1,element='metal',attacks=(Attack('v',(),0,''),),ability='immunity' if shield=='immunity' else '')
+        tool=Card('tool','Fixture Tool','tool',effect=shield if shield in ('steel_apron','clear_veil') else 'giant_cape')
+        kind='supporter' if cure=='center_lady' else 'item'
+        trainer=Card('cure','Fixture Cure',kind,effect=cure) if cure else v
+        d0=[a,*[replace(a,id=f'a-{i}',name=f'Fixture A{i}',attacks=(Attack('a',(),20,''),)) for i in range(19)]]
+        d1=[v,tool,trainer,*[replace(v,id=f'v-{i}',name=f'Fixture V{i}',ability='') for i in range(17)]]
+        b=CountedBattle(d0,d1,('water',),('metal',),seed=seed,force_first=0)
+        for p,d in zip(b.players,(d0,d1)):
+            p.deck=list(d);p.active=InPlay(p.deck.pop(0),entered_at=-1);p.hand=[];p.bench=[]
+        p=b.players[1];p.deck.remove(tool)
+        if equip:p.hand.append(tool)
+        else:p.active.tool=tool
+        if cure:p.deck.remove(trainer);p.hand.append(trainer)
+        if starting_sleep:
+            b.turn=1;b.current=1;p.active.set_special_status('asleep',sleep_coins=starting_sleep)
+        return b
+    def test_sleep_lifecycle_recovery_and_cures(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        seen=set()
+        for effect,n in (('sleep_active',1),('soothing_lullaby',2)):
+            for shield in ('','immunity','steel_apron','clear_veil'):
+                for seed in range(8):
+                    b=self.sleep_duel(seed,effect,shield);p=b.players[1]
+                    rng=Random();rng.setstate(b.rng.getstate())
+                    rolls=[rng.randrange(2)==0 for _ in range(n)] if not shield else []
+                    pilot_turn(b)
+                    self.assertEqual(b.rng.getstate(),rng.getstate())
+                    self.assertEqual(b.coin_count,0)
+                    self.assertEqual(p.active.status,'asleep' if rolls and not all(rolls) else '')
+                    if not shield:seen.add((n,p.active.status))
+                    if native:self.assertEqual(native(self.sleep_duel(seed,effect,shield)),reference(self.sleep_duel(seed,effect,shield)),(effect,shield,seed))
+        self.assertEqual(seen,{(1,''),(1,'asleep'),(2,''),(2,'asleep')})
+        for cure in ('full_heal','big_malasada','center_lady'):
+            b=self.sleep_duel(0,cure=cure,starting_sleep=2);p=b.players[1];pilot_turn(b)
+            self.assertFalse(p.active.status)
+            if native:self.assertEqual(native(self.sleep_duel(0,cure=cure,starting_sleep=2)),reference(self.sleep_duel(0,cure=cure,starting_sleep=2)),cure)
+        b=self.sleep_duel(1,shield='steel_apron',starting_sleep=2,equip=True);p=b.players[1]
+        pilot_turn(b);self.assertFalse(p.active.status)
+        if native:self.assertEqual(native(self.sleep_duel(1,shield='steel_apron',starting_sleep=2,equip=True)),reference(self.sleep_duel(1,shield='steel_apron',starting_sleep=2,equip=True)))
+        b=self.sleep_duel(1,starting_sleep=2);self.assertIsNone(best_attack(b.players[1].active))
+        self.assertTrue(pack(b))
+        b.players[1].active.set_special_status('confused')
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+
     def aura_duel(self,aura,zone,damage,bench,points,tool,ignition=False):
         from dataclasses import replace
         lead=Card('aura','Fixture Aura','pokemon',hp=100,points=1,element='fire' if aura=='flame_aura' else 'darkness',
@@ -467,7 +514,7 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=872000000+i;prefix=i%5
+            seed=873000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b)
             try:n=native(b)
             except ValueError as err:self.fail(f'seed={seed} prefix={prefix} native rejection: {err}')
