@@ -42,11 +42,11 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage735
+          name: coverage740
           path: |
-            coverage735.json
-            registered735.json
-            registry735.json
+            coverage740.json
+            registered740.json
+            registry740.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -71,8 +71,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout735-${{ matrix.worker }}
-          path: rollout735-*.json
+          name: rollout740-${{ matrix.worker }}
+          path: rollout740-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -84,22 +84,22 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout735-*
+          pattern: rollout740-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage735
+          name: coverage740
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics735
+          name: metrics740
           path: |
-            metrics735.json
-            coverage735.json
-            registered735.json
-            registry735.json
-            rollout735-*.json
+            metrics740.json
+            coverage740.json
+            registered740.json
+            registry740.json
+            rollout740-*.json
           if-no-files-found: error
 
 
