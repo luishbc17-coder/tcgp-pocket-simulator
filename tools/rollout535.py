@@ -1,6 +1,6 @@
 """Full native continuation research contract; no app integration.
 
-Input is an actual Python Battle between-turn checkpoint. Scope: decks with a single Zone energy type and ordered mixed attachments with ordinary evolutions and parameterized trainer and mobility effects, with explicitly supported abilities, Tools and Stadium effects,
+Input is an actual Python Battle between-turn checkpoint. Scope: decks with one to three ordered Zone resource types and ordered mixed attachments with ordinary evolutions and parameterized trainer and mobility effects, with explicitly supported abilities, Tools and Stadium effects,
 and parameterized attack, Tool and passive families. A deterministic test pilot drives both backends, NOT the standard IA.
 """
 import ctypes
@@ -33,7 +33,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=720
+VERSION=780
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -189,8 +189,15 @@ _MON_VALUES=tuple(v for _,v in _MON_OTHER)
 def required_zone(c):
     return {KINDS[ATTACH_ATTACKS[a.effect][1]] for a in c.attacks if a.effect in ATTACH_ATTACKS and ATTACH_ATTACKS[a.effect][2]==2}
 
+def zone_types(zone):
+    kinds=(zone,) if type(zone) is str else zone
+    require(type(kinds) is tuple and 1<=len(kinds)<=3 and all(type(k) is str and k in KINDS[:8] for k in kinds)
+            and len(set(kinds))==len(kinds),'Unsupported energy zone')
+    return kinds
+
 def validate_zone(cards,zone):
-    require(all(required_zone(c)<={zone} for c in cards),'Required Energy Zone missing')
+    kinds=zone_types(zone)
+    require(all(required_zone(c)<=set(kinds) for c in cards),'Required Energy Zone missing')
 
 class CardIds:
     """Identity fast path, exact value lookup for equal independently allocated cards."""
@@ -257,11 +264,11 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
     require(b.stadium is None or b.stadium in ids and b.stadium.effect in STADIUM_RULES,'Unsupported stadium')
     missing_total=[0]*len(cards) if fast_validation else Counter()
     for i,p in enumerate(b.players):
-        require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
-        zone=p.energy_types[0];state=vars(p)
-        require(cat.zone_requirements[i]<={zone},'Required Energy Zone missing')
+        require(type(p) is Player and type(p.energy_types) is tuple,'Unsupported energy zone')
+        zones=zone_types(p.energy_types);state=vars(p)
+        require(cat.zone_requirements[i]<=set(zones),'Required Energy Zone missing')
         require(state.keys()==_PLAYER_DEFAULT.keys() and (all(map(eq,_PLAYER_GET(state),_PLAYER_VALUES)) if fast_state_checks else all(state[k]==v for k,v in _PLAYER_OTHER)),'Unsupported player effect state')
-        require(p.zone_next==zone and p.zone_energy in (None,zone) and p.active is not None and
+        require(p.zone_next in zones and p.zone_energy in (None,*zones) and p.active is not None and
                 len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30 and 0<=p.retreat_discount<=40,'Invalid board')
         require(all(k in KINDS[:8] and type(v) is int and 0<=v<=512 for k,v in p.energy_discard.items()) and sum(p.energy_discard.values())<=512,'Unsupported discarded energy')
         mons=p.all_in_play()
@@ -324,7 +331,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
 def player_row(p,ids,*,out=None,fast=False):
     zone=p.energy_types[0]
     discarded=map(p.energy_discard.__getitem__,KINDS[:8]) if fast else (p.energy_discard[e] for e in KINDS[:8])
-    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),*discarded,int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),len(p.energy_types),*(IDS[e] for e in p.energy_types),*([-1]*(3-len(p.energy_types))),-1 if p.zone_energy is None else IDS[p.zone_energy],IDS[p.zone_next],*discarded,int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
     if out is not None:
         out.extend(result)
         result=out
@@ -526,7 +533,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_720
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_780
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
@@ -553,7 +560,7 @@ class NativeRollout:
         if profile is not None:profile['decode_rng_restore']=perf_counter()-t
         return result
 
-def fixture(seed,prefix=0):
+def fixture(seed,prefix=0,*,multi=False):
     """Synthetic, not competitive/meta decks; initialization uses real Python Battle."""
     rng=Random(seed^535_000)
     decks=[];zones=[]
@@ -599,7 +606,12 @@ def fixture(seed,prefix=0):
                 c=Card(f'{side}-{e}',{'super_potion':'Super Potion','max_repel':'Max Repel','full_heal':'Full Heal'}.get(e,f'Fixture {side}-{e}'),k,effect=e)
                 deck.extend((c,c))
         decks.append(deck)
-    def fresh():return CountedBattle(*decks,(zones[0],),(zones[1],),seed=seed,force_first=seed%2)
+    configured=[(z,) for z in zones]
+    if multi:
+        sampler=Random(seed^780_000)
+        for i,z in enumerate(zones):
+            configured[i]=(z,*sampler.sample([e for e in KINDS[:8] if e!=z],1+(seed+i)%2))
+    def fresh():return CountedBattle(*decks,*configured,seed=seed,force_first=seed%2)
     b=fresh()
     for _ in range(prefix):
         pilot_turn(b)
