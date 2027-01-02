@@ -84,7 +84,7 @@ def run(worker,mode,lib):
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,zone_counts=[len(p.energy_types) for p in b.players],digest=digest(result),frames=len(frames),
             terminal=frames[-1][:8],wall=wall,cpu=cpu))
-    Path(f'rollout805-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+    Path(f'rollout810-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,profiles=profiles,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def family(reason):
@@ -142,7 +142,7 @@ def registered_pairs(eligible,lib):
         actual=native(CountedBattle(list(cards0),list(cards1),z0,z1,seed=seed,force_first=first))
         if actual!=expected:raise ValueError(f'Historical parity regression {left} {right} {seed}')
         historical.append(dict(left=left,right=right,seed=seed,first=first,digest=digest(expected),strip_ambiguous_actions=b.strip_ambiguous_actions,parity=True))
-    Path('registered805.json').write_text(json.dumps(rows,allow_nan=False))
+    Path('registered810.json').write_text(json.dumps(rows,allow_nan=False))
     def distribution(series):
         ordered=sorted(series)
         return dict(p50=ordered[math.ceil(len(ordered)*.5)-1],p95=ordered[math.ceil(len(ordered)*.95)-1],max=ordered[-1])
@@ -309,7 +309,10 @@ def hybrid_registry_pairs(specs,projection_lib=None,line_map=None,backend=None):
     from planning_agent import PlanningAgentV0914
     from tools.projection525 import ProjectionAdapter,NativeProjection,CachedProjection,extract
     init=perf_counter()
-    if backend is None:
+    if not specs:raise ValueError('No registered rosters for hybrid audit')
+    if backend is not None and projection_lib is not None:raise ValueError('Conflicting projection backends')
+    backend_is_native=backend is None
+    if backend_is_native:
         if projection_lib is None:raise ValueError('Projection backend required')
         backend=NativeProjection(projection_lib)
     hooks=extract()
@@ -358,7 +361,7 @@ def hybrid_registry_pairs(specs,projection_lib=None,line_map=None,backend=None):
                 row.update(play_seconds=times,play_cpu_seconds=cpu,setup_seconds=setup,setup_cpu_seconds=setup_cpu,
                            sides=[dict(projection=dict(a.stats),cache=dict(c.stats)) for a,c in zip(adapters,caches)])
             rows.append(row)
-    summary=hybrid_summary(rows,names,backend_is_native=projection_lib is not None)
+    summary=hybrid_summary(rows,names,backend_is_native=backend_is_native)
     summary['initialization_seconds']=initialization_seconds
     return rows,summary
 
@@ -372,6 +375,8 @@ def hybrid_summary(rows,names,backend_is_native):
     used=set();covered=set();failed_decks=set();calls=hits=fallbacks=0;max_rows=max_entries=0
     for r in rows:
         pair=(r['left'],r['right'])
+        if r['ok'] and (len(r['sides'])!=2 or r['compared_boundaries']<1):
+            raise ValueError('Incomplete successful hybrid evidence')
         if r['ok']:covered.update(pair)
         else:failed_decks.update(pair)
         for name,s in zip(pair,r['sides']):
@@ -397,7 +402,34 @@ def hybrid_summary(rows,names,backend_is_native):
                 verdict='PARITY_PILOT_ONLY_NOT_RELEASE' if not failed and exact==names and calls else 'NO_GO_OR_INCOMPLETE',
                 scope='Full Python engine and existing planning policy; only numeric projections use the optional backend. Timings exclude parity comparisons, include adapter setup separately. Coverage is not fully native rollout coverage; failed pairs excluded from timing and block promotion.')
 
-def coverage(path,lib):
+def hybrid_coverage_routes(registry,summary,priority_names):
+    """Partition measured hybrid coverage without promoting any native rollout route."""
+    entries=list(registry);names={r['deck'] for r in entries if r['route']!='blocked_compile'}
+    if len({r['deck'] for r in entries})!=len(entries):raise ValueError('Duplicate coverage entry')
+    exact=set(summary['all_games_exact_decks'])
+    observed=set(summary['decks_observed_backend'])
+    both=set(summary['decks_exact_and_observed_backend'])
+    if not (exact<=names and observed<=names and both==exact&observed and summary['scheduled_decks']==len(names)):
+        raise ValueError('Hybrid coverage evidence mismatch')
+    if summary['games']!=2*len(names) or summary['passed']+summary['failed']!=summary['games']:
+        raise ValueError('Hybrid pair accounting mismatch')
+    full={r['deck'] for r in entries if r['native_paired_verified']}
+    if not full<=names:raise ValueError('Full rollout route outside registry')
+    blocked=names-full
+    priority=set(priority_names)
+    if not priority<=blocked:raise ValueError('Priority set outside pending routes')
+    # Observed Python projections may help testing, but are never Rust evidence.
+    native_observed=both if summary['native_backend'] else set()
+    def row(selected):
+        return dict(requested=len(selected),exact=len(selected&exact),
+                    observed_native=len(selected&native_observed),
+                    observed_native_decks=sorted(selected&native_observed),
+                    missing_native_decks=sorted(selected-native_observed))
+    return dict(total=row(names),full_rollout_subset=row(full),pending_full_rollout=row(blocked),
+                priority_candidates=row(priority),full_rollout_verified=len(full),
+                scope='Only the existing numeric projection component is measured in real-policy games. Full native continuation coverage is unchanged by this audit.')
+
+def coverage(path,lib,projection_lib):
     # Existing user deck registry; no roster edits, no promotion.
     from tools.prospective68 import eligible_decks
     from gameplay_catalog import compile_deck,evolution_line_map
@@ -466,18 +498,30 @@ def coverage(path,lib):
     if len(registry)!=total or set(registry)!=set(map(str,decks)):raise ValueError('Registry omitted')
     priority=coverage_priority(registry.values())
     budget_search=coverage_budget_search(registry.values())
-    Path('registry805.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
-         native_pairs=actual['paired_continuations'],lineage_audit=lineage_summary,coverage_priority=priority,coverage_budget_search=budget_search,scope='Audit routes only; no runtime integration or release'),allow_nan=False))
-    print('REGISTRY805',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
+    # All compiled rosters, including priority and otherwise blocked lists.
+    # This is a separate experimental projection audit; no rollout whitelist changes.
+    hybrid_rows,hybrid=hybrid_registry_pairs(compiled_specs,projection_lib=projection_lib,line_map=line_map)
+    hybrid_routes=hybrid_coverage_routes(registry.values(),hybrid,budget_search['conditional_candidates'])
+    Path('hybrid810.json').write_text(json.dumps(dict(rows=hybrid_rows,summary=hybrid,routes=hybrid_routes),allow_nan=False))
+    print('HYBRID810',json.dumps(dict(games=hybrid['games'],passed=hybrid['passed'],failed=hybrid['failed'],
+          exact_boundaries=hybrid['exact_boundary_count'],backend_calls=hybrid['backend_calls'],
+          cache_hits=hybrid['cache_hits'],fallbacks=hybrid['python_fallbacks'],total_speedup=hybrid['total_speedup'],
+          performance_screen=hybrid['performance_screen'],routes={k:{a:b for a,b in v.items() if not isinstance(b,list)}
+          for k,v in hybrid_routes.items() if isinstance(v,dict)}),allow_nan=False),flush=True)
+    Path('registry810.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
+         native_pairs=actual['paired_continuations'],lineage_audit=lineage_summary,coverage_priority=priority,coverage_budget_search=budget_search,hybrid_routes=hybrid_routes,scope='Audit routes only; no runtime integration or release'),allow_nan=False))
+    print('REGISTRY810',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
           python_reference_only=compiled-eligible,compile_blocked=total-compiled,python_smoke=smoke,lineage_audit=lineage_summary),allow_nan=False),flush=True)
-    out=dict(registered_pairs=actual,registered_multi_source_verified=sorted(n for n,(_,z) in eligible_specs.items() if len(z)>1),registered_multi_source_candidates=sum(len(z)>1 for _,z in compiled_specs.values()),python_registry_smoke=smoke,lineage_audit=lineage_summary,coverage_priority=priority,coverage_budget_search=budget_search,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
+    out=dict(registered_pairs=actual,registered_multi_source_verified=sorted(n for n,(_,z) in eligible_specs.items() if len(z)>1),registered_multi_source_candidates=sum(len(z)>1 for _,z in compiled_specs.values()),python_registry_smoke=smoke,lineage_audit=lineage_summary,coverage_priority=priority,coverage_budget_search=budget_search,hybrid_projection=hybrid,hybrid_routes=hybrid_routes,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              family_deck_counts=family_counts,family_only_candidates=family_only,blocker_count_histogram=hist,family_count_histogram=family_hist,
              closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:32],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage805.json').write_text(json.dumps(out))
-    print('COVERAGE805',json.dumps(out))
-    print('PRIORITY805',json.dumps(priority))
+    Path('coverage810.json').write_text(json.dumps(out))
+    print('COVERAGE810',json.dumps(out))
+    print('PRIORITY810',json.dumps(priority))
+    if hybrid['failed'] or hybrid_routes['total']['exact']!=compiled or not hybrid['native_backend'] or not hybrid['backend_calls']:
+        raise ValueError('Hybrid parity incomplete; see hybrid810.json')
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -485,7 +529,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout805-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout810-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -499,9 +543,17 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage805.json').read_text())
-    registry=json.loads(Path('registry805.json').read_text())
+    cov=json.loads(Path('coverage810.json').read_text())
+    registry=json.loads(Path('registry810.json').read_text())
     manifest=registry['decks']
+    audit=json.loads(Path('hybrid810.json').read_text())
+    hybrid=audit['summary'];names=[r['deck'] for r in manifest if r['route']!='blocked_compile']
+    computed=hybrid_summary(audit['rows'],names,backend_is_native=hybrid['native_backend'])
+    computed['initialization_seconds']=hybrid['initialization_seconds']
+    if computed!=hybrid or hybrid!=cov['hybrid_projection']:raise ValueError('Hybrid summary mismatch')
+    routes=hybrid_coverage_routes(manifest,hybrid,cov['coverage_budget_search']['conditional_candidates'])
+    if routes!=audit['routes'] or routes!=cov['hybrid_routes'] or routes!=registry['hybrid_routes']:
+        raise ValueError('Hybrid route evidence mismatch')
     if registry['coverage_priority']!=cov['coverage_priority'] or coverage_priority(manifest)!=cov['coverage_priority']:raise ValueError('Coverage priority evidence mismatch')
     if registry['coverage_budget_search']!=cov['coverage_budget_search'] or coverage_budget_search(manifest)!=cov['coverage_budget_search']:raise ValueError('Coverage search evidence mismatch')
     if len(manifest)!=cov['registered_candidates'] or len({r['deck'] for r in manifest})!=len(manifest):raise ValueError('Incomplete all-deck manifest')
@@ -531,13 +583,13 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics805.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT805',json.dumps(out,allow_nan=False))
-    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry805.json')
+    Path('metrics810.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT810',json.dumps(out,allow_nan=False))
+    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry810.json')
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
-    elif sys.argv[1]=='coverage':coverage(sys.argv[2],sys.argv[3])
+    elif sys.argv[1]=='coverage':coverage(sys.argv[2],sys.argv[3],sys.argv[4])
     else:run(int(sys.argv[1]),sys.argv[2],sys.argv[3])
 
 
