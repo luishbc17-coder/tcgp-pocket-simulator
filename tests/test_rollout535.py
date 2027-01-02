@@ -289,13 +289,13 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(p.bench[0].energy,bench_after,ability)
             if native:self.assertEqual(native(self.mixed_duel(*args)),reference(self.mixed_duel(*args)),ability)
 
-    def search_duel(self,attack_effect='',trainer_effect='',hand_full=False,deck_empty=False,bench_full=False):
+    def search_duel(self,attack_effect='',trainer_effect='',hand_full=False,deck_empty=False,bench_full=False,dual_discard=False):
         lead=Card('fixture-search','Fixture Search','pokemon',hp=120,points=1,element='water',
                   attacks=(Attack('fixture-search',(),0,attack_effect),))
         base=Card('fixture-eevee','Eevee','pokemon',hp=80,points=1,element='colorless',attacks=(Attack('fixture',(),10,''),))
         evo=Card('fixture-evo','Fixture Evolution','pokemon',stage=1,evolves_from='Eevee',hp=100,points=1,element='psychic',attacks=(Attack('fixture',(),10,''),))
         rock=Card('fixture-rock','Fixture Rock Evolution','pokemon',stage=1,evolves_from='Rockruff',hp=100,points=1,element='water',attacks=(Attack('fixture',(),10,''),))
-        null=Card('fixture-null','Type: Null','pokemon',hp=100,points=1,element='water',attacks=(Attack('fixture',(),10,''),))
+        null=Card('fixture-null','Type: Null','pokemon',hp=100,points=1,element='colorless' if dual_discard else 'water',second_type='water' if dual_discard else '',attacks=(Attack('fixture',(),10,''),))
         stage2=Card('fixture-s2','Fixture Stage Two','pokemon',stage=2,evolves_from='Fixture Evolution',hp=120,points=1,element='water',attacks=(Attack('fixture',(),10,''),))
         stadium=Card('fixture-stadium','Fixture Stadium','stadium',effect='hiking_trail')
         filler=Card('fixture-foe','Fixture Foe','pokemon',hp=150,points=1,element='water',attacks=(Attack('fixture',(),0,''),))
@@ -339,6 +339,9 @@ class TestRollout535(unittest.TestCase):
                 self.assertEqual(b.rng.words,0,tr)
             if tr=='fishing_net':self.assertFalse(p.discarded_pokemon)
             if native:self.assertEqual(native(self.search_duel(atk,tr)),reference(self.search_duel(atk,tr)),(atk,tr))
+        b=self.search_duel(trainer_effect='fishing_net',dual_discard=True);p=b.players[0]
+        pilot_turn(b);self.assertFalse(p.discarded_pokemon)
+        if native:self.assertEqual(native(self.search_duel(trainer_effect='fishing_net',dual_discard=True)),reference(self.search_duel(trainer_effect='fishing_net',dual_discard=True)))
         for atk in SEARCH_ATTACKS:
             b=self.search_duel(atk,deck_empty=True);pilot_turn(b)
             if native:self.assertEqual(native(self.search_duel(atk,deck_empty=True)),reference(self.search_duel(atk,deck_empty=True)),atk)
@@ -424,7 +427,9 @@ class TestRollout535(unittest.TestCase):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
             seed=871000000+i;prefix=i%5
-            b=fixture(seed,prefix);before=pack(b);n=native(b)
+            b=fixture(seed,prefix);before=pack(b)
+            try:n=native(b)
+            except ValueError as err:self.fail(f'seed={seed} prefix={prefix} native rejection: {err}')
             self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False,fast_validation=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
