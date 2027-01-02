@@ -1,4 +1,4 @@
-name: Native rollout ranked allocations and registry audit
+name: Native rollout temporary-state lifecycle and registry audit
 on:
   pull_request:
     branches: [main]
@@ -42,11 +42,11 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage705
+          name: coverage720
           path: |
-            coverage705.json
-            registered705.json
-            registry705.json
+            coverage720.json
+            registered720.json
+            registry720.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -71,8 +71,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout705-${{ matrix.worker }}
-          path: rollout705-*.json
+          name: rollout720-${{ matrix.worker }}
+          path: rollout720-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -84,22 +84,22 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout705-*
+          pattern: rollout720-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage705
+          name: coverage720
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics705
+          name: metrics720
           path: |
-            metrics705.json
-            coverage705.json
-            registered705.json
-            registry705.json
-            rollout705-*.json
+            metrics720.json
+            coverage720.json
+            registered720.json
+            registry720.json
+            rollout720-*.json
           if-no-files-found: error
 
 
