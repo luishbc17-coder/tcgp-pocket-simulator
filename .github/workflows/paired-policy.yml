@@ -1,0 +1,114 @@
+name: Native rollout temporary-state lifecycle and registry audit
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/rollout535.py','tools/rollout_benchmark535.py','tests/test_rollout535.py','native/rollout535.rs','tools/projection525.py','.github/workflows/paired-policy.yml']
+permissions:
+  contents: read
+  actions: read
+env:
+  OPENBLAS_NUM_THREADS: '1'
+  OMP_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  PYTHONHASHSEED: '0'
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          ref: 49f1fc36bbcdf69c3067061d3a9072714d8f2993
+          path: audit-ref
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          git diff --name-only 17d903b678463832125ad4409e03714657a43ed5 HEAD | sort > changed.txt
+          printf '%s\n' .github/workflows/paired-policy.yml native/projection525.rs tests/test_policy515.py tests/test_projection525.py tools/policy515.py tools/profile520.py tools/projection525.py tools/projection_benchmark525.py native/future530.rs tests/test_future530.py tools/future530.py tools/future_benchmark530.py native/rollout535.rs tests/test_rollout535.py tools/rollout535.py tools/rollout_benchmark535.py | sort > expected.txt
+          cmp changed.txt expected.txt
+          python -m py_compile tools/rollout535.py tools/rollout_benchmark535.py
+          rustc --edition=2021 --test native/rollout535.rs -o /tmp/rollout535-tests
+          /tmp/rollout535-tests
+          rustc --edition=2021 --crate-type cdylib -O native/rollout535.rs -o /tmp/librollout535.so
+          rustc --edition=2021 --test native/projection525.rs -o /tmp/projection525-tests
+          /tmp/projection525-tests
+          rustc --edition=2021 --crate-type cdylib -O native/projection525.rs -o /tmp/libprojection525.so
+          PROJECTION525_LIB=/tmp/libprojection525.so ROLLOUT535_LIB=/tmp/librollout535.so python -m unittest discover -s tests -p test_rollout535.py -v
+          python -m pip install -r requirements.txt
+          PROJECTION525_LIB=/tmp/libprojection525.so python -m unittest discover -s tests -p test_projection525.py -v
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+          gh run download 53282147768 -n coverage825 -D baseline825
+      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so /tmp/libprojection525.so baseline825/registered825.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage830
+          path: |
+            coverage830.json
+            registered830.json
+            registry830.json
+            hybrid830.json
+          if-no-files-found: error
+  measure:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        worker: [0,1,2,3,4,5,6,7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          rustc --edition=2021 --crate-type cdylib -O native/rollout535.rs -o /tmp/librollout535.so
+          w=${{ matrix.worker }}
+          if (( w % 2 == 0 )); then modes="python rust"; else modes="rust python"; fi
+          for mode in $modes; do
+            python -m tools.rollout_benchmark535 "$w" "$mode" /tmp/librollout535.so
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rollout830-${{ matrix.worker }}
+          path: rollout830-*.json
+          if-no-files-found: error
+  report:
+    needs: measure
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rollout830-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage830
+      - run: python -m tools.rollout_benchmark535 report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: metrics830
+          path: |
+            metrics830.json
+            coverage830.json
+            registered830.json
+            registry830.json
+            hybrid830.json
+            rollout830-*.json
+          if-no-files-found: error
+
+
