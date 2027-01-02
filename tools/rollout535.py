@@ -32,7 +32,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=690
+VERSION=705
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -68,7 +68,9 @@ ATTACH_ATTACKS={'zone_lightning_to_self':(1,IDS['lightning'],2,0,0),'amass_fight
 SEARCH_ATTACKS={'search_eevee_evolution':1,'search_rockruff_evolution':2,'find_friend_any':3,
  'call_family_basic':4,'search_colorless_1':5,'astonish_shuffle':6}
 MOBILITY_ATTACKS={'teleport':1,'push_down':2,'volt_switch':3}
-EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES,*RECOIL_RULES,*ATTACH_ATTACKS,*SEARCH_ATTACKS,*MOBILITY_ATTACKS)
+# Ranked bench allocations, locked before RNG: (slots/coins, typed grant).
+BENCH_GRANTS={'secret_guidance':(3,IDS['psychic'])}
+EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES,*RECOIL_RULES,*ATTACH_ATTACKS,*SEARCH_ATTACKS,*MOBILITY_ATTACKS,*BENCH_GRANTS)
 # Random indexed deck search masks are reused by attack and trainer families.
 SEARCH_TRAINERS={'gladion':32,'cabbie_stadium_search':64,'juliana_stage2_search':128}
 def search_mask(c):
@@ -310,7 +312,7 @@ def encode_catalog(cards):
         out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
         for a in c.attacks:
             counts=Counter(a.cost)
-            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0)])
+            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1))])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True):
@@ -470,7 +472,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_690
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_705
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
@@ -513,7 +515,7 @@ def fixture(seed,prefix=0):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
                 damage=rng.randrange(0,91,10);effect=rng.choice(EFFECTS)
                 while effect in ATTACH_ATTACKS and ATTACH_ATTACKS[effect][2]==2 and KINDS[ATTACH_ATTACKS[effect][1]]!=zone:effect=rng.choice(EFFECTS)
-                if effect in SEARCH_ATTACKS or effect=='teleport':damage=0
+                if effect in SEARCH_ATTACKS or effect in BENCH_GRANTS or effect=='teleport':damage=0
                 mode,n,element=DISCARD_RULES.get(effect,(0,0,-1))
                 if mode==1:cost=(KINDS[element],)*n
                 if seed%16==0:damage,effect=0,''  # explicit turn-limit draw
