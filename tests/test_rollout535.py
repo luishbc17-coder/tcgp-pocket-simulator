@@ -625,6 +625,26 @@ class TestRollout535(unittest.TestCase):
         b.players[0].active.poisoned=False
         self.assertTrue(pack(b))
     @unittest.skipUnless(os.getenv('ROLLOUT535_LIB'),'native library unavailable')
+    def test_native_regression_seed_877000929(self):
+        seed,prefix=877000929,3
+        native=NativeRollout(os.environ['ROLLOUT535_LIB'])
+        b=fixture(seed,prefix);before=b.rng.getstate()
+        old=pack(b,raw_array=True,fast_validation=False,fast_metadata=False,
+                 fast_serialization=False,fast_state_checks=False,fast_bridge=False)
+        self.assertEqual(old,pack(b,raw_array=True))
+        previous=native(b,use_cache=False,reuse_rng=False,fast_bridge=False,
+                        fast_validation=False,fast_metadata=False,fast_serialization=False,
+                        fast_state_checks=False)
+        current=native(b)
+        self.assertEqual(before,b.rng.getstate())
+        self.assertEqual(previous,current,'Old/new native bridge differs on regression seed')
+        expected=reference(fixture(seed,prefix))
+        for i,(a,z) in enumerate(zip(current[0],expected[0])):
+            if a!=z:
+                self.fail(f'Seed {seed} prefix {prefix}: old/new native agree; first divergence frame {i}; native={a}; reference={z}')
+        self.assertEqual(current,expected,'Regression seed trajectory or RNG mismatch')
+
+    @unittest.skipUnless(os.getenv('ROLLOUT535_LIB'),'native library unavailable')
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
