@@ -84,7 +84,7 @@ def run(worker,mode,lib):
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,zone_counts=[len(p.energy_types) for p in b.players],digest=digest(result),frames=len(frames),
             terminal=frames[-1][:8],wall=wall,cpu=cpu))
-    Path(f'rollout825-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+    Path(f'rollout830-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,profiles=profiles,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def family(reason):
@@ -165,7 +165,7 @@ def registered_pairs(eligible,lib,previous_rows=(),line_map=None):
         actual=native(CountedBattle(list(cards0),list(cards1),z0,z1,seed=seed,force_first=first,lineage=lineage))
         if actual!=expected:raise ValueError(f'Historical parity regression {left} {right} {seed}')
         historical.append(dict(left=left,right=right,seed=seed,first=first,digest=digest(expected),strip_ambiguous_actions=b.strip_ambiguous_actions,parity=True))
-    Path('registered825.json').write_text(json.dumps(rows,allow_nan=False))
+    Path('registered830.json').write_text(json.dumps(rows,allow_nan=False))
     def distribution(series):
         ordered=sorted(series)
         return dict(p50=ordered[math.ceil(len(ordered)*.5)-1],p95=ordered[math.ceil(len(ordered)*.95)-1],max=ordered[-1])
@@ -550,26 +550,26 @@ def coverage(path,lib,projection_lib,baseline_path):
     # This is a separate experimental projection audit; no rollout whitelist changes.
     hybrid_rows,hybrid=hybrid_registry_pairs(compiled_specs,projection_lib=projection_lib,line_map=line_map)
     hybrid_routes=hybrid_coverage_routes(registry.values(),hybrid,budget_search['conditional_candidates'])
-    Path('hybrid825.json').write_text(json.dumps(dict(rows=hybrid_rows,summary=hybrid,routes=hybrid_routes),allow_nan=False))
-    print('HYBRID825',json.dumps(dict(games=hybrid['games'],passed=hybrid['passed'],failed=hybrid['failed'],
+    Path('hybrid830.json').write_text(json.dumps(dict(rows=hybrid_rows,summary=hybrid,routes=hybrid_routes),allow_nan=False))
+    print('HYBRID830',json.dumps(dict(games=hybrid['games'],passed=hybrid['passed'],failed=hybrid['failed'],
           exact_boundaries=hybrid['exact_boundary_count'],backend_calls=hybrid['backend_calls'],
           cache_hits=hybrid['cache_hits'],fallbacks=hybrid['python_fallbacks'],total_speedup=hybrid['total_speedup'],
           performance_screen=hybrid['performance_screen'],routes={k:{a:b for a,b in v.items() if not isinstance(b,list)}
           for k,v in hybrid_routes.items() if isinstance(v,dict)}),allow_nan=False),flush=True)
-    Path('registry825.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
+    Path('registry830.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
          native_pairs=actual['paired_continuations'],lineage_audit=lineage_summary,coverage_priority=priority,coverage_budget_search=budget_search,coverage_budget_frontier=budget_frontier,hybrid_routes=hybrid_routes,scope='Audit routes only; no runtime integration or release'),allow_nan=False))
-    print('REGISTRY825',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
+    print('REGISTRY830',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
           python_reference_only=compiled-eligible,compile_blocked=total-compiled,python_smoke=smoke,lineage_audit=lineage_summary),allow_nan=False),flush=True)
     out=dict(registered_pairs=actual,registered_multi_source_verified=sorted(n for n,(_,z) in eligible_specs.items() if len(z)>1),registered_multi_source_candidates=sum(len(z)>1 for _,z in compiled_specs.values()),python_registry_smoke=smoke,lineage_audit=lineage_summary,coverage_priority=priority,coverage_budget_search=budget_search,coverage_budget_frontier=budget_frontier,hybrid_projection=hybrid,hybrid_routes=hybrid_routes,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              family_deck_counts=family_counts,family_only_candidates=family_only,blocker_count_histogram=hist,family_count_histogram=family_hist,
              closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:32],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage825.json').write_text(json.dumps(out))
-    print('COVERAGE825',json.dumps(out))
-    print('PRIORITY825',json.dumps(priority))
+    Path('coverage830.json').write_text(json.dumps(out))
+    print('COVERAGE830',json.dumps(out))
+    print('PRIORITY830',json.dumps(priority))
     if hybrid['failed'] or hybrid_routes['total']['exact']!=compiled or not hybrid['native_backend'] or not hybrid['backend_calls']:
-        raise ValueError('Hybrid parity incomplete; see hybrid825.json')
+        raise ValueError('Hybrid parity incomplete; see hybrid830.json')
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -577,7 +577,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout825-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout830-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -591,10 +591,10 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage825.json').read_text())
-    registry=json.loads(Path('registry825.json').read_text())
+    cov=json.loads(Path('coverage830.json').read_text())
+    registry=json.loads(Path('registry830.json').read_text())
     manifest=registry['decks']
-    audit=json.loads(Path('hybrid825.json').read_text())
+    audit=json.loads(Path('hybrid830.json').read_text())
     hybrid=audit['summary'];names=[r['deck'] for r in manifest if r['route']!='blocked_compile']
     computed=hybrid_summary(audit['rows'],names,backend_is_native=hybrid['native_backend'])
     computed['initialization_seconds']=hybrid['initialization_seconds']
@@ -633,9 +633,9 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics825.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT825',json.dumps(out,allow_nan=False))
-    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry825.json')
+    Path('metrics830.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT830',json.dumps(out,allow_nan=False))
+    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry830.json')
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
