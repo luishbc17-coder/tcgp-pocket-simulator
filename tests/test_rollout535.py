@@ -174,7 +174,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],785)
+            self.assertEqual(d[0],790)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -636,6 +636,57 @@ class TestRollout535(unittest.TestCase):
         self.assertGreaterEqual(p.active.energy.count(KINDS[kind]),n)
         self.assertEqual([m.damage for m in before],list(values))
         if native:self.assertEqual(native(game()[0]),reference(game()[0]))
+
+    def test_generated_inventory_and_hand_metric(self):
+        from dataclasses import replace
+        from tools.rollout535 import VIRTUAL_PROFILES,HAND_PROFILES,hand_mask,hand_metric
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(VIRTUAL_PROFILES);self.assertTrue(HAND_PROFILES)
+        effect,generated=next(iter(VIRTUAL_PROFILES.items()))
+        metric=next(iter(HAND_PROFILES))
+        def game():
+            b=self.mobility_duel(attack=metric)
+            p=b.players[0];old=p.active.card
+            p.active.card=replace(old,ability=effect)
+            p.starting_roster=tuple(p.active.card if c is old else c for c in p.starting_roster)
+            return b
+        b=game();p,foe=b.players
+        self.assertTrue(hand_mask(generated));self.assertGreater(hand_metric(p.active.card.attacks[0])[1],0)
+        p.hand.append(generated)
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        p.hand.pop()
+        pilot_turn(b)
+        self.assertIn(generated,p.hand);self.assertEqual(p.active.ability_used_turn,0)
+        self.assertEqual(foe.active.damage,hand_metric(p.active.card.attacks[0])[1])
+        self.assertEqual(pack(b),pack(b,fast_validation=False))
+        self.assertEqual(pack(b),list(pack(b,raw_array=True)))
+        if native:
+            self.assertEqual(native(game()),reference(game()))
+            left=game();right=game()
+            pilot_turn(left);pilot_turn(right)
+            self.assertEqual(native(left),reference(right))
+        # Moving generated entries between permitted containers preserves their
+        # distinct identity; invalid ownership/quantity still fails preflight.
+        for container in ('deck','discarded_items'):
+            b=game();pilot_turn(b);p=b.players[0];p.hand.remove(generated)
+            getattr(p,container).append(generated)
+            self.assertEqual(pack(b),pack(b,fast_validation=False))
+            if native:
+                other=game();pilot_turn(other);q=other.players[0];q.hand.remove(generated)
+                getattr(q,container).append(generated)
+                self.assertEqual(native(b),reference(other))
+        b=game();pilot_turn(b);p=b.players[0];p.hand.extend([generated]*4)
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        b=game();pilot_turn(b);b.players[1].hand.append(generated)
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        b=game();p=b.players[0];printed=replace(generated,id='fixture-physical',tags=())
+        old=p.deck.pop();p.hand.append(printed)
+        p.starting_roster=tuple(printed if c is old else c for c in p.starting_roster)
+        self.assertEqual(hand_mask(printed),hand_mask(generated))
+        # Physical/generative identity remains distinct, even for equal predicates.
+        cat=CatalogCache().prepare(b)
+        self.assertNotEqual(cat.ids[printed],cat.ids[generated])
+        self.assertEqual(pack(b),pack(b,fast_validation=False))
 
     def test_inventory_validation_exact_on_invalid_states(self):
         from dataclasses import replace
