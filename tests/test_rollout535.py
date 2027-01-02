@@ -566,10 +566,29 @@ class TestRollout535(unittest.TestCase):
             elif corruption=='status':p.active.poisoned=True
             elif corruption=='stadium':b.stadium=Card('foreign-stadium','Fixture Foreign Stadium','stadium',effect='arcade')
             outcomes=[]
-            for fast,meta in ((False,False),(True,False),(True,True)):
-                with self.assertRaises(UnsupportedCheckpoint) as error:preflight(b,cache,fast_validation=fast,fast_metadata=meta)
+            for fast,meta,inventory in ((False,False,False),(True,False,False),(True,True,False),(True,True,True)):
+                with self.assertRaises(UnsupportedCheckpoint) as error:preflight(b,cache,fast_validation=fast,fast_metadata=meta,fast_inventory=inventory)
                 outcomes.append(str(error.exception))
-            self.assertEqual(outcomes,[outcomes[0]]*3,corruption)
+            self.assertEqual(outcomes,[outcomes[0]]*4,corruption)
+
+    def test_inventory_identity_path_matches_value_fallback_and_old_bytes(self):
+        from dataclasses import replace
+        cache=CatalogCache()
+        for i in range(128):
+            b=fixture(881100000+i,i%5)
+            before=b.rng.getstate()
+            expected=pack(b,raw_array=True,cache=cache,fast_inventory=False)
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+            # Equal but distinct frozen objects must use the exact value fallback.
+            p=b.players[0]
+            if p.deck:
+                old=p.deck[0];p.deck[0]=replace(old)
+                self.assertIsNot(old,p.deck[0])
+                self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+                self.assertEqual(expected,pack(b,raw_array=True,cache=cache,fast_inventory=False))
+                p.deck[0]=old
+            self.assertEqual(before,b.rng.getstate())
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
 
     def test_metadata_fast_path_matches_dense_and_counter_on_fresh_checkpoints(self):
         for i in range(128):
