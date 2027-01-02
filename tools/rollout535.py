@@ -246,7 +246,7 @@ class CatalogCache:
         if self.entry is None or self.entry.key!=key:self.entry=PreparedCatalog(rosters)
         return self.entry
 
-def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True,fast_state_checks=True):
+def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True,fast_state_checks=True,fast_inventory=True):
     require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
             and b.winner is None and type(b.rng) is CountedRandom and len(b.players)==2 and
             0<=b.turn<MAX_TURNS and b.first in (0,1) and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
@@ -266,12 +266,26 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
         require(all(k in KINDS[:8] and type(v) is int and 0<=v<=512 for k,v in p.energy_discard.items()) and sum(p.energy_discard.values())<=512,'Unsupported discarded energy')
         mons=p.all_in_play()
         physical=[*p.deck,*p.hand,*p.discarded_pokemon,*p.discarded_items,*p.discarded_tools]
-        for m in mons:physical.extend((*m.pre_evolutions,m.card));physical.extend([m.tool] if m.tool is not None else [])
+        if fast_inventory and fast_validation:
+            for m in mons:
+                physical.extend(m.pre_evolutions);physical.append(m.card)
+                if m.tool is not None:physical.append(m.tool)
+        else:
+            for m in mons:physical.extend((*m.pre_evolutions,m.card));physical.extend([m.tool] if m.tool is not None else [])
         if fast_validation:
             # Dense immutable template, copied per call. Never cache current inventory.
             remaining=list(cat.dense_counts[i])
             try:
-                for c in physical:remaining[ids[c]]-=1
+                if fast_inventory:
+                    # Same strong-reference identity map and exact value fallback as
+                    # CardIds.__getitem__; avoid per-entry Python method dispatch.
+                    identity=ids.by_identity.get;by_value=ids.by_value
+                    for c in physical:
+                        k=identity(id(c))
+                        if k is None:k=by_value[c]
+                        remaining[k]-=1
+                else:
+                    for c in physical:remaining[ids[c]]-=1
             except (KeyError,TypeError):raise UnsupportedCheckpoint('Foreign physical card') from None
             if fast_metadata:
                 # No negative count; total remaining must equal only the allowed remainder.
@@ -347,8 +361,8 @@ def encode_catalog(cards):
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
     return out
 
-def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True):
-    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_state_checks=fast_state_checks);ids=cat.ids
+def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
+    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_state_checks=fast_state_checks,fast_inventory=fast_inventory);ids=cat.ids
     t=perf_counter() if profile is not None else 0
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
@@ -517,11 +531,11 @@ class NativeRollout:
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
-    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True):
+    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
         from time import perf_counter
         t=perf_counter() if profile is not None else 0
         state=b.rng.getstate() if fast_bridge else None
-        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization,fast_state_checks=fast_state_checks)
+        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization,fast_state_checks=fast_state_checks,fast_inventory=fast_inventory)
         if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
