@@ -395,6 +395,8 @@ class CountedRandom(Random):
 class CountedBattle(Battle):
     def __init__(self,*args,**kwargs):
         self.coin_count=0
+        self.strip_ambiguous_targets=0
+        self.strip_ambiguous_actions=0
         super().__init__(*args,**kwargs)
         rng=CountedRandom();rng.setstate(self.rng.getstate());self.rng=rng
     def _effect_coin(self,owner,source):
@@ -713,6 +715,23 @@ def activate_family(b,p):
             if draw and (not p.deck or len(p.hand)>=10):continue
             b.use_ability(m)
 
+def safe_strip_target(b,p,foe):
+    # Existing reference selects the discard owner using dataclass equality,
+    # not identity. Exclude ambiguous targets without mutating that reference.
+    # The experimental pilot reports each exclusion; full action semantics for
+    # those states are explicitly outside this contract.
+    own=p.all_in_play();ambiguous=0
+    for target in foe.all_in_play():
+        if target.tool is None:continue
+        if target in own:
+            ambiguous+=1
+            continue
+        b.strip_ambiguous_targets+=ambiguous
+        return target
+    b.strip_ambiguous_targets+=ambiguous
+    b.strip_ambiguous_actions+=int(ambiguous>0)
+    return None
+
 def pilot_turn(b):
     b.begin_turn();p=b.players[b.current];foe=b.players[1-b.current]
     stadium=next((c for c in p.hand if c.kind=='stadium' and (b.stadium is None or c.name.casefold()!=b.stadium.name.casefold())),None)
@@ -771,9 +790,11 @@ def pilot_turn(b):
     activate_family(b,p)
     if b.finished:b.end_turn();return
     for c in tuple(p.hand):
-        if c.effect in STRIP_PROFILES and any(m.tool is not None for m in foe.all_in_play()):
-            b.play_trainer(c)
-            if b.finished:b.end_turn();return
+        if c.effect in STRIP_PROFILES:
+            target=safe_strip_target(b,p,foe)
+            if target is not None:
+                b.play_trainer(c,target)
+                if b.finished:b.end_turn();return
         elif c.effect in TRANSFER_PROFILES and TRANSFER_PROFILES[c.effect][0](p):
             b.play_trainer(c)
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
