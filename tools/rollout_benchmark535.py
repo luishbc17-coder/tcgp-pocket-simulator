@@ -274,7 +274,8 @@ def report():
                 totals[k]['wall']+=r['wall'];totals[k]['cpu']+=r['cpu'];latency[m].append(r['wall'])
             pair.append(d['rows']);profiles.extend(d.get('profiles',[]))
         for a,b in zip(*pair):
-            if any(a[x]!=b[x] for x in ('seed','prefix','digest','frames','terminal')):raise ValueError('Trajectory/RNG mismatch')
+            different=[x for x in ('seed','prefix','digest','frames','terminal') if a[x]!=b[x]]
+            if different:raise ValueError(f'Trajectory/RNG mismatch worker={w} seed={a["seed"]} prefix={a["prefix"]} fields={different} python_terminal={a["terminal"]} rust_terminal={b["terminal"]}')
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
