@@ -300,11 +300,19 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
     if profile is not None:profile['dynamic_validation']=perf_counter()-t
     return cat if prepared else (cards,ids)
 
-def player_row(p,ids):
+def player_row(p,ids,*,out=None,fast=False):
     zone=p.energy_types[0]
-    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),*(p.energy_discard[e] for e in KINDS[:8]),int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
+    discarded=map(p.energy_discard.__getitem__,KINDS[:8]) if fast else (p.energy_discard[e] for e in KINDS[:8])
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),*discarded,int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
+    if out is not None:
+        out.extend(result)
+        result=out
+    lookup=ids.__getitem__ if fast else None
     for seq in (p.deck,p.hand,p.discarded_pokemon,p.discarded_items,p.discarded_tools):
-        result.extend([len(seq),*(ids[c] for c in seq)])
+        if fast:
+            result.append(len(seq));result.extend(map(lookup,seq))
+        else:
+            result.extend([len(seq),*(ids[c] for c in seq)])
     def mon(m):return [ids[m.card],m.damage,len(m.energy),*(IDS[e] for e in m.energy),m.entered_at,m.entered_active_at,m.evolved_at,m.ability_used_turn,m.sleep_coins if m.status else 0,-1 if m.tool is None else ids[m.tool],len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
     result.append(int(p.active is not None))
     if p.active:result.extend(mon(p.active))
@@ -332,13 +340,18 @@ def encode_catalog(cards):
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
     return out
 
-def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True):
+def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True):
     cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata);ids=cat.ids
     t=perf_counter() if profile is not None else 0
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
     if profile is not None:profile['catalog_encoding']=perf_counter()-t;t=perf_counter()
-    state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS]
+    if fast_serialization:
+        state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium]]
+        for p in b.players:player_row(p,ids,out=state,fast=True)
+        state.append(MAX_WORDS)
+    else:
+        state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS]
     out.extend(array('i',state) if direct else state)
     if profile is not None:profile['state_serialization']=perf_counter()-t;t=perf_counter()
     if raw_array:
@@ -497,11 +510,11 @@ class NativeRollout:
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
-    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True):
+    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True):
         from time import perf_counter
         t=perf_counter() if profile is not None else 0
         state=b.rng.getstate() if fast_bridge else None
-        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata)
+        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization)
         if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
