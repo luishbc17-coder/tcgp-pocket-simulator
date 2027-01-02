@@ -246,7 +246,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
   let legal=match kind{51=>!opponent.hand.is_empty(),52..=54=>!p.deck.is_empty(),55=>p.discard.iter().any(|&x|c[x].kind==0&&c[x].stage==0&&has_type(&c[x],2)),_=>false};
   if !legal{continue;}let k=p.hand.iter().position(|&x|x==id)?;p.items.push(p.hand.remove(k));
   if kind==54{let x=p.deck.pop()?;if c[x].kind==0&&has_type(&c[x],4){p.hand.push(x);}else{p.deck.insert(0,x);}}
-  if kind==55{let k=random_slot(&p.discard,c,|x|x.kind==0&&x.stage==0&&x.element==2,tape,&mut s.consumed)??;p.hand.push(p.discard.remove(k));}
+  if kind==55{let k=random_slot(&p.discard,c,|x|x.kind==0&&x.stage==0&&has_type(x,2),tape,&mut s.consumed)??;p.hand.push(p.discard.remove(k));}
  }
  let flutes=p.hand.iter().filter(|&&id|c[id].kind==60).count();
  for _ in 0..flutes{if opponent.bench.len()>=3{break;}
