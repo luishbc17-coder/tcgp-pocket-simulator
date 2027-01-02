@@ -61,6 +61,25 @@ class TestRollout535(unittest.TestCase):
                 self.assertTrue(actual['search_complete'])
                 self.assertEqual(actual['conditional_additional'],expected)
 
+    def test_coverage_frontier_exact_and_capped(self):
+        from tools.rollout_benchmark535 import coverage_budget_frontier,coverage_budget_search
+        a,b,c=('attack:'+x for x in 'abc')
+        def row(name,reasons,verified=False):
+            return dict(deck=name,blockers=list(reasons),native_paired_verified=verified,route='python_reference_only')
+        rows=[row('verified',[],True),row('a',[a]),row('b',[b]),row('ab',[a,b]),
+              row('bc',[b,c]),row('abc',[a,b,c]),row('unknown',['unknown'])]
+        budgets=(0,1,2,3)
+        frontier=coverage_budget_frontier(rows,budgets=budgets)
+        self.assertEqual(frontier,coverage_budget_frontier(reversed(rows),budgets=budgets))
+        for cost,actual in zip(budgets,frontier['results']):
+            self.assertEqual(actual,coverage_budget_search(rows,budget=cost))
+        self.assertEqual([x['conditional_additional'] for x in frontier['results']],[0,1,3,5])
+        capped=coverage_budget_frontier(rows,budgets=budgets,max_states=1)
+        self.assertEqual(sorted(x['conditional_additional'] for x in capped['results']),
+                         [x['conditional_additional'] for x in capped['results']])
+        self.assertFalse(capped['results'][-1]['search_complete'])
+        with self.assertRaises(ValueError):coverage_budget_frontier(rows,budgets=(2,1))
+
     def test_boundary_preparation_exact_across_mutations(self):
         from tools.rollout535 import FIELD_HP_FLAGS
         cache=CatalogCache()
