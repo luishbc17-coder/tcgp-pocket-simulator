@@ -214,6 +214,7 @@ class PreparedCatalog:
         self.counts=tuple(Counter(self.ids[c] for c in roster) for roster in self.rosters)
         self.dense_counts=tuple(tuple(counts[k] for k in range(len(self.cards))) for counts in self.counts)
         self.missing_allowed=tuple(c.kind in ('supporter','stadium') for c in self.cards)
+        self.missing_indices=tuple(i for i,allowed in enumerate(self.missing_allowed) if allowed)
         self.zone_requirements=tuple(frozenset().union(*(required_zone(c) for c in roster)) for roster in self.rosters)
         self._prefix=None;self._raw_prefix=None
     @property
@@ -227,19 +228,23 @@ class PreparedCatalog:
 
 class CatalogCache:
     def __init__(self):self.entry=None
-    def prepare(self,b):
+    def prepare(self,b,fast_metadata=True):
         rosters=tuple(p.starting_roster for p in b.players)
+        # A cache entry retains the exact immutable roster tuples. On a miss,
+        # retain the original identity-key checks and full schema validation.
+        if fast_metadata and self.entry is not None and all(a is z for a,z in zip(rosters,self.entry.rosters)) and len(rosters)==len(self.entry.rosters):
+            return self.entry
         require(all(type(r) is tuple for r in rosters),'Unsupported roster schema')
         key=tuple(tuple(map(id,roster)) for roster in rosters)
         if self.entry is None or self.entry.key!=key:self.entry=PreparedCatalog(rosters)
         return self.entry
 
-def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True):
+def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True):
     require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
             and b.winner is None and type(b.rng) is CountedRandom and len(b.players)==2 and
             0<=b.turn<MAX_TURNS and b.first in (0,1) and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
     t=perf_counter() if profile is not None else 0
-    cat=(cache if cache is not None else CatalogCache()).prepare(b)
+    cat=(cache if cache is not None else CatalogCache()).prepare(b,fast_metadata=fast_metadata)
     if profile is not None:profile['catalog']=perf_counter()-t;t=perf_counter()
     cards,ids=cat.cards,cat.ids
     require(b.stadium is None or b.stadium in ids and b.stadium.effect in STADIUM_RULES,'Unsupported stadium')
@@ -261,7 +266,12 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True):
             try:
                 for c in physical:remaining[ids[c]]-=1
             except (KeyError,TypeError):raise UnsupportedCheckpoint('Foreign physical card') from None
-            require(all(n==0 or n>0 and allowed for n,allowed in zip(remaining,cat.missing_allowed)),'Physical inventory mismatch')
+            if fast_metadata:
+                # No negative count; total remaining must equal only the allowed remainder.
+                valid=min(remaining)>=0 and sum(remaining)==sum(remaining[k] for k in cat.missing_indices)
+            else:
+                valid=all(n==0 or n>0 and allowed for n,allowed in zip(remaining,cat.missing_allowed))
+            require(valid,'Physical inventory mismatch')
             if b.stadium is not None:
                 k=ids[b.stadium];missing_total[k]+=remaining[k]
         else:
@@ -322,8 +332,8 @@ def encode_catalog(cards):
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
     return out
 
-def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True):
-    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation);ids=cat.ids
+def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True):
+    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata);ids=cat.ids
     t=perf_counter() if profile is not None else 0
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
@@ -487,11 +497,11 @@ class NativeRollout:
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
-    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True):
+    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True):
         from time import perf_counter
         t=perf_counter() if profile is not None else 0
         state=b.rng.getstate() if fast_bridge else None
-        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation)
+        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata)
         if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
