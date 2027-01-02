@@ -36,7 +36,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=800
+VERSION=815
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -431,6 +431,85 @@ for effect in FIELD_HP_PROFILES:
 EFFECTS=(*EFFECTS,*RANDOM_BOARD_PROFILES,*RANDOM_BENCH_PROFILES)
 FIELD_HP_FLAGS=frozenset(flag for flag,_,_ in FIELD_HP_PROFILES.values())
 
+def compile_scoped_operations():
+    """Numeric primitives derived from existing local reference; reject unknown shapes."""
+    shield={};recover={};chance={};reset={};remove={}
+    body=_source_tree(Battle.poncho_on_bench).body[0].body
+    if len(body)==1 and isinstance(body[0],ast.Return) and isinstance(body[0].value,ast.Call):
+        call=body[0].value
+        if ast.unparse(call.func)=='bool' and len(call.args)==1 and isinstance(call.args[0],ast.BoolOp):
+            cond=call.args[0].values
+            if len(cond)==3 and ast.unparse(cond[0])=='target.tool' and ast.unparse(cond[2])=='any((target is mon for mon in player.bench))':
+                effect=_effect_branch(ast.If(test=cond[1],body=[],orelse=[]),'target.tool')
+                if effect:shield[effect]=1
+    tree=_source_tree(Battle._play_trainer_effect)
+    for node in ast.walk(tree):
+        effect=_effect_branch(node,'card')
+        if effect and len(node.body)==6:
+            guard,consume,dec,append,refresh,log=node.body
+            if isinstance(dec,ast.AugAssign) and isinstance(dec.op,ast.Sub) and ast.unparse(dec.value)=='1':
+                for kind in KINDS[:8]:
+                    if (ast.unparse(dec.target)==f"p.energy_discard[{kind!r}]" and ast.unparse(consume)=='p.hand.remove(card)'
+                        and ast.unparse(append)==f'p.active.energy.append({kind!r})'
+                        and ast.unparse(refresh)=='self._refresh_soothing_wind(i)'
+                        and isinstance(guard,ast.If) and ast.unparse(guard.test)==f"not p.active or not p.active.card.has_type({kind!r}) or p.energy_discard[{kind!r}] <= 0"
+                        and len(guard.body)==1 and isinstance(guard.body[0],ast.Raise) and not guard.orelse):
+                        recover[effect]=IDS[kind]
+        if effect and len(node.body)==7:
+            pool,default,guard,consume,flip,log,grant=node.body
+            if not (isinstance(grant,ast.If) and ast.unparse(grant.test)=='heads' and len(grant.body)==1 and not grant.orelse
+                    and ast.unparse(default)=='if target is None and candidates:\n    target = candidates[0]'
+                    and isinstance(guard,ast.If) and ast.unparse(guard.test)=='not any((target is mon for mon in candidates))'
+                    and len(guard.body)==1 and isinstance(guard.body[0],ast.Raise)
+                    and ast.unparse(consume)=='p.hand.remove(card)' and isinstance(flip,ast.Assign)
+                    and ast.unparse(flip.targets[0])=='heads' and isinstance(flip.value,ast.Call)
+                    and ast.unparse(flip.value.func)=='self._effect_coin' and len(flip.value.args)==2
+                    and ast.unparse(flip.value.args[0])=='i'):continue
+            expr=grant.body[0]
+            if not isinstance(expr,ast.Expr) or not isinstance(expr.value,ast.Call):continue
+            call=expr.value
+            if ast.unparse(call.func)!='self._zone_attach' or len(call.args)!=4 or call.keywords or [ast.unparse(x) for x in call.args[:2]]!=['i','target']:continue
+            kind=call.args[2]
+            if isinstance(kind,ast.Constant) and kind.value in KINDS[:8] and ast.unparse(pool)==f'candidates = [mon for mon in p.bench if mon.card.has_type({kind.value!r})]':
+                chance[effect]=IDS[kind.value]
+        if not isinstance(node,ast.If) or len(node.body)!=9:continue
+        consume,_,count,extend,clear,shuffle,draw,_,_=node.body
+        if [ast.unparse(x) for x in (consume,extend,clear,shuffle,draw)]!=['p.hand.remove(card)','opp.deck.extend(opp.hand)','opp.hand.clear()','self.rng.shuffle(opp.deck)','self.draw(1 - i, draw_count)']:continue
+        if not isinstance(count,ast.Assign) or ast.unparse(count.targets[0])!='draw_count' or not isinstance(count.value,ast.IfExp):continue
+        rule=count.value;effect=_effect_branch(ast.If(test=rule.test,body=[],orelse=[]),'card')
+        if not effect or not isinstance(rule.orelse,ast.Constant) or type(rule.orelse.value) is not int or not 1<=rule.orelse.value<=7:continue
+        cap=rule.orelse.value
+        if ast.unparse(rule.body)==f'max(0, {cap} - opp.points)':reset[effect]=cap
+    for node in ast.walk(_source_tree(Battle.attack)):
+        effect=_effect_branch(node,'selected')
+        if not effect or len(node.body)!=2:continue
+        pool,cond=node.body
+        if ast.unparse(pool)!="supporters = [c for c in them.hand if c.kind == 'supporter']":continue
+        if not isinstance(cond,ast.If) or ast.unparse(cond.test)!='supporters' or len(cond.body)!=3 or cond.orelse:continue
+        if [ast.unparse(x) for x in cond.body[:2]]==['chosen = supporters[0]','them.hand.remove(chosen)']:
+            remove[effect]=1
+    if any(len(x)>1 for x in (shield,recover,chance,reset,remove)):raise ValueError('Scoped operation capacity')
+    return shield,recover,chance,reset,remove
+
+BENCH_SHIELD,RECOVER_RESOURCE,CHANCE_RESOURCE,RESET_HAND,REMOVE_HAND=compile_scoped_operations()
+for effect in BENCH_SHIELD:
+    TRAINERS[('tool',effect)]=80
+    TOOL_RULES[effect]=tool_rule()
+for effect in RECOVER_RESOURCE:TRAINERS[('item',effect)]=81
+for effect in CHANCE_RESOURCE:TRAINERS[('item',effect)]=82
+for effect in RESET_HAND:TRAINERS[('supporter',effect)]=83
+EFFECTS=(*EFFECTS,*REMOVE_HAND)
+SCOPED_PARAMETERS={**RECOVER_RESOURCE,**CHANCE_RESOURCE,**RESET_HAND}
+
+def scoped_item_target(effect,p):
+    if effect in RECOVER_RESOURCE:
+        kind=KINDS[RECOVER_RESOURCE[effect]]
+        return p.active if p.active and p.active.card.has_type(kind) and p.energy_discard[kind]>0 else None
+    if effect in CHANCE_RESOURCE:
+        kind=KINDS[CHANCE_RESOURCE[effect]]
+        return next((m for m in p.bench if m.card.has_type(kind)),None)
+    return None
+
 def field_hp(card):
     return FIELD_HP_PROFILES.get(card.effect,(None,-1,0))[1:]
 
@@ -694,11 +773,11 @@ def encode_catalog(cards):
     positions={c:i for i,c in enumerate(cards)}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2],*field_hp(c)])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2],*field_hp(c),SCOPED_PARAMETERS.get(c.effect,-1)])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
-            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a),ENTRY_PROFILES.get(a.effect,0),*GIFT_PROFILES.get(a.effect,(0,-1,0)),*RANDOM_BOARD_PROFILES.get(a.effect,(0,0)),RANDOM_BENCH_PROFILES.get(a.effect,0)])
+            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a),ENTRY_PROFILES.get(a.effect,0),*GIFT_PROFILES.get(a.effect,(0,-1,0)),*RANDOM_BOARD_PROFILES.get(a.effect,(0,0)),RANDOM_BENCH_PROFILES.get(a.effect,0),REMOVE_HAND.get(a.effect,0)])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True,fast_boundary=True):
@@ -810,9 +889,9 @@ def pilot_turn(b):
     supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and p.active.can_retreat and best_attack(p.active) is None and p.active.card.retreat>0)),None)
     if supporter is not None:b.play_trainer(supporter,switch_target(supporter,foe))
     else:
-        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck) or grant_target(c.effect,p) is not None)),None)
+        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck) or grant_target(c.effect,p) is not None or c.effect in RESET_HAND and len(foe.hand)>max(0,RESET_HAND[c.effect]-foe.points))),None)
         if supporter is not None:
-            target=grant_target(supporter.effect,p) if supporter.effect in GRANT_PROFILES else rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS) else p.active
+            target=grant_target(supporter.effect,p) if supporter.effect in GRANT_PROFILES else rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS,*RESET_HAND) else p.active
             b.play_trainer(supporter,target)
     item=next((c for c in p.hand if c.kind=='item' and switch_target(c,foe) is not None),None)
     if item is not None:b.play_trainer(item,switch_target(item,foe))
@@ -865,6 +944,11 @@ def pilot_turn(b):
                 if b.finished:b.end_turn();return
         elif c.effect in TRANSFER_PROFILES and TRANSFER_PROFILES[c.effect][0](p):
             b.play_trainer(c)
+        elif c.effect in SCOPED_PARAMETERS:
+            target=scoped_item_target(c.effect,p)
+            if target is not None:
+                b.play_trainer(c,target)
+                if b.finished:b.end_turn();return
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
     if b.finished:b.end_turn();return
     if p.active.can_retreat and best_attack(p.active) is None and p.bench:
@@ -895,7 +979,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_800
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_815
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
