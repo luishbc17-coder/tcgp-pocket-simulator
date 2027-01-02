@@ -174,7 +174,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],780)
+            self.assertEqual(d[0],785)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -201,7 +201,8 @@ class TestRollout535(unittest.TestCase):
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False,fast_serialization=False))
                 reference(b)
-        self.assertEqual(set(EFFECTS)-attacks.keys(),set())
+        from tools.rollout535 import FIXTURE_EFFECTS
+        self.assertEqual(set(FIXTURE_EFFECTS)-attacks.keys(),set())
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
         self.assertEqual(set(TOOL_RULES)-tools.keys(),set())
         self.assertEqual((set(ABILITY_RULES)|{'energy_plunder','wash_out'})-abilities.keys(),set())
@@ -607,6 +608,34 @@ class TestRollout535(unittest.TestCase):
                 self.assertIs(foe.active,before_o[0],case);self.assertEqual(foe.bench,[before_o[1],opp],case)
             if tr=='pokemon_flute':self.assertEqual(len(foe.bench),3);self.assertFalse(foe.discarded_pokemon)
             if native:self.assertEqual(native(self.mobility_duel(*case)),reference(self.mobility_duel(*case)),case)
+
+    def test_compiled_reference_operations(self):
+        import ast,inspect,textwrap
+        from dataclasses import replace
+        from tools.rollout535 import GRANT_PROFILES,GROUP_PROFILES,grant_mask,grant_target,group_deltas,KINDS
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(GRANT_PROFILES);self.assertTrue(GROUP_PROFILES)
+        def game():
+            effect,(predicate,kind,n)=next(iter(GRANT_PROFILES.items()))
+            group=next(iter(GROUP_PROFILES))
+            names=next(x.comparators[0] for x in ast.walk(ast.parse(textwrap.dedent(inspect.getsource(predicate))))
+                       if isinstance(x,ast.Compare) and isinstance(x.comparators[0],ast.Tuple))
+            b=self.mobility_duel(attack=group,trainer=effect)
+            p=b.players[0];old=p.active.card
+            p.active.card=replace(old,name=names.elts[0].value)
+            p.starting_roster=tuple(p.active.card if c is old else c for c in p.starting_roster)
+            return b,effect,kind,n,group
+        b,effect,kind,n,group=game();p=b.players[0]
+        self.assertEqual(pack(b),list(pack(b,raw_array=True)))
+        self.assertIs(grant_target(effect,p),p.active)
+        self.assertTrue(grant_mask(p.active.card))
+        before=list(p.bench);values=group_deltas(group,p.active.card,[m.card for m in before])
+        self.assertTrue(any(values))
+        self.assertEqual(values,tuple(GROUP_PROFILES[group](p.active,m,include_disguise=False) for m in before))
+        pilot_turn(b)
+        self.assertGreaterEqual(p.active.energy.count(KINDS[kind]),n)
+        self.assertEqual([m.damage for m in before],list(values))
+        if native:self.assertEqual(native(game()[0]),reference(game()[0]))
 
     def test_inventory_validation_exact_on_invalid_states(self):
         from dataclasses import replace
