@@ -1,4 +1,4 @@
-name: Native rollout full registry audit
+name: Native rollout typed metadata and registry audit
 on:
   pull_request:
     branches: [main]
@@ -42,11 +42,11 @@ jobs:
       - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage675
+          name: coverage690
           path: |
-            coverage675.json
-            registered675.json
-            registry676.json
+            coverage690.json
+            registered690.json
+            registry690.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -71,8 +71,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout675-${{ matrix.worker }}
-          path: rollout675-*.json
+          name: rollout690-${{ matrix.worker }}
+          path: rollout690-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -84,22 +84,22 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout675-*
+          pattern: rollout690-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage675
+          name: coverage690
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics675
+          name: metrics690
           path: |
-            metrics675.json
-            coverage675.json
-            registered675.json
-            registry676.json
-            rollout675-*.json
+            metrics690.json
+            coverage690.json
+            registered690.json
+            registry690.json
+            rollout690-*.json
           if-no-files-found: error
 
 
