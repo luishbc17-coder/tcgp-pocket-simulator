@@ -36,7 +36,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=790
+VERSION=795
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -298,6 +298,90 @@ def hand_mask(card):
 def hand_metric(attack):
     return next(((1<<i,n) for i,(effect,(_,n)) in enumerate(HAND_PROFILES.items()) if effect==attack.effect),(0,0))
 
+# Restricted extraction of already-existing reference transition families.
+# The pilot deliberately uses only opposing-object removal, not its alternate
+# stadium/own-object modes; this is not an unrestricted action API.
+def compile_board_operations():
+    conditional={};gifts={};transfers={};strip={}
+    tree=_source_tree(Battle.attack)
+    for node in ast.walk(tree):
+        if not isinstance(node,ast.If):continue
+        test=node.test
+        if (isinstance(test,ast.BoolOp) and isinstance(test.op,ast.And) and len(test.values)==2
+                and ast.unparse(test.values[1])=='me.active.entered_active_at != self.turn'
+                and len(node.body)==4 and ast.unparse(node.body[-2])=='self.end_turn()'
+                and isinstance(node.body[-1],ast.Return)
+                and all(isinstance(x,ast.Expr) and isinstance(x.value,ast.Call) and ast.unparse(x.value.func)=='self.log.append' for x in node.body[:2])):
+            effect=_effect_branch(ast.If(test=test.values[0],body=[],orelse=[]),'selected')
+            if effect:conditional[effect]=1
+        if ast.unparse(test)!='selected.effect in zone_gifts' or len(node.body)!=10:continue
+        assignment,guard,eligible,choice,loop,*tail=node.body
+        if ast.unparse(eligible)!='eligible = me.bench' or not isinstance(choice,ast.If):continue
+        if ast.unparse(choice.test)!='bench_targets is None' or len(choice.body)!=1:continue
+        ranked=ast.unparse(choice.body[0])
+        if not ranked.startswith('recipients = sorted(eligible, key=lambda mon: (len(mon.energy), -mon.max_hp))[:'):continue
+        limit=choice.body[0].value.slice.upper
+        if not isinstance(limit,ast.Constant) or type(limit.value) is not int or not 1<=limit.value<=3:continue
+        if ast.unparse(loop)!='for mon in recipients:\n    self._zone_attach(i, mon, energy, selected.name)\n    if self.finished:\n        break':continue
+        if [ast.unparse(x) for x in tail[-3:]]!=['self._resolve_attack_knockouts()','self.end_turn()','return']:continue
+        if not isinstance(assignment,ast.Assign) or not isinstance(assignment.value,ast.IfExp) or ast.unparse(assignment.targets[0])!='energy':continue
+        val=assignment.value
+        if not all(isinstance(x,ast.Constant) and x.value in KINDS[:8] for x in (val.body,val.orelse)):continue
+        branch=_effect_branch(ast.If(test=val.test,body=[],orelse=[]),'selected')
+        pool=next((x.value for x in ast.walk(tree) if isinstance(x,ast.Assign) and ast.unparse(x.targets[0])=='zone_gifts'),None)
+        if not isinstance(pool,ast.Tuple) or len(pool.elts)!=2 or not all(isinstance(x,ast.Constant) and type(x.value) is str for x in pool.elts):continue
+        if branch not in [x.value for x in pool.elts] or not isinstance(guard,ast.If):continue
+        for x in pool.elts:
+            kind=val.body.value if x.value==branch else val.orelse.value
+            if kind in ('fire','darkness'):continue
+            if ast.unparse(guard.test)==f"energy == {kind!r} and {kind!r} not in me.energy_types":required=1
+            elif ast.unparse(guard.test)==f"energy == {val.body.value!r} and {val.body.value!r} not in me.energy_types" and kind!=val.body.value:required=0
+            else:continue
+            gifts[x.value]=(limit.value,IDS[kind],required)
+    for node in ast.walk(_source_tree(Battle._play_trainer_effect)):
+        effect=_effect_branch(node,'card')
+        if not effect:continue
+        if len(node.body)==9:
+            source,select,guard,amount,remove,drain,extend,refresh,log=node.body
+            if not (isinstance(source,ast.Assign) and ast.unparse(source.targets[0])=='donors' and isinstance(source.value,ast.Call)
+                    and isinstance(source.value.func,ast.Attribute) and ast.unparse(source.value.func.value)=='self'
+                    and [ast.unparse(x) for x in source.value.args]==['p'] and not source.value.keywords):continue
+            if not isinstance(amount,ast.Assign) or ast.unparse(amount.targets[0])!='amount' or not isinstance(amount.value,ast.Call) or ast.unparse(amount.value.func)!='target.energy.count':continue
+            args=amount.value.args
+            if len(args)!=1 or not isinstance(args[0],ast.Constant) or args[0].value not in KINDS[:8]:continue
+            kind=args[0].value
+            if [ast.unparse(x) for x in (remove,drain,extend,refresh)]!=['p.hand.remove(card)',f'target.energy[:] = [kind for kind in target.energy if kind != {kind!r}]',f'p.active.energy.extend([{kind!r}] * amount)','self._refresh_soothing_wind(i)']:continue
+            if ast.unparse(select)!=f'if target is None:\n    target = max(donors, key=lambda m: m.energy.count({kind!r}), default=None)':continue
+            if not isinstance(guard,ast.If) or not isinstance(log,ast.Expr):continue
+            fn=getattr(Battle,source.value.func.attr);body=_source_tree(fn).body[0].body
+            if len(body)!=2 or not isinstance(body[0],ast.If) or not isinstance(body[0].test,ast.BoolOp) or not isinstance(body[1],ast.Return):continue
+            checks=body[0].test.values
+            if len(checks)!=2 or ast.unparse(checks[0])!='not player.active' or not isinstance(checks[1],ast.Compare):continue
+            name=checks[1]
+            if ast.unparse(name.left)!='player.active.card.name' or len(name.ops)!=1 or not isinstance(name.ops[0],ast.NotEq) or not isinstance(name.comparators[0],ast.Constant):continue
+            if ast.unparse(body[1])!=f"return [mon for mon in player.bench if mon.card.has_type({kind!r}) and {kind!r} in mon.energy]":continue
+            transfers[effect]=(fn,name.comparators[0].value,IDS[kind])
+        elif len(node.body)==12:
+            if (ast.unparse(node.body[0])=='found = [x for x in opp.all_in_play() + p.all_in_play() if x.tool is not None]'
+                and ast.unparse(node.body[4])=='if target is None:\n    target = found[0]'
+                and ast.unparse(node.body[7])=='p.hand.remove(card)'
+                and ast.unparse(node.body[8])=='owner = i if target in p.all_in_play() else 1 - i'
+                and ast.unparse(node.body[9])=='self._discard_tool(owner, target)'
+                and isinstance(node.body[11],ast.If) and ast.unparse(node.body[11].test)=='target.damage >= target.max_hp'
+                and len(node.body[11].body)==1 and isinstance(node.body[11].body[0],ast.Expr)
+                and isinstance(node.body[11].body[0].value,ast.Call) and ast.unparse(node.body[11].body[0].value.func)=='self._damage_target'):
+                strip[effect]=1
+    if len(transfers)>8 or len(strip)>1:raise ValueError('Board operation capacity')
+    return conditional,gifts,transfers,strip
+
+ENTRY_PROFILES,GIFT_PROFILES,TRANSFER_PROFILES,STRIP_PROFILES=compile_board_operations()
+EFFECTS=(*EFFECTS,*ENTRY_PROFILES,*GIFT_PROFILES)
+for i,effect in enumerate(TRANSFER_PROFILES):TRAINERS[('item',effect)]=70+i
+for effect in STRIP_PROFILES:TRAINERS[('item',effect)]=78
+
+def transfer_mask(card):
+    return sum(1<<i for i,(_,name,_) in enumerate(TRANSFER_PROFILES.values()) if card.kind=='pokemon' and card.name==name)
+
 class UnsupportedCheckpoint(ValueError):pass
 
 class CountedRandom(Random):
@@ -356,7 +440,7 @@ _MON_GET=itemgetter(*(k for k,_ in _MON_OTHER))
 _MON_VALUES=tuple(v for _,v in _MON_OTHER)
 
 def required_zone(c):
-    return {KINDS[ATTACH_ATTACKS[a.effect][1]] for a in c.attacks if a.effect in ATTACH_ATTACKS and ATTACH_ATTACKS[a.effect][2]==2}
+    return {KINDS[ATTACH_ATTACKS[a.effect][1]] for a in c.attacks if a.effect in ATTACH_ATTACKS and ATTACH_ATTACKS[a.effect][2]==2}|{KINDS[GIFT_PROFILES[a.effect][1]] for a in c.attacks if a.effect in GIFT_PROFILES and GIFT_PROFILES[a.effect][2]}
 
 def zone_types(zone):
     kinds=(zone,) if type(zone) is str else zone
@@ -542,11 +626,11 @@ def encode_catalog(cards):
     positions={c:i for i,c in enumerate(cards)}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c)])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2]])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
-            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a)])
+            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a),ENTRY_PROFILES.get(a.effect,0),*GIFT_PROFILES.get(a.effect,(0,-1,0))])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
@@ -686,6 +770,12 @@ def pilot_turn(b):
             if tool is not None:b.equip_tool(tool,m)
     activate_family(b,p)
     if b.finished:b.end_turn();return
+    for c in tuple(p.hand):
+        if c.effect in STRIP_PROFILES and any(m.tool is not None for m in foe.all_in_play()):
+            b.play_trainer(c)
+            if b.finished:b.end_turn();return
+        elif c.effect in TRANSFER_PROFILES and TRANSFER_PROFILES[c.effect][0](p):
+            b.play_trainer(c)
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
     if b.finished:b.end_turn();return
     if p.active.can_retreat and best_attack(p.active) is None and p.bench:
@@ -716,7 +806,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_790
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_795
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
