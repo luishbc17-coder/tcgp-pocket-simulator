@@ -32,7 +32,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=705
+VERSION=720
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -70,7 +70,9 @@ SEARCH_ATTACKS={'search_eevee_evolution':1,'search_rockruff_evolution':2,'find_f
 MOBILITY_ATTACKS={'teleport':1,'push_down':2,'volt_switch':3}
 # Ranked bench allocations, locked before RNG: (slots/coins, typed grant).
 BENCH_GRANTS={'secret_guidance':(3,IDS['psychic'])}
-EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES,*RECOIL_RULES,*ATTACH_ATTACKS,*SEARCH_ATTACKS,*MOBILITY_ATTACKS,*BENCH_GRANTS)
+# Recovery threshold from the existing user's engine; zero = no temporary state.
+SLEEP_RULES={'sleep_active':1,'soothing_lullaby':2}
+EFFECTS=(*EFFECTS,*DAMAGE_RULES,*DISCARD_RULES,*AFTER_RULES,*RECOIL_RULES,*ATTACH_ATTACKS,*SEARCH_ATTACKS,*MOBILITY_ATTACKS,*BENCH_GRANTS,*SLEEP_RULES)
 # Random indexed deck search masks are reused by attack and trainer families.
 SEARCH_TRAINERS={'gladion':32,'cabbie_stadium_search':64,'juliana_stage2_search':128}
 def search_mask(c):
@@ -112,7 +114,8 @@ TRAINERS.update({('tool',effect):30+i for i,effect in enumerate(TOOL_RULES)})
 TRAINERS.update({('supporter','gladion'):48,('supporter','cabbie_stadium_search'):49,
  ('supporter','juliana_stage2_search'):50,('item','hand_scope'):51,('item','pokedex'):52,
  ('item','rotom_dex'):53,('item','mythical_slab'):54,('item','fishing_net'):55,
- ('supporter','blues_provocation'):56,('supporter','skyla'):57,('supporter','lyra'):58,('supporter','lana'):59,('item','pokemon_flute'):60})
+ ('supporter','blues_provocation'):56,('supporter','skyla'):57,('supporter','lyra'):58,('supporter','lana'):59,('item','pokemon_flute'):60,('tool','clear_veil'):61})
+TOOL_RULES['clear_veil']=tool_rule()
 # (draw flips, hand cap, draw count or zero=fill, end floor, water heal, psychic retreat, stage1 damage)
 STADIUM_RULES={'abandoned_station':(1,10,1,0,0,0,0),'arcade':(3,7,0,0,0,0,0),'hiking_trail':(0,0,0,3,0,0,0),'soothing_shore':(0,0,0,0,20,0,0),'training_area':(0,0,0,0,0,0,10),'peculiar_plaza':(0,0,0,0,0,2,0)}
 # heal amount, mode (0 fixed, 1 heads until tails, 2 return on heads), required element, stage, group
@@ -170,7 +173,7 @@ def validate_card(c):
 _PLAYER_FIELDS={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
  'supporter_used','retreat_discount','stadium_used','draw_stadiums_used','discarded_items','discarded_tools',
  'energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
-_MON_FIELDS={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions','tool','ability_used_turn'}
+_MON_FIELDS={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions','tool','ability_used_turn','status','sleep_coins'}
 _PLAYER_DEFAULT=vars(Player([],('water',)))
 _MON_DEFAULT=vars(InPlay(None))
 _PLAYER_OTHER=tuple((k,v) for k,v in _PLAYER_DEFAULT.items() if k not in _PLAYER_FIELDS)
@@ -274,6 +277,10 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True):
             state=vars(m)
             require(type(m) is InPlay and state.keys()==_MON_DEFAULT.keys() and
                 all(state[k]==v for k,v in _MON_OTHER),'Unsupported in-play effect')
+            require(type(m.status) is str and m.status in ('','asleep') and type(m.sleep_coins) is int
+                    and m.sleep_coins in (1,2) and (m.status=='asleep' or m.sleep_coins==1)
+                    and (m is p.active or not m.status)
+                    and not (m.status and (m.ability=='immunity' or Battle.steel_apron_protects(m))),'Unsupported temporary state')
             require(m.tool is None or m.tool.kind=='tool' and m.tool.effect in TOOL_RULES,'Unsupported attached tool')
             require(type(m.damage) is int and 0<=m.damage<m.max_hp and len(m.energy)<=256 and -1<=m.ability_used_turn<b.turn and
                 type(m.energy) is list and all(type(e) is str and e in KINDS[:8] for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
@@ -288,7 +295,7 @@ def player_row(p,ids):
     result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),*(p.energy_discard[e] for e in KINDS[:8]),int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
     for seq in (p.deck,p.hand,p.discarded_pokemon,p.discarded_items,p.discarded_tools):
         result.extend([len(seq),*(ids[c] for c in seq)])
-    def mon(m):return [ids[m.card],m.damage,len(m.energy),*(IDS[e] for e in m.energy),m.entered_at,m.entered_active_at,m.evolved_at,m.ability_used_turn,-1 if m.tool is None else ids[m.tool],len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
+    def mon(m):return [ids[m.card],m.damage,len(m.energy),*(IDS[e] for e in m.energy),m.entered_at,m.entered_active_at,m.evolved_at,m.ability_used_turn,m.sleep_coins if m.status else 0,-1 if m.tool is None else ids[m.tool],len(m.pre_evolutions),*(ids[c] for c in m.pre_evolutions)]
     result.append(int(p.active is not None))
     if p.active:result.extend(mon(p.active))
     result.append(len(p.bench))
@@ -312,7 +319,7 @@ def encode_catalog(cards):
         out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
         for a in c.attacks:
             counts=Counter(a.cost)
-            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1))])
+            out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True):
@@ -338,6 +345,7 @@ def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=
     return out
 
 def best_attack(mon):
+    if not mon.can_attack:return None
     paid=[a for a in mon.available_attacks if Battle.can_pay_energy(mon,a)]
     return max(paid,key=lambda a:a.damage+15*int(a.effect=='coin_bonus_30')) if paid else None
 
@@ -352,7 +360,7 @@ def heal_target(card,p):
     m=p.active
     if not amount:return None
     if group:return m if any(x.damage and KINDS[element] in x.energy for x in p.all_in_play()) else None
-    return m if m.damage and (element<0 or m.card.element==KINDS[element]) and (stage<0 or m.card.stage==stage) else None
+    return m if (m.damage or card.effect in ('big_malasada','center_lady') and m.has_special_condition) and (element<0 or m.card.element==KINDS[element]) and (stage<0 or m.card.stage==stage) else None
 
 def own_switch_target(effect,p,foe):
     if effect=='blues_provocation' and any(m.card.name in BLUE_NAMES for m in p.all_in_play()):
@@ -394,7 +402,7 @@ def pilot_turn(b):
     if b.stadium is not None:
         flips,cap,*_=STADIUM_RULES[b.stadium.effect]
         if flips and p.deck and len(p.hand)<cap:b.use_stadium()
-    supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and best_attack(p.active) is None and p.active.card.retreat>0)),None)
+    supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and p.active.can_retreat and best_attack(p.active) is None and p.active.card.retreat>0)),None)
     if supporter is not None:b.play_trainer(supporter,switch_target(supporter,foe))
     else:
         supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck))),None)
@@ -428,6 +436,8 @@ def pilot_turn(b):
             c=next((c for c in p.hand if c.effect==effect),None)
             if c is not None and heal_target(c,p) is not None:b.play_trainer(c,p.active)
     for c in tuple(p.hand):
+        if c.effect=='full_heal' and p.active.has_special_condition:b.play_trainer(c,p.active)
+    for c in tuple(p.hand):
         if len(p.bench)<3 and c.kind=='pokemon' and c.stage==0:b.bench_basic(c)
     if p.turns_taken>1:
         for m in p.all_in_play():
@@ -444,10 +454,10 @@ def pilot_turn(b):
     if b.finished:b.end_turn();return
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
     if b.finished:b.end_turn();return
-    if best_attack(p.active) is None and p.bench:
+    if p.active.can_retreat and best_attack(p.active) is None and p.bench:
         for c in tuple(p.hand):
             if c.kind=='item' and MOBILITY.get(c.effect,(-2,0,0))[2] and Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium)>0:b.play_trainer(c)
-    if best_attack(p.active) is None and len(p.active.energy)>=Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium):
+    if p.active.can_retreat and best_attack(p.active) is None and len(p.active.energy)>=Battle.retreat_cost(p.active,p.bench,p.retreat_discount,b.stadium):
         choices=[(m,best_attack(m)) for m in p.bench]
         choices=[(m,a) for m,a in choices if a is not None]
         if choices:b.retreat(max(choices,key=lambda x:x[1].damage+15*int(x[1].effect=='coin_bonus_30'))[0])
@@ -472,7 +482,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_705
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_720
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
