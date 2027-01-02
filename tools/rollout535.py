@@ -3,6 +3,9 @@
 Input is an actual Python Battle between-turn checkpoint. Scope: decks with one to three ordered Zone resource types and ordered mixed attachments with ordinary evolutions and parameterized trainer and mobility effects, with explicitly supported abilities, Tools and Stadium effects,
 and parameterized attack, Tool and passive families. A deterministic test pilot drives both backends, NOT the standard IA.
 """
+import ast
+import inspect
+import textwrap
 import ctypes
 import struct
 from array import array
@@ -33,7 +36,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=780
+VERSION=785
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -128,6 +131,111 @@ DRAW_STADIUMS={e:1<<TRAINERS[('stadium',e)] for e,r in STADIUM_RULES.items() if 
 # damaged-only target, retreat discount. No card-specific transition implementation.
 BLUE_NAMES=('Venusaur','Charizard','Blastoise','Pidgeot')
 MOBILITY={'sabrina':(-1,0,0),'cyrus':(-1,1,0),'repel':(0,0,0),'max_repel':(2,0,0),'x_speed':(-2,0,1),'leaf':(-2,0,2)}
+
+# Compile only narrowly recognized, already supplied reference operations.
+# Names, typed amounts, and membership predicates are read from the existing
+# Python source; Rust receives only numeric descriptors. Other shapes remain
+# unsupported rather than approximating them.
+def _source_tree(fn):
+    return ast.parse(textwrap.dedent(inspect.getsource(fn)))
+
+def _effect_branch(node,owner):
+    if not isinstance(node,ast.If):return None
+    test=node.test
+    if (isinstance(test,ast.Compare) and ast.unparse(test.left)==owner+'.effect'
+            and len(test.ops)==1 and isinstance(test.ops[0],ast.Eq)
+            and isinstance(test.comparators[0],ast.Constant) and type(test.comparators[0].value) is str):
+        return test.comparators[0].value
+    return None
+
+def compile_reference_operations():
+    grants={};deltas={}
+    for node in ast.walk(_source_tree(Battle._play_trainer_effect)):
+        effect=_effect_branch(node,'card')
+        if not effect or len(node.body)!=5:continue
+        first,default,reject,remove,loop=node.body
+        if not (isinstance(first,ast.Assign) and len(first.targets)==1 and ast.unparse(first.targets[0])=='candidates'
+                and isinstance(first.value,ast.Call) and isinstance(first.value.func,ast.Attribute)
+                and ast.unparse(first.value.func.value)=='self' and [ast.unparse(a) for a in first.value.args]==['p']
+                and not first.value.keywords):continue
+        if ast.unparse(default)!="if target is None:\n    target = candidates[0] if candidates else None":continue
+        if not (isinstance(reject,ast.If) and ast.unparse(reject.test)=='not any((target is mon for mon in candidates))'
+                and len(reject.body)==1 and isinstance(reject.body[0],ast.Raise) and not reject.orelse):continue
+        if ast.unparse(remove)!='p.hand.remove(card)':continue
+        if not (isinstance(loop,ast.For) and ast.unparse(loop.iter).startswith('range(') and
+                isinstance(loop.iter,ast.Call) and len(loop.iter.args)==1 and not loop.iter.keywords
+                and isinstance(loop.iter.args[0],ast.Constant) and type(loop.iter.args[0].value) is int
+                and 1<=loop.iter.args[0].value<=8 and len(loop.body)==1 and not loop.orelse):continue
+        expr=loop.body[0]
+        if not isinstance(expr,ast.Expr) or not isinstance(expr.value,ast.Call):continue
+        call=expr.value
+        if ast.unparse(call.func)!='self._zone_attach' or len(call.args)!=4 or call.keywords:continue
+        if [ast.unparse(a) for a in call.args[:2]]!=['i','target']:continue
+        if not all(isinstance(a,ast.Constant) and type(a.value) is str for a in call.args[2:]):continue
+        resource=call.args[2].value
+        # Existing grant path must be nonterminal for supported profiles.
+        if resource not in KINDS[:8] or resource in ('fire','darkness'):continue
+        predicate=getattr(Battle,first.value.func.attr)
+        body=_source_tree(predicate).body[0].body
+        if len(body)!=1 or not isinstance(body[0],ast.Return) or not isinstance(body[0].value,ast.ListComp):continue
+        comp=body[0].value
+        if len(comp.generators)!=1 or ast.unparse(comp.elt)!='mon':continue
+        gen=comp.generators[0]
+        if ast.unparse(gen.target)!='mon' or ast.unparse(gen.iter)!='player.all_in_play()' or len(gen.ifs)!=1:continue
+        pred=gen.ifs[0]
+        if not (isinstance(pred,ast.Compare) and ast.unparse(pred.left)=='mon.card.name'
+                and len(pred.ops)==1 and isinstance(pred.ops[0],ast.In) and isinstance(pred.comparators[0],ast.Tuple)
+                and all(isinstance(x,ast.Constant) and type(x.value) is str for x in pred.comparators[0].elts)):continue
+        grants[effect]=(predicate,IDS[resource],loop.iter.args[0].value)
+    for node in ast.walk(_source_tree(Battle.attack)):
+        effect=_effect_branch(node,'selected')
+        if not effect or len(node.body)!=1 or not isinstance(node.body[0],ast.For):continue
+        loop=node.body[0]
+        if ast.unparse(loop.target)!='victim' or ast.unparse(loop.iter)!='me.bench' or len(loop.body)!=5 or loop.orelse:continue
+        first,shield,prevent,commit,log=loop.body
+        if not (isinstance(first,ast.Assign) and len(first.targets)==1 and ast.unparse(first.targets[0])=='amount'
+                and isinstance(first.value,ast.Call) and isinstance(first.value.func,ast.Attribute)
+                and ast.unparse(first.value.func.value)=='self' and [ast.unparse(a) for a in first.value.args]==['me.active','victim']
+                and [ast.unparse(a) for a in first.value.keywords]==['include_disguise=False']):continue
+        if (ast.unparse(shield),ast.unparse(prevent),ast.unparse(commit))!=(
+                'amount = self._apply_disguise(i, victim, amount)','amount = self._carefree_damage(i, victim, amount)','victim.damage += amount'):continue
+        if not isinstance(log,ast.Expr) or not isinstance(log.value,ast.Call) or ast.unparse(log.value.func)!='self.log.append':continue
+        fn=getattr(Battle,first.value.func.attr)
+        # Only immutable recipient metadata and state flags held at defaults in
+        # this preflight contract. No dynamic reads or RNG in the descriptor.
+        body=_source_tree(fn).body[0].body
+        if len(body)!=1 or not isinstance(body[0],ast.Return):continue
+        expr=body[0].value
+        if any(isinstance(x,(ast.Call,ast.Subscript,ast.NamedExpr)) for x in ast.walk(expr)):continue
+        if any(ast.unparse(x) not in {'attacker.teary_reduction','recipient.ability','recipient.disguise_ready'} for x in ast.walk(expr) if isinstance(x,ast.Attribute)):continue
+        deltas[effect]=fn
+    if len(grants)>8 or len(deltas)>8:raise ValueError('Reference operation capacity')
+    return grants,deltas
+
+# Keep exact historical synthetic generation for regression seeds.
+FIXTURE_EFFECTS=EFFECTS
+FIXTURE_TRAINERS=tuple(TRAINERS)
+GRANT_PROFILES,GROUP_PROFILES=compile_reference_operations()
+for i,effect in enumerate(GRANT_PROFILES):
+    TRAINERS[('supporter',effect)]=62+i
+EFFECTS=(*EFFECTS,*GROUP_PROFILES)
+
+def grant_target(effect,player):
+    profile=GRANT_PROFILES.get(effect)
+    if profile is None:return None
+    return next(iter(profile[0](player)),None)
+
+def grant_mask(card):
+    if card.kind!='pokemon':return 0
+    player=Player([],('water',),active=InPlay(card))
+    return sum(1<<i for i,(predicate,_,_) in enumerate(GRANT_PROFILES.values()) if predicate(player))
+
+def group_deltas(effect,attacker,cards):
+    fn=GROUP_PROFILES.get(effect)
+    if fn is None:return ()
+    values=tuple(fn(InPlay(attacker),InPlay(c),include_disguise=False) if c.kind=='pokemon' else 0 for c in cards)
+    if not all(type(x) is int and 0<=x<=500 for x in values):raise ValueError('Invalid reference delta')
+    return values
 
 class UnsupportedCheckpoint(ValueError):pass
 
@@ -362,10 +470,11 @@ def encode_catalog(cards):
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:]])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
+            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
@@ -456,9 +565,9 @@ def pilot_turn(b):
     supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and p.active.can_retreat and best_attack(p.active) is None and p.active.card.retreat>0)),None)
     if supporter is not None:b.play_trainer(supporter,switch_target(supporter,foe))
     else:
-        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck))),None)
+        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck) or grant_target(c.effect,p) is not None)),None)
         if supporter is not None:
-            target=rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS) else p.active
+            target=grant_target(supporter.effect,p) if supporter.effect in GRANT_PROFILES else rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS) else p.active
             b.play_trainer(supporter,target)
     item=next((c for c in p.hand if c.kind=='item' and switch_target(c,foe) is not None),None)
     if item is not None:b.play_trainer(item,switch_target(item,foe))
@@ -533,7 +642,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_780
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_785
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
@@ -566,7 +675,7 @@ def fixture(seed,prefix=0,*,multi=False):
     decks=[];zones=[]
     for side in (0,1):
         zone=rng.choice(KINDS[:8]);zones.append(zone);deck=[]
-        all_trainers=list(TRAINERS);cohort=seed%(len(all_trainers)+1)
+        all_trainers=list(FIXTURE_TRAINERS);cohort=seed%(len(all_trainers)+1)
         trainer_keys=[] if cohort==0 else [all_trainers[(cohort-1+j)%len(all_trainers)] for j in range(5)]
         if cohort==28:trainer_keys[-1]=('item','full_heal')
         if cohort==30:trainer_keys[-1]=('supporter','serenas_choice')
@@ -574,8 +683,8 @@ def fixture(seed,prefix=0,*,multi=False):
             attacks=[]
             for j in range(1+rng.randrange(2)):
                 cost=tuple(rng.choice((zone,'colorless')) for _ in range(rng.randrange(5)))
-                damage=rng.randrange(0,91,10);effect=rng.choice(EFFECTS)
-                while effect in ATTACH_ATTACKS and ATTACH_ATTACKS[effect][2]==2 and KINDS[ATTACH_ATTACKS[effect][1]]!=zone:effect=rng.choice(EFFECTS)
+                damage=rng.randrange(0,91,10);effect=rng.choice(FIXTURE_EFFECTS)
+                while effect in ATTACH_ATTACKS and ATTACH_ATTACKS[effect][2]==2 and KINDS[ATTACH_ATTACKS[effect][1]]!=zone:effect=rng.choice(FIXTURE_EFFECTS)
                 if effect in SEARCH_ATTACKS or effect in BENCH_GRANTS or effect=='teleport':damage=0
                 mode,n,element=DISCARD_RULES.get(effect,(0,0,-1))
                 if mode==1:cost=(KINDS[element],)*n
