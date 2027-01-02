@@ -270,7 +270,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],815)
+            self.assertEqual(d[0],820)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -874,6 +874,78 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(b.strip_ambiguous_targets,1);self.assertEqual(b.strip_ambiguous_actions,int(not alternate))
             self.assertEqual(pack(b),pack(b,fast_validation=False))
             if native:self.assertEqual(native(build(alternate)),reference(build(alternate)))
+
+    def test_skipped_evolution_uses_only_canonical_lineage(self):
+        from dataclasses import replace
+        from tools.rollout535 import SKIP_OPERATION,roster_lineage
+        self.assertTrue(SKIP_OPERATION)
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        def build(mode):
+            b=self.mobility_duel(trainer=SKIP_OPERATION);p=b.players[0]
+            item=p.hand[0];new=replace(item,kind='item')
+            p.hand[0]=new;p.starting_roster=tuple(new if c is item else c for c in p.starting_roster)
+            old=p.deck.pop();evo=replace(old,name='Fixture Final',stage=2,evolves_from='Fixture Middle',hp=180)
+            p.starting_roster=tuple(evo if c is old else c for c in p.starting_roster);p.hand.append(evo)
+            b.lineage=roster_lineage((p.starting_roster,b.players[1].starting_roster),{'fixture middle':p.active.card.name} if mode!='wrong' else {'fixture middle':'Different Base'})
+            if mode=='missing':b.lineage=None
+            b.turn=2;p.turns_taken=1;b.players[1].turns_taken=1
+            if mode=='too_new':p.active.entered_at=2
+            return b
+        with self.assertRaises(UnsupportedCheckpoint):pack(build('missing'))
+        for mode in ('valid','wrong','too_new'):
+            b=build(mode);p=b.players[0];old=p.active.card;cache=CatalogCache()
+            pack(b,cache=cache);pilot_turn(b)
+            if mode=='valid':
+                self.assertEqual(p.active.card.stage,2)
+                self.assertEqual(p.active.pre_evolutions,[old])
+                self.assertEqual(sum(c.effect==SKIP_OPERATION for c in p.discarded_items),1)
+                pack(b,cache=cache)
+                original=b.lineage;b.lineage=()
+                with self.assertRaises(UnsupportedCheckpoint):pack(b,cache=cache)
+                b.lineage=original;pack(b,cache=cache)
+                consumed=p.discarded_items.pop();p.hand.append(consumed)
+                with self.assertRaises(UnsupportedCheckpoint):pack(b,cache=cache)
+            else:self.assertEqual(p.active.card,old)
+            if native:self.assertEqual(native(build(mode)),reference(build(mode)),mode)
+
+    def test_filtered_search_and_rotation_profiles(self):
+        from dataclasses import replace
+        from tools.rollout535 import FILTERED_PROFILES,ROTATION_OPERATION,CountedRandom
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(FILTERED_PROFILES and ROTATION_OPERATION)
+        def search(effect,seed):
+            b=self.mobility_duel(trainer=effect);p=b.players[0];descriptor=FILTERED_PROFILES[effect][0];kind,value=descriptor
+            for j in (-1,-3):
+                old=p.deck[j];c=old
+                if kind=='basic_hp':c=replace(old,hp=value)
+                elif kind=='basic_type':c=replace(old,element=value)
+                elif kind=='names':c=replace(old,name=value[0])
+                elif kind=='stage1':c=replace(old,stage=1,evolves_from='Absent Base')
+                elif kind=='tools':c=replace(old,kind='tool',effect='leftovers',hp=0,points=0,attacks=())
+                p.deck[j]=c;p.starting_roster=tuple(c if x is old else x for x in p.starting_roster)
+            b.rng=CountedRandom();b.rng.setstate(Random(seed).getstate())
+            return b
+        for effect in FILTERED_PROFILES:
+            for seed in range(3):
+                b=search(effect,seed);p=b.players[0]
+                pilot_turn(b);self.assertTrue(p.supporter_used)
+                self.assertFalse(any(c.effect==effect for c in p.hand))
+                if native:self.assertEqual(native(search(effect,seed)),reference(search(effect,seed)),(effect,seed))
+        def rotate(multi):
+            b=self.mobility_duel();p=b.players[0];old=p.deck.pop()
+            field=replace(old,kind='stadium',name='Fixture Rotation',effect=ROTATION_OPERATION,hp=0,points=0,attacks=())
+            p.starting_roster=tuple(field if c is old else c for c in p.starting_roster);p.hand.append(field)
+            p.energy_types=('fire','water') if multi else ('water',)
+            p.zone_next=p.energy_types[0];b.turn=2;p.turns_taken=1;b.players[1].turns_taken=1
+            b.rng=CountedRandom();b.rng.setstate(Random(0).getstate())
+            return b
+        for multi in (False,True):
+            b=rotate(multi);p=b.players[0];pilot_turn(b)
+            self.assertEqual(p.stadium_action_used,multi)
+            self.assertEqual(p.energy_discard['fire'],int(multi))
+            self.assertIn('water',p.active.energy)
+            pack(b)
+            if native:self.assertEqual(native(rotate(multi)),reference(rotate(multi)),multi)
 
     def test_scoped_resource_operations(self):
         from dataclasses import replace
