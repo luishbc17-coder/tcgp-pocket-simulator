@@ -119,7 +119,7 @@ class TestRollout535(unittest.TestCase):
             for i in range(4096):
                 b=fixture(873200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
-                self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False))
+                self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False,fast_serialization=False))
                 reference(b)
         self.assertEqual(set(EFFECTS)-attacks.keys(),set())
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
@@ -566,6 +566,27 @@ class TestRollout535(unittest.TestCase):
             p.starting_roster=roster
             self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
 
+    def test_serialization_matches_existing_format_and_does_not_alias(self):
+        from array import array
+        cache=CatalogCache()
+        for i in range(128):
+            b=fixture(876100000+i,i%5)
+            before=b.rng.getstate()
+            expected=pack(b,raw_array=True,cache=cache,fast_serialization=False)
+            actual=pack(b,raw_array=True,cache=cache)
+            self.assertEqual(actual.tobytes(),expected.tobytes())
+            self.assertEqual(actual,array('i',pack(b,cache=cache,fast_serialization=False)))
+            self.assertEqual(actual,array('i',pack(b,cache=cache)))
+            self.assertEqual(b.rng.getstate(),before)
+            _,ids=preflight(b,cache)
+            for p in b.players:
+                row=player_row(p,ids)
+                out=[-123];self.assertIs(player_row(p,ids,out=out,fast=True),out)
+                self.assertEqual(out,[-123,*row])
+            actual[0]=-123
+            self.assertEqual(pack(b,raw_array=True,cache=cache),expected)
+            self.assertEqual(b.rng.getstate(),before)
+
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
@@ -580,7 +601,7 @@ class TestRollout535(unittest.TestCase):
             b=fixture(seed,prefix);before=pack(b)
             try:n=native(b)
             except ValueError as err:self.fail(f'seed={seed} prefix={prefix} native rejection: {err}')
-            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False,fast_validation=False))
+            self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False,fast_validation=False,fast_serialization=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
             ref=reference(fixture(seed,prefix))
             if n!=ref:
