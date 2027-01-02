@@ -29,6 +29,48 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(summary['failed'],6)
         self.assertEqual(summary['decks_all_scheduled_games_passed'],0)
 
+    def test_registry_smoke_uses_isolated_canonical_lineage(self):
+        from tools.rollout_benchmark535 import python_registry_smoke
+        from battle_engine import RuleAgent
+        roster=fixture(874100000,0).players[0]
+        specs={'a':(list(roster.starting_roster),roster.energy_types)}
+        supplied={'fixture middle':'Fixture Base'}
+        seen=[]
+        class RecordingAgent(RuleAgent):
+            def __init__(self,line_map):
+                seen.append(line_map)
+                super().__init__(line_map)
+        rows,summary=python_registry_smoke(specs,agent_type=RecordingAgent,line_map=supplied)
+        self.assertEqual(summary['passed'],2,rows)
+        self.assertEqual(summary['lineage_entries'],1)
+        self.assertEqual(len(seen),4)
+        self.assertTrue(all(m==supplied for m in seen))
+        self.assertEqual(len({id(m) for m in seen}),4)
+        self.assertTrue(all(m is not supplied for m in seen))
+        seen[0]['fixture middle']='changed'
+        self.assertEqual(supplied['fixture middle'],'Fixture Base')
+        self.assertEqual(seen[1],supplied)
+        self.assertEqual(sum(r['observed_skip_events'] for r in rows),summary['observed_skip_events'])
+
+    def test_lineage_audit_does_not_infer_missing_ancestors(self):
+        from tools.rollout_benchmark535 import lineage_audit
+        basic=Card('test-b','Fixture Base','pokemon',stage=0)
+        middle=Card('test-m','Fixture Middle','pokemon',stage=1,evolves_from=basic.name)
+        final=Card('test-f','Fixture Final','pokemon',stage=2,evolves_from=middle.name)
+        item=Card('test-i','Fixture Item','item',effect='rare_candy')
+        specs={'skip':([basic,final,item],('water',)),
+               'full':([basic,middle,final,item],('water',)),
+               'no_item':([basic,final],('water',)),
+               'no_base':([middle,final,item],('water',))}
+        rows,summary=lineage_audit(specs,{middle.name.casefold():basic.name})
+        self.assertEqual(rows['skip']['reachable_without_intermediate'],1)
+        self.assertEqual(rows['full']['reachable_without_intermediate'],0)
+        self.assertEqual(rows['no_base']['reachable_stage2'],0)
+        self.assertEqual(summary['decks_with_reachable_without_intermediate'],1)
+        rows,summary=lineage_audit(specs,{})
+        self.assertEqual(summary['decks_with_unresolved_stage2'],4)
+        self.assertEqual(summary['decks_with_reachable_without_intermediate'],0)
+
     def test_bulk_rng_matches_wordwise(self):
         for seed in range(32):
             b=fixture(835000000+seed,seed%5)
