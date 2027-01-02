@@ -587,6 +587,37 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(pack(b,raw_array=True,cache=cache),expected)
             self.assertEqual(b.rng.getstate(),before)
 
+    def test_projected_static_fields_reject_every_nondefault_and_extra_key(self):
+        from tools.rollout535 import _PLAYER_OTHER,_MON_OTHER
+        b=fixture(877100000,2);cache=CatalogCache()
+        expected=pack(b,raw_array=True,cache=cache,fast_state_checks=False)
+        self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+        for target,fields in ((b.players[0],_PLAYER_OTHER),(b.players[0].active,_MON_OTHER)):
+            for name,_ in fields:
+                original=getattr(target,name)
+                setattr(target,name,object())
+                try:
+                    messages=[]
+                    for fast in (False,True):
+                        with self.assertRaises(UnsupportedCheckpoint) as err:
+                            preflight(b,cache,fast_state_checks=fast)
+                        messages.append(str(err.exception))
+                    self.assertEqual(*messages)
+                finally:
+                    setattr(target,name,original)
+            target._unexpected_field=True
+            try:
+                for fast in (False,True):
+                    with self.assertRaises(UnsupportedCheckpoint):
+                        preflight(b,cache,fast_state_checks=fast)
+            finally:
+                del target._unexpected_field
+        self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+        for i in range(128):
+            b=fixture(877100100+i,i%5)
+            self.assertEqual(pack(b,raw_array=True,cache=cache,fast_state_checks=False,
+                fast_metadata=False,fast_serialization=False),pack(b,raw_array=True,cache=cache))
+
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
         b.players[0].active.poisoned=True
