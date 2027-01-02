@@ -124,6 +124,19 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(summary['verdict'],'PARITY_PILOT_ONLY_NOT_RELEASE')
         with self.assertRaises(ValueError):hybrid_summary(rows[:-1],specs,False)
 
+    def test_registered_schedule_keeps_previous_seeds_and_edges(self):
+        from tools.rollout_benchmark535 import registered_schedule
+        prior=registered_schedule(['a','c'],[])
+        old=[dict(left=a,right=b,seed=seed,first=first,digest='a'*64) for a,b,seed,first,_ in prior]
+        expanded=registered_schedule(['a','b','c'],old)
+        self.assertEqual(expanded[:len(old)],[(a,b,seed,first,'a'*64) for a,b,seed,first,_ in prior])
+        self.assertEqual(len({r[2] for r in expanded}),len(expanded))
+        self.assertEqual({(a,b) for a,b,*_ in expanded},{(a,b) for a in 'abc' for b in 'abc'})
+        self.assertTrue(all(r[4] is None for r in expanded[len(old):]))
+        with self.assertRaises(ValueError):registered_schedule(['a'],old)
+        with self.assertRaises(ValueError):registered_schedule(['a','c'],old[:-1])
+        with self.assertRaises(ValueError):registered_schedule(['a','c'],old+[old[0]])
+
     def test_hybrid_route_coverage_is_separate_from_full_native(self):
         from tools.rollout_benchmark535 import hybrid_coverage_routes,hybrid_registry_pairs
         from tools.projection525 import python_projection
@@ -257,7 +270,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],800)
+            self.assertEqual(d[0],815)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -284,6 +297,13 @@ class TestRollout535(unittest.TestCase):
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False,fast_serialization=False))
                 reference(b)
+            # New scoped profiles are exercised separately; old random fixtures remain frozen.
+            from tools.rollout535 import BENCH_SHIELD
+            for effect in BENCH_SHIELD:
+                b=self.tool_duel(effect,'leftovers');p=b.players[0]
+                p.hand.append(p.active.tool);p.active.tool=None
+                pilot_turn(b)
+                self.assertEqual(p.active.tool.effect,effect)
         from tools.rollout535 import FIXTURE_EFFECTS
         self.assertEqual(set(FIXTURE_EFFECTS)-attacks.keys(),set())
         self.assertEqual((set(HEAL_RULES)|{'poke_mart_guy','rising_star'})-trainers.keys(),set())
@@ -854,6 +874,88 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(b.strip_ambiguous_targets,1);self.assertEqual(b.strip_ambiguous_actions,int(not alternate))
             self.assertEqual(pack(b),pack(b,fast_validation=False))
             if native:self.assertEqual(native(build(alternate)),reference(build(alternate)))
+
+    def test_scoped_resource_operations(self):
+        from dataclasses import replace
+        from tools.rollout535 import RECOVER_RESOURCE,CHANCE_RESOURCE,KINDS,CountedRandom
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(RECOVER_RESOURCE and CHANCE_RESOURCE)
+        def build(effect,available,seed):
+            b=self.mobility_duel(trainer=effect);p=b.players[0]
+            original=p.hand[0];item=replace(original,kind='item')
+            p.hand[0]=item;p.starting_roster=tuple(item if c is original else c for c in p.starting_roster)
+            if effect in RECOVER_RESOURCE:
+                old=p.active.card;kind=KINDS[RECOVER_RESOURCE[effect]]
+                p.active.card=replace(old,element=kind)
+                p.starting_roster=tuple(p.active.card if c is old else c for c in p.starting_roster)
+                p.energy_discard[kind]=int(available)
+            elif not available:
+                for m in p.bench:
+                    old=m.card;m.card=replace(old,element='water')
+                    p.starting_roster=tuple(m.card if c is old else c for c in p.starting_roster)
+            b.rng=CountedRandom();b.rng.setstate(Random(seed).getstate())
+            return b
+        for effect in RECOVER_RESOURCE:
+            for available in (False,True):
+                b=build(effect,available,1);p=b.players[0];before=list(p.active.energy)
+                pilot_turn(b)
+                self.assertEqual(len(p.active.energy)-len(before),int(available))
+                self.assertEqual(p.energy_discard[KINDS[RECOVER_RESOURCE[effect]]],0)
+                self.assertEqual(sum(c.effect==effect for c in p.discarded_items),int(available))
+                if native:self.assertEqual(native(build(effect,available,1)),reference(build(effect,available,1)))
+        for effect in CHANCE_RESOURCE:
+            outcomes=set()
+            for seed in range(8):
+                for available in (False,True):
+                    b=build(effect,available,seed);p=b.players[0];target=p.bench[0];before=len(target.energy)
+                    pilot_turn(b)
+                    self.assertEqual(b.coin_count,int(available))
+                    self.assertEqual(sum(c.effect==effect for c in p.discarded_items),int(available))
+                    gain=len(target.energy)-before
+                    if available:outcomes.add(gain)
+                    else:self.assertEqual(gain,0)
+                    if native:self.assertEqual(native(build(effect,available,seed)),reference(build(effect,available,seed)))
+            self.assertEqual(outcomes,{0,1})
+
+    def test_scoped_hand_and_position_operations(self):
+        from dataclasses import replace
+        from tools.rollout535 import RESET_HAND,REMOVE_HAND,BENCH_SHIELD,RANDOM_BENCH_PROFILES
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(RESET_HAND and REMOVE_HAND and BENCH_SHIELD)
+        def reset(effect,points,size):
+            b=self.mobility_duel(trainer=effect);foe=b.players[1];foe.points=points
+            for _ in range(size):foe.hand.append(foe.deck.pop())
+            return b
+        for effect,cap in RESET_HAND.items():
+            for points,size in ((0,5),(1,5),(2,5),(0,1)):
+                b=reset(effect,points,size);foe=b.players[1]
+                pilot_turn(b)
+                self.assertEqual(len(foe.hand),min(size,cap-points))
+                if native:self.assertEqual(native(reset(effect,points,size)),reference(reset(effect,points,size)))
+        def remove(effect,eligible):
+            b=self.mobility_duel(attack=effect);foe=b.players[1]
+            for i in range(4):
+                old=foe.deck.pop();c=replace(old,kind='supporter',effect='research',attacks=(),hp=0,points=0) if i in (1,3) and eligible else old
+                foe.starting_roster=tuple(c if z is old else z for z in foe.starting_roster);foe.hand.append(c)
+            return b
+        for effect in REMOVE_HAND:
+            for eligible in (False,True):
+                b=remove(effect,eligible);foe=b.players[1];expected=list(foe.hand)
+                if eligible:expected.pop(1)
+                pilot_turn(b);self.assertEqual(foe.hand,expected)
+                if native:self.assertEqual(native(remove(effect,eligible)),reference(remove(effect,eligible)))
+        def shield(effect,bench):
+            b=self.tool_duel('leftovers',effect,damage=20,left_hp=150,right_hp=140,attack_effect=next(iter(RANDOM_BENCH_PROFILES)))
+            foe=b.players[1];c=next(x for x in foe.deck if x.kind=='pokemon' and x!=foe.active.card)
+            foe.deck.remove(c);m=InPlay(c,entered_at=-1);foe.bench.append(m)
+            if bench:m.tool=foe.active.tool;foe.active.tool=None
+            return b
+        for effect in BENCH_SHIELD:
+            for bench in (False,True):
+                b=shield(effect,bench);foe=b.players[1];m=foe.bench[0];pilot_turn(b)
+                self.assertEqual(foe.active.damage,20)
+                self.assertEqual(m.damage==0,bench)
+                if native:self.assertEqual(native(shield(effect,bench)),reference(shield(effect,bench)))
 
     def test_continuous_field_and_simultaneous_removal(self):
         from dataclasses import replace
