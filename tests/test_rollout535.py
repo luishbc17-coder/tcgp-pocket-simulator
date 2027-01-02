@@ -124,6 +124,37 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(summary['verdict'],'PARITY_PILOT_ONLY_NOT_RELEASE')
         with self.assertRaises(ValueError):hybrid_summary(rows[:-1],specs,False)
 
+    def test_hybrid_route_coverage_is_separate_from_full_native(self):
+        from tools.rollout_benchmark535 import hybrid_coverage_routes,hybrid_registry_pairs
+        from tools.projection525 import python_projection
+        entries=[dict(deck='a',route='native_candidate',native_paired_verified=True),
+                 dict(deck='b',route='python_reference_only',native_paired_verified=False),
+                 dict(deck='c',route='python_reference_only',native_paired_verified=False),
+                 dict(deck='d',route='blocked_compile',native_paired_verified=False)]
+        summary=dict(scheduled_decks=3,games=6,passed=6,failed=0,all_games_exact_decks=['a','b','c'],
+                     decks_observed_backend=['a','b'],decks_exact_and_observed_backend=['a','b'],native_backend=False)
+        result=hybrid_coverage_routes(entries,summary,['b','c'])
+        self.assertEqual(result['total']['requested'],3)
+        self.assertEqual(result['total']['exact'],3)
+        self.assertEqual(result['total']['observed_native'],0)
+        self.assertEqual(result['full_rollout_verified'],1)
+        # Mock explicit native evidence only for the pure partition function.
+        result=hybrid_coverage_routes(entries,dict(summary,native_backend=True),['b','c'])
+        self.assertEqual(result['total']['observed_native'],2)
+        self.assertEqual(result['pending_full_rollout']['observed_native'],1)
+        self.assertEqual(result['priority_candidates']['missing_native_decks'],['c'])
+        self.assertEqual(result['full_rollout_verified'],1)
+        with self.assertRaises(ValueError):hybrid_coverage_routes(entries,dict(summary,decks_exact_and_observed_backend=['a','b','c']),['b'])
+        with self.assertRaises(ValueError):hybrid_coverage_routes(entries,summary,['a'])
+        with self.assertRaises(ValueError):hybrid_registry_pairs({},backend=python_projection)
+        with self.assertRaises(ValueError):hybrid_registry_pairs({'a':None},projection_lib='fake',backend=python_projection)
+
+    def test_hybrid_summary_rejects_missing_successful_side(self):
+        from tools.rollout_benchmark535 import hybrid_summary
+        rows=[dict(left='a',right='a',seed=882700000+i,first=0,ok=True,compared_boundaries=1,sides=[]) for i in range(2)]
+        with self.assertRaisesRegex(ValueError,'Incomplete successful hybrid evidence'):
+            hybrid_summary(rows,['a'],True)
+
     def test_registry_smoke_keeps_all_rosters_and_seats(self):
         from tools.rollout_benchmark535 import python_registry_smoke
         from battle_engine import RuleAgent
