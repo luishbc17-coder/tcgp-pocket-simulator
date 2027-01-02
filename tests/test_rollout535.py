@@ -80,6 +80,47 @@ class TestRollout535(unittest.TestCase):
         self.assertFalse(capped['results'][-1]['search_complete'])
         with self.assertRaises(ValueError):coverage_budget_frontier(rows,budgets=(2,1))
 
+    def test_extended_resource_transport_keeps_legacy_abi(self):
+        from tools.rollout535 import resource_width,frame
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        for seed in range(16):
+            b=fixture(887830000+seed,seed%5,multi=bool(seed%2))
+            cat=preflight(b,prepared=True);offset=len(cat.prefix)+4
+            original=pack(b)
+            self.assertEqual(original[offset],8)
+            legacy=original[:offset]+original[offset+1:];legacy[0]=820
+            if native:
+                arr=(ctypes.c_int32*len(legacy))(*legacy)
+                old=native.lib.rollout_820;old.argtypes=native.fn.argtypes;old.restype=native.fn.restype
+                n=old(arr,len(arr),native.out,len(native.out))
+                self.assertGreater(n,0)
+                output=list(native.out[:n]);expected=native(b)[0]
+                self.assertEqual(output,[v for f in expected for v in (len(f),*f)])
+            p=b.players[seed%2]
+            p.active.energy.extend(['colorless','water','colorless'])
+            p.energy_discard['colorless']=seed
+            self.assertEqual(resource_width(b),9)
+            data=pack(b)
+            self.assertEqual(data[offset],9)
+            if native:
+                for bad in (7,10):
+                    broken=data[:];broken[offset]=bad
+                    arr=(ctypes.c_int32*len(broken))(*broken)
+                    self.assertEqual(native.fn(arr,len(arr),native.out,len(native.out)),-1)
+                arr=(ctypes.c_int32*len(data))(*data)
+                self.assertEqual(old(arr,len(arr),native.out,len(native.out)),-1)
+            self.assertEqual(data,list(pack(b,raw_array=True,fast_serialization=False)))
+            self.assertEqual(player_row(p,cat.ids,width=9)[20],seed)
+            self.assertEqual(player_row(p,cat.ids,width=9,fast=True),player_row(p,cat.ids,width=9))
+            initial=b.rng.getstate()
+            if native:actual=native(b);self.assertEqual(b.rng.getstate(),initial)
+            expected=reference(b)
+            if native:self.assertEqual(expected,actual)
+        b=fixture(887830100,0);b.players[0].active.energy.append('unknown')
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        b=fixture(887830101,0);b.players[0].energy_discard['colorless']=513
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+
     def test_boundary_preparation_exact_across_mutations(self):
         from tools.rollout535 import FIELD_HP_FLAGS
         cache=CatalogCache()
@@ -289,7 +330,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],820)
+            self.assertEqual(d[0],830)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
