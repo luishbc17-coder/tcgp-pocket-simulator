@@ -174,7 +174,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],790)
+            self.assertEqual(d[0],795)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -687,6 +687,58 @@ class TestRollout535(unittest.TestCase):
         cat=CatalogCache().prepare(b)
         self.assertNotEqual(cat.ids[printed],cat.ids[generated])
         self.assertEqual(pack(b),pack(b,fast_validation=False))
+
+    def test_compiled_board_transition_families(self):
+        from dataclasses import replace
+        from tools.rollout535 import ENTRY_PROFILES,GIFT_PROFILES,TRANSFER_PROFILES,STRIP_PROFILES,KINDS
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(ENTRY_PROFILES and GIFT_PROFILES and TRANSFER_PROFILES and STRIP_PROFILES)
+        def swap_card(p,m,**changes):
+            old=m.card;m.card=replace(old,**changes)
+            p.starting_roster=tuple(m.card if c is old else c for c in p.starting_roster)
+        def gift(effect):
+            return self.mobility_duel(attack=effect)
+        for effect,(slots,kind,required) in GIFT_PROFILES.items():
+            b=gift(effect);self.assertEqual(pack(b),list(pack(b,raw_array=True)));p=b.players[0];before=[list(m.energy) for m in p.bench];pilot_turn(b)
+            self.assertEqual([m.energy for m in p.bench],[v+[KINDS[kind]] for v in before])
+            self.assertEqual(b.players[1].active.damage,0)
+            if native:self.assertEqual(native(gift(effect)),reference(gift(effect)))
+        effect=next(iter(ENTRY_PROFILES))
+        def entry(promoted):
+            b=self.mobility_duel(attack=effect)
+            b.players[0].active.entered_active_at=0 if promoted else -1
+            return b
+        for promoted in (False,True):
+            b=entry(promoted);self.assertEqual(pack(b),list(pack(b,raw_array=True)));pilot_turn(b);self.assertEqual(b.players[1].active.damage,20 if promoted else 0)
+            if native:self.assertEqual(native(entry(promoted)),reference(entry(promoted)))
+        effect,(predicate,name,kind)=next(iter(TRANSFER_PROFILES.items()))
+        def transfer():
+            b=self.mobility_duel(trainer=effect);p=b.players[0]
+            tr=p.hand[0];p.hand[0]=replace(tr,kind='item')
+            p.starting_roster=tuple(p.hand[0] if c is tr else c for c in p.starting_roster)
+            swap_card(p,p.active,name=name)
+            for k,m in enumerate(p.bench):
+                swap_card(p,m,element=KINDS[kind]);m.energy=[KINDS[kind]]*(k+1)+['water']
+            return b
+        b=transfer();self.assertEqual(pack(b),list(pack(b,raw_array=True)));p=b.players[0];self.assertEqual(len(predicate(p)),2);pilot_turn(b)
+        self.assertEqual(p.active.energy,[KINDS[kind]]*2);self.assertEqual(p.bench[1].energy,['water'])
+        if native:self.assertEqual(native(transfer()),reference(transfer()))
+        effect=next(iter(STRIP_PROFILES))
+        def strip(lethal,bench=False,terminal=False):
+            b=self.mobility_duel(trainer=effect);p,foe=b.players
+            tr=p.hand[0];p.hand[0]=replace(tr,kind='item')
+            p.starting_roster=tuple(p.hand[0] if c is tr else c for c in p.starting_roster)
+            old=foe.deck.pop();tool=replace(old,kind='tool',effect='giant_cape',attacks=(),hp=0,points=0)
+            foe.starting_roster=tuple(tool if c is old else c for c in foe.starting_roster)
+            target=foe.bench[0] if bench else foe.active
+            target.tool=tool;target.damage=target.card.hp if lethal else 0
+            if terminal:p.points=2
+            return b
+        for lethal,bench,terminal in ((False,False,False),(True,False,False),(True,True,False),(True,False,True),(True,True,True)):
+            args=(lethal,bench,terminal);b=strip(*args);self.assertEqual(pack(b),list(pack(b,raw_array=True)));p,foe=b.players;old=foe.bench[0] if bench else foe.active;pilot_turn(b)
+            self.assertIsNone(old.tool);self.assertEqual(p.points,int(lethal)+2*int(terminal));self.assertEqual(len(foe.discarded_tools),1)
+            self.assertEqual(b.finished,terminal)
+            if native:self.assertEqual(native(strip(*args)),reference(strip(*args)))
 
     def test_inventory_validation_exact_on_invalid_states(self):
         from dataclasses import replace
