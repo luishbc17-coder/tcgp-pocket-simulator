@@ -13,7 +13,7 @@ class TestRollout535(unittest.TestCase):
         from battle_engine import RuleAgent
         specs={}
         for j in range(3):
-            b=fixture(871000000+j,0);p=b.players[0]
+            b=fixture(872000000+j,0);p=b.players[0]
             specs[str(j)]=(list(p.starting_roster),p.energy_types)
         rows,summary=python_registry_smoke(specs,agent_type=RuleAgent)
         self.assertEqual(summary['requested_decks'],3)
@@ -48,11 +48,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(871100000+i,i%5);d=pack(b)
+            b=fixture(872100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],690)
+            self.assertEqual(d[0],705)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -75,7 +75,7 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(871200000+i,i%5)
+                b=fixture(872200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False))
                 reference(b)
@@ -325,6 +325,47 @@ class TestRollout535(unittest.TestCase):
             p.deck.clear()
         return b
 
+    def allocation_duel(self,seed,layout):
+        from dataclasses import replace
+        from battle_engine import Battle
+        lead=Card('lead','Fixture Allocation','pokemon',hp=100,points=1,element='water',
+                  attacks=(Attack('fixture-allocate',(),0,'secret_guidance'),))
+        unit=Card('unit','Fixture Unit','pokemon',hp=100,points=1,element='psychic',
+                  attacks=(Attack('a',('psychic','psychic'),70,''),))
+        # Multiple different readiness profiles, including secondary type.
+        targets=[replace(unit,id='target-0',name='Fixture Target A',element='water',second_type='psychic'),
+                 replace(unit,id='target-1',name='Fixture Target B',attacks=(Attack('a',('psychic',),40,''),)),
+                 replace(unit,id='target-2',name='Fixture Target C',attacks=(Attack('a',('fire','psychic'),100,''),))]
+        if layout=='empty':targets=[]
+        elif layout=='none':targets=[replace(c,element='water',second_type='') for c in targets]
+        elif layout=='single':targets=targets[:1]
+        d0=[lead,*targets,*[replace(unit,id=f'left-{j}',name=f'Fixture Left {j}',element='water') for j in range(19-len(targets))]]
+        d1=[replace(unit,id=f'right-{j}',name=f'Fixture Right {j}',element='water') for j in range(20)]
+        b=CountedBattle(d0,d1,('water',),('water',),seed=seed,force_first=0)
+        for p,d in zip(b.players,(d0,d1)):
+            p.deck=list(d);p.active=InPlay(p.deck.pop(0),entered_at=-1);p.hand=[];p.bench=[]
+        p=b.players[0]
+        for t in targets:
+            p.deck.remove(t);p.bench.append(InPlay(t,energy=['fire'] if t.id=='target-2' else [],entered_at=-1))
+        return b
+    def test_ranked_allocation_matches_reference_and_rng(self):
+        from battle_engine import Battle
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        observed=set()
+        for layout in ('empty','none','single','mixed'):
+            for seed in range(16):
+                b=self.allocation_duel(seed,layout);p=b.players[0]
+                # First-turn real reference priority and coin draws from identical state.
+                targets=Battle.secret_guidance_priority(p.bench);before=[len(m.energy) for m in p.bench]
+                expected_rng=Random();expected_rng.setstate(b.rng.getstate())
+                heads=sum(expected_rng.randrange(2)==0 for _ in range(3));observed.add(heads)
+                expected=Counter(id(m) for m in targets[:heads]);pilot_turn(b)
+                self.assertEqual(b.coin_count,3)
+                self.assertEqual(b.rng.getstate(),expected_rng.getstate())
+                self.assertEqual([len(m.energy)-n for m,n in zip(p.bench,before)],[expected[id(m)] for m in p.bench],(layout,seed))
+                if native:self.assertEqual(native(self.allocation_duel(seed,layout)),reference(self.allocation_duel(seed,layout)),(layout,seed))
+        self.assertEqual(observed,{0,1,2,3})
+
     def test_search_families_and_information_only_items(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
         cases=[(effect,'') for effect in SEARCH_ATTACKS]+[('',effect) for effect in (*SEARCH_TRAINERS,'hand_scope','pokedex','rotom_dex','mythical_slab','fishing_net')]
@@ -426,7 +467,7 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=871000000+i;prefix=i%5
+            seed=872000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b)
             try:n=native(b)
             except ValueError as err:self.fail(f'seed={seed} prefix={prefix} native rejection: {err}')
