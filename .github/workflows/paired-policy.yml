@@ -42,17 +42,19 @@ jobs:
           PROJECTION525_LIB=/tmp/libprojection525.so python -m unittest discover -s tests -p test_projection525.py -v
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
-      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so /tmp/libprojection525.so
+        run: |
+          gh run download 52905169813 -n inputs459 -D checkpoint-inputs
+          gh run download 53274835066 -n coverage810 -D baseline810
+      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so /tmp/libprojection525.so baseline810/registered810.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: coverage810
+          name: coverage815
           path: |
-            coverage810.json
-            registered810.json
-            registry810.json
-            hybrid810.json
+            coverage815.json
+            registered815.json
+            registry815.json
+            hybrid815.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -77,8 +79,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout810-${{ matrix.worker }}
-          path: rollout810-*.json
+          name: rollout815-${{ matrix.worker }}
+          path: rollout815-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -90,23 +92,23 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout810-*
+          pattern: rollout815-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage810
+          name: coverage815
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics810
+          name: metrics815
           path: |
-            metrics810.json
-            coverage810.json
-            registered810.json
-            registry810.json
-            hybrid810.json
-            rollout810-*.json
+            metrics815.json
+            coverage815.json
+            registered815.json
+            registry815.json
+            hybrid815.json
+            rollout815-*.json
           if-no-files-found: error
 
 
