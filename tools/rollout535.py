@@ -36,7 +36,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=795
+VERSION=800
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -382,6 +382,58 @@ for effect in STRIP_PROFILES:TRAINERS[('item',effect)]=78
 def transfer_mask(card):
     return sum(1<<i for i,(_,name,_) in enumerate(TRANSFER_PROFILES.values()) if card.kind=='pokemon' and card.name==name)
 
+# Source-derived bounded field modifiers and random-target damage profiles.
+def compile_field_random_operations():
+    fields={};random_board={};random_bench={}
+    setter=_source_tree(Battle._set_stadium)
+    getter=_source_tree(InPlay.hp_without_tool.fget).body[0].body
+    if len(getter)==1 and isinstance(getter[0],ast.Return):
+        expr=getter[0].value
+        if isinstance(expr,ast.BinOp) and isinstance(expr.op,ast.Add) and ast.unparse(expr.left)=='self.card.hp' and isinstance(expr.right,ast.IfExp):
+            rule=expr.right;test=rule.test
+            if (isinstance(test,ast.BoolOp) and isinstance(test.op,ast.And) and len(test.values)==2
+                and isinstance(test.values[0],ast.Attribute) and ast.unparse(test.values[0].value)=='self'
+                and isinstance(test.values[1],ast.Compare) and ast.unparse(test.values[1].left)=='self.card.stage'
+                and len(test.values[1].ops)==1 and isinstance(test.values[1].ops[0],ast.Eq)
+                and isinstance(test.values[1].comparators[0],ast.Constant) and isinstance(rule.body,ast.Constant)
+                and type(rule.body.value) is int and 1<=rule.body.value<=50 and ast.unparse(rule.orelse)=='0'):
+                flag=test.values[0].attr;stage=test.values[1].comparators[0].value
+                for node in ast.walk(setter):
+                    if not isinstance(node,ast.Assign) or len(node.targets)!=1 or not isinstance(node.value,ast.Call) or ast.unparse(node.value.func)!='bool' or len(node.value.args)!=1:continue
+                    cond=node.value.args[0]
+                    if not isinstance(cond,ast.BoolOp) or len(cond.values)!=2 or ast.unparse(cond.values[0])!='stadium':continue
+                    effect=_effect_branch(ast.If(test=cond.values[1],body=[],orelse=[]),'stadium')
+                    if effect and any(isinstance(x,ast.Assign) and ast.unparse(x.targets[0])==f'mon.{flag}' and ast.unparse(x.value)==ast.unparse(node.targets[0]) for x in ast.walk(setter)):
+                        fields[effect]=(flag,stage,rule.body.value)
+    from battle_engine import METEOR_PROFILES
+    source={ast.unparse(n) for n in ast.walk(_source_tree(Battle._resolve_meteor)) if isinstance(n,ast.Assign)}
+    if {'board = them.all_in_play()','rolls, unit = METEOR_PROFILES[attack.effect]',
+        'counts = Counter((self.rng.choice(range(len(board))) for _ in range(rolls)))','amount = times * unit',
+        'amount = self._attack_damage_to(1 - i, mon, amount, me.active.card, apply_weakness=index == 0)'}<=source:
+        random_board={e:(n,v) for e,(n,v) in METEOR_PROFILES.items() if type(n) is int and type(v) is int and 1<=n<=8 and 1<=v<=250}
+    for node in ast.walk(_source_tree(Battle.attack)):
+        if not isinstance(node,ast.If) or not isinstance(node.test,ast.BoolOp) or not isinstance(node.test.op,ast.And) or len(node.test.values)!=2 or ast.unparse(node.test.values[1])!='them.bench' or len(node.body)!=4:continue
+        effect=_effect_branch(ast.If(test=node.test.values[0],body=[],orelse=[]),'selected')
+        target,amount,commit,log=node.body
+        if not effect or ast.unparse(target)!='victim = self.rng.choice(them.bench)' or ast.unparse(commit)!='victim.damage += amount':continue
+        if not isinstance(amount,ast.Assign) or ast.unparse(amount.targets[0])!='amount' or not isinstance(amount.value,ast.Call) or ast.unparse(amount.value.func)!='self._attack_damage_to':continue
+        call=amount.value
+        if len(call.args)!=4 or call.keywords or [ast.unparse(a) for a in (call.args[0],call.args[1],call.args[3])]!=['1 - i','victim','me.active.card']:continue
+        n=call.args[2]
+        if isinstance(n,ast.Constant) and type(n.value) is int and 1<=n.value<=250:random_bench[effect]=n.value
+    if len(fields)>1:raise ValueError('Field modifier capacity')
+    return fields,random_board,random_bench
+
+FIELD_HP_PROFILES,RANDOM_BOARD_PROFILES,RANDOM_BENCH_PROFILES=compile_field_random_operations()
+for effect in FIELD_HP_PROFILES:
+    TRAINERS[('stadium',effect)]=79
+    STADIUM_RULES[effect]=(0,0,0,0,0,0,0)
+EFFECTS=(*EFFECTS,*RANDOM_BOARD_PROFILES,*RANDOM_BENCH_PROFILES)
+FIELD_HP_FLAGS=frozenset(flag for flag,_,_ in FIELD_HP_PROFILES.values())
+
+def field_hp(card):
+    return FIELD_HP_PROFILES.get(card.effect,(None,-1,0))[1:]
+
 class UnsupportedCheckpoint(ValueError):pass
 
 class CountedRandom(Random):
@@ -429,7 +481,7 @@ def validate_card(c):
 _PLAYER_FIELDS={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
  'supporter_used','retreat_discount','stadium_used','draw_stadiums_used','discarded_items','discarded_tools',
  'energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
-_MON_FIELDS={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions','tool','ability_used_turn','status','sleep_coins'}
+_MON_FIELDS={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions','tool','ability_used_turn','status','sleep_coins'}|FIELD_HP_FLAGS
 _PLAYER_DEFAULT=vars(Player([],('water',)))
 _MON_DEFAULT=vars(InPlay(None))
 _PLAYER_OTHER=tuple((k,v) for k,v in _PLAYER_DEFAULT.items() if k not in _PLAYER_FIELDS)
@@ -580,6 +632,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
             state=vars(m)
             require(type(m) is InPlay and state.keys()==_MON_DEFAULT.keys() and
                 (all(map(eq,_MON_GET(state),_MON_VALUES)) if fast_state_checks else all(state[k]==v for k,v in _MON_OTHER)),'Unsupported in-play effect')
+            require(all(type(getattr(m,flag)) is bool and getattr(m,flag)==bool(b.stadium and FIELD_HP_PROFILES.get(b.stadium.effect,(None,))[0]==flag) for flag in FIELD_HP_FLAGS),'Unsupported continuous modifier state')
             require(type(m.status) is str and m.status in ('','asleep') and type(m.sleep_coins) is int
                     and m.sleep_coins in (1,2) and (m.status=='asleep' or m.sleep_coins==1)
                     and (m is p.active or not m.status)
@@ -628,11 +681,11 @@ def encode_catalog(cards):
     positions={c:i for i,c in enumerate(cards)}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2]])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2],*field_hp(c)])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
-            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a),ENTRY_PROFILES.get(a.effect,0),*GIFT_PROFILES.get(a.effect,(0,-1,0))])
+            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a),ENTRY_PROFILES.get(a.effect,0),*GIFT_PROFILES.get(a.effect,(0,-1,0)),*RANDOM_BOARD_PROFILES.get(a.effect,(0,0)),RANDOM_BENCH_PROFILES.get(a.effect,0)])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
@@ -735,7 +788,9 @@ def safe_strip_target(b,p,foe):
 def pilot_turn(b):
     b.begin_turn();p=b.players[b.current];foe=b.players[1-b.current]
     stadium=next((c for c in p.hand if c.kind=='stadium' and (b.stadium is None or c.name.casefold()!=b.stadium.name.casefold())),None)
-    if stadium is not None:b.play_stadium(stadium)
+    if stadium is not None:
+        b.play_stadium(stadium)
+        if b.finished:b.end_turn();return
     if b.stadium is not None:
         flips,cap,*_=STADIUM_RULES[b.stadium.effect]
         if flips and p.deck and len(p.hand)<cap:b.use_stadium()
@@ -827,7 +882,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_795
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_800
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
