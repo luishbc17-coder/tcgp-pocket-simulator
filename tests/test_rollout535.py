@@ -531,20 +531,40 @@ class TestRollout535(unittest.TestCase):
     def test_inventory_validation_exact_on_invalid_states(self):
         from dataclasses import replace
         cache=CatalogCache()
-        for corruption in ('foreign','duplicate','missing','negative','status','stadium'):
+        for corruption in ('foreign','duplicate','missing','cancelled_counts','negative','status','stadium'):
             b=self.mobility_duel();p=b.players[0]
             preflight(b,cache)
             if corruption=='foreign':p.deck.append(replace(p.deck[0],id='foreign',name='Foreign'))
             elif corruption=='duplicate':p.hand.append(p.deck[0])
             elif corruption=='missing':p.deck.pop()
+            elif corruption=='cancelled_counts':
+                old=next(c for c in p.deck if c!=p.active.card);p.deck.remove(old);p.hand.append(p.active.card)
             elif corruption=='negative':p.energy_discard['water']=-1
             elif corruption=='status':p.active.poisoned=True
             elif corruption=='stadium':b.stadium=Card('foreign-stadium','Fixture Foreign Stadium','stadium',effect='arcade')
             outcomes=[]
-            for fast in (False,True):
-                with self.assertRaises(UnsupportedCheckpoint) as error:preflight(b,cache,fast_validation=fast)
+            for fast,meta in ((False,False),(True,False),(True,True)):
+                with self.assertRaises(UnsupportedCheckpoint) as error:preflight(b,cache,fast_validation=fast,fast_metadata=meta)
                 outcomes.append(str(error.exception))
-            self.assertEqual(outcomes[0],outcomes[1],corruption)
+            self.assertEqual(outcomes,[outcomes[0]]*3,corruption)
+
+    def test_metadata_fast_path_matches_dense_and_counter_on_fresh_checkpoints(self):
+        for i in range(128):
+            b=fixture(875100000+i,i%5);cache=CatalogCache()
+            expected=pack(b,raw_array=True,cache=cache,fast_validation=False)
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache,fast_metadata=False))
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+            entry=cache.entry
+            p=b.players[0];roster=p.starting_roster
+            p.starting_roster=tuple(list(roster))
+            self.assertIsNot(p.starting_roster,roster)
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+            self.assertIs(cache.entry,entry)
+            p.starting_roster=list(roster)
+            with self.assertRaises(UnsupportedCheckpoint):
+                pack(b,raw_array=True,cache=cache)
+            p.starting_roster=roster
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
 
     def test_reject_unsupported_effect_state(self):
         b=fixture(835000001)
