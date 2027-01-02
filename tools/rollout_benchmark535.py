@@ -109,23 +109,24 @@ def registered_pairs(eligible,lib):
             for k in range(32):
                 seed=886400000+len(rows)
                 cards0,z0=eligible[left];cards1,z1=eligible[right]
-                results={};pair_latency={};pair_opening={}
+                results={};pair_latency={};pair_opening={};strip_ambiguity={}
                 for mode in ('python','rust') if k%2==0 else ('rust','python'):
                     start=perf_counter();b=CountedBattle(list(cards0),list(cards1),z0,z1,seed=seed,force_first=k%2)
                     opening=perf_counter()-start;opening_wall[mode]+=opening;pair_opening[mode]=opening
                     t=perf_counter();result=reference(b,cache=python_cache) if mode=='python' else native(b);elapsed=perf_counter()-t
                     wall[mode]+=elapsed;latency[mode].append(elapsed);total_latency[mode].append(opening+elapsed);pair_latency[mode]=elapsed;results[mode]=result
+                    if mode=='python':strip_ambiguity=dict(targets=b.strip_ambiguous_targets,actions=b.strip_ambiguous_actions)
                 if results['python']!=results['rust']:
                     for i,(a,b) in enumerate(zip(results['python'][0],results['rust'][0])):
                         if a!=b:raise ValueError(f'Registered trajectory mismatch {left} {right} {seed} frame {i}: Python={a} Rust={b}')
                     raise ValueError(f'Registered trajectory/RNG mismatch {left} {right} {seed}')
-                trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:8],digest=digest(results['python']),wall_seconds=pair_latency,opening_seconds=pair_opening))
+                trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:8],digest=digest(results['python']),wall_seconds=pair_latency,opening_seconds=pair_opening,strip_ambiguity=strip_ambiguity))
     Path('registered795.json').write_text(json.dumps(rows,allow_nan=False))
     def distribution(series):
         ordered=sorted(series)
         return dict(p50=ordered[math.ceil(len(ordered)*.5)-1],p95=ordered[math.ceil(len(ordered)*.95)-1],max=ordered[-1])
     return dict(latency_seconds={m:distribution(v) for m,v in latency.items()},
-        latency_including_opening_seconds={m:distribution(v) for m,v in total_latency.items()},rosters_tested=names,paired_continuations=len(rows),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,opening_wall_seconds=opening_wall,mean_seconds_per_continuation={m:wall[m]/len(rows) for m in wall},mean_seconds_including_python_opening={m:(wall[m]+opening_wall[m])/len(rows) for m in wall},speedup=wall['python']/wall['rust'],scope='Registered lists, Python opening, constrained common pilot; self + adjacent opponents in both seats, 32 pairs per ordered matchup; not standard IA.')
+        latency_including_opening_seconds={m:distribution(v) for m,v in total_latency.items()},rosters_tested=names,paired_continuations=len(rows),strip_ambiguity=dict(targets=sum(r['strip_ambiguity']['targets'] for r in rows),actions=sum(r['strip_ambiguity']['actions'] for r in rows),affected_pairs=sum(r['strip_ambiguity']['targets']>0 for r in rows),scope='Experimental pilot excludes value-equal cross-owner targets; reference action semantics not claimed for such targets.'),frames=sum(r['frames'] for r in rows),rng_words=sum(r['terminal'][6] for r in rows),wall_seconds=wall,opening_wall_seconds=opening_wall,mean_seconds_per_continuation={m:wall[m]/len(rows) for m in wall},mean_seconds_including_python_opening={m:(wall[m]+opening_wall[m])/len(rows) for m in wall},speedup=wall['python']/wall['rust'],scope='Registered lists, Python opening, constrained common pilot; self + adjacent opponents in both seats, 32 pairs per ordered matchup; not standard IA.')
 
 def python_registry_smoke(specs,agent_type=None,battle_type=None,line_map=None):
     """All compiled rosters, existing Python policy, no claim of native parity."""
