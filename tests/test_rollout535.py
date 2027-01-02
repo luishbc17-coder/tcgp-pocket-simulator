@@ -8,6 +8,29 @@ from battle_engine import Attack,Card,InPlay
 from tools.rollout535 import fixture,reference,pack,preflight,NativeRollout,UnsupportedCheckpoint,digest,tape_for,rng_after,MAX_WORDS,CountedBattle,EFFECTS,HEAL_RULES,TOOL_RULES,CatalogCache,ABILITY_RULES,required_zone,validate_zone,player_row,best_attack,pilot_turn,SEARCH_ATTACKS,SEARCH_TRAINERS,MOBILITY_ATTACKS
 
 class TestRollout535(unittest.TestCase):
+    def test_coverage_priority_counts_complete_sets_without_double_counting(self):
+        from tools.rollout_benchmark535 import coverage_priority
+        def row(name,reasons,verified=False,route='python_reference_only'):
+            return dict(deck=name,blockers=reasons,native_paired_verified=verified,route=route)
+        a,b,c='attack:a','trainer:item:b','ability:c'
+        rows=[row('verified',[],True,'native_candidate'),
+              row('pair1',[a,b]),row('pair2',[a,b]),row('pair3',[a,b]),
+              row('overlap',[a,c]),row('single',[c]),
+              row('unknown',[a,'Unsupported card']),row('compile',[],False,'blocked_compile')]
+        result=coverage_priority(rows,budget=3,limit=3)
+        self.assertEqual(result,coverage_priority(list(reversed(rows)),budget=3,limit=3))
+        self.assertEqual(result['verified'],1)
+        self.assertEqual(result['blocked'],7)
+        self.assertEqual(result['classified_blocked'],5)
+        self.assertEqual(result['unclassified_blocked'],['compile','unknown'])
+        self.assertEqual(result['steps'][0]['new_blockers'],[a,b])
+        self.assertEqual(result['steps'][0]['incremental_candidates'],['pair1','pair2','pair3'])
+        self.assertEqual(result['steps'][1]['incremental_candidates'],['overlap','single'])
+        self.assertEqual(result['conditional_total'],6)
+        self.assertEqual(coverage_priority(rows,budget=1)['conditional_additional'],1)
+        self.assertEqual(coverage_priority(rows,budget=0)['conditional_additional'],0)
+        with self.assertRaises(ValueError):coverage_priority(rows+[rows[0]])
+
     def test_registry_smoke_keeps_all_rosters_and_seats(self):
         from tools.rollout_benchmark535 import python_registry_smoke
         from battle_engine import RuleAgent
