@@ -13,7 +13,7 @@ class TestRollout535(unittest.TestCase):
         from battle_engine import RuleAgent
         specs={}
         for j in range(3):
-            b=fixture(867000000+j,0);p=b.players[0]
+            b=fixture(871000000+j,0);p=b.players[0]
             specs[str(j)]=(list(p.starting_roster),p.energy_types)
         rows,summary=python_registry_smoke(specs,agent_type=RuleAgent)
         self.assertEqual(summary['requested_decks'],3)
@@ -48,11 +48,11 @@ class TestRollout535(unittest.TestCase):
         turns=coins=draws=0
         events={e:0 for e in (" evolves "," plays Fixture 0-research"," plays Fixture 1-potion"," heals "," draws ","-pokeball","-serenas_choice","-copycat","-x_speed","-red_card","Super Potion","-sabrina","-cyrus","-repel","Max Repel","-leaf","Rabbit Jumping:","Psychic Blaster:","Slam:","Double Headbutt:","Triple Slap:","-abandoned_station:", "-arcade:", "Hiking Trail:", "Soothing Shore:")}
         for i in range(600):
-            b=fixture(867100000+i,i%5);d=pack(b)
+            b=fixture(871100000+i,i%5);d=pack(b)
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],675)
+            self.assertEqual(d[0],690)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -75,7 +75,7 @@ class TestRollout535(unittest.TestCase):
             result=use(b,m,*args,**kwargs);abilities[m.ability]+=1;return result
         with patch.object(CountedBattle,'attack',observe_attack),patch.object(CountedBattle,'play_trainer',observe_trainer),patch.object(CountedBattle,'equip_tool',observe_tool),patch.object(CountedBattle,'use_ability',observe_ability):
             for i in range(4096):
-                b=fixture(867200000+i,i%5)
+                b=fixture(871200000+i,i%5)
                 self.assertEqual(list(pack(b,raw_array=True)),pack(b))
                 self.assertEqual(pack(b,raw_array=True),pack(b,raw_array=True,fast_bridge=False,fast_validation=False))
                 reference(b)
@@ -84,9 +84,9 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(set(TOOL_RULES)-tools.keys(),set())
         self.assertEqual((set(ABILITY_RULES)|{'energy_plunder','wash_out'})-abilities.keys(),set())
         self.assertEqual(trainers['full_heal'],0) # status-free contract only
-    def tool_duel(self,left_effect,right_effect,left_ability='',right_ability='',damage=100,left_hp=70,right_hp=100,attacker_name='Fixture Lead',attack_effect=''):
-        left=Card('lead','Fixture Lead' if not attacker_name else attacker_name,'pokemon',hp=left_hp,points=1,element='water',attacks=(Attack('fixture-hit',(),damage,attack_effect),),ability=left_ability)
-        right=Card('foe','Fixture Foe','pokemon',hp=right_hp,points=1,element='metal',retreat=3,attacks=(Attack('fixture-hit',(),20,''),),ability=right_ability)
+    def tool_duel(self,left_effect,right_effect,left_ability='',right_ability='',damage=100,left_hp=70,right_hp=100,attacker_name='Fixture Lead',attack_effect='',left_second='',right_second='',weakness=''):
+        left=Card('lead','Fixture Lead' if not attacker_name else attacker_name,'pokemon',hp=left_hp,points=1,element='water',second_type=left_second,attacks=(Attack('fixture-hit',(),damage,attack_effect),),ability=left_ability)
+        right=Card('foe','Fixture Foe','pokemon',hp=right_hp,points=1,element='metal',second_type=right_second,weakness=weakness,retreat=3,attacks=(Attack('fixture-hit',(),20,''),),ability=right_ability)
         decks=[]
         for i,(lead,effect) in enumerate(((left,left_effect),(right,right_effect))):
             tool=Card(f'tool-{i}',f'Fixture Tool {i}','tool',effect=effect)
@@ -98,6 +98,30 @@ class TestRollout535(unittest.TestCase):
             lead,_,tool,*_=decks[i];p.active=InPlay(lead,tool=tool,entered_at=-1,entered_active_at=-1)
             p.bench=[];p.hand=[];p.deck=list(decks[i]);p.deck.remove(lead);p.deck.remove(tool)
         return b
+    def test_metadata_contract_and_secondary_type_parity(self):
+        from dataclasses import replace
+        from tools.rollout535 import validate_card
+        base=Card('x','Fixture Type','pokemon',hp=100,points=1,element='water',attacks=(Attack('a',(),10,''),))
+        for tags in (('ancient',),('future',),('ultra_beasts',)):
+            validate_card(replace(base,tags=tags))
+        validate_card(replace(base,second_type='grass',tags=('dual_type',)))
+        validate_card(replace(base,element='dragon'))
+        for invalid in (replace(base,tags=('rental',)),replace(base,tags=('unknown',)),
+            replace(base,tags=('dual_type',)),replace(base,second_type='water'),replace(base,second_type='unknown'),
+            replace(base,tags=('ancient',),ability='unsupported'),replace(base,tags=('ancient',),attacks=(Attack('a',(),10,'unsupported'),))):
+            with self.assertRaises(UnsupportedCheckpoint):validate_card(invalid)
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        cases=[dict(left_effect='leftovers',right_effect='giant_cape',damage=100,left_second='grass',weakness='grass'),
+               dict(left_effect='leftovers',right_effect='leaf_cape',damage=100,right_second='grass'),
+               dict(left_effect='inflatable_boat',right_effect='steel_apron',damage=50,left_second='psychic',right_second='darkness')]
+        for c in cases:
+            expected=reference(self.tool_duel(**c))
+            if native:self.assertEqual(native(self.tool_duel(**c)),expected,c)
+        b=self.tool_duel(**cases[0]);pilot_turn(b)
+        self.assertTrue(b.finished)
+        self.assertEqual(b.winner,0)
+        b=self.tool_duel(**cases[1]);self.assertEqual(b.players[1].active.max_hp,130)
+        pilot_turn(b);self.assertEqual(b.players[1].active.damage,100)
     def aura_duel(self,aura,zone,damage,bench,points,tool,ignition=False):
         from dataclasses import replace
         lead=Card('aura','Fixture Aura','pokemon',hp=100,points=1,element='fire' if aura=='flame_aura' else 'darkness',
@@ -399,7 +423,7 @@ class TestRollout535(unittest.TestCase):
     def test_native_complete_trajectories(self):
         native=NativeRollout(os.environ['ROLLOUT535_LIB'])
         for i in range(1024):
-            seed=867000000+i;prefix=i%5
+            seed=871000000+i;prefix=i%5
             b=fixture(seed,prefix);before=pack(b);n=native(b)
             self.assertEqual(n,native(b,use_cache=False,reuse_rng=False,fast_bridge=False,fast_validation=False))
             self.assertEqual(pack(b),before,'native modified checkpoint')
