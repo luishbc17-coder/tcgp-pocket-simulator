@@ -36,7 +36,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=785
+VERSION=790
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -237,6 +237,67 @@ def group_deltas(effect,attacker,cards):
     if not all(type(x) is int and 0<=x<=500 for x in values):raise ValueError('Invalid reference delta')
     return values
 
+# Generated entries and hand-count metrics are compiled from the supplied
+# reference, not inferred from names or from the registered deck list.
+def compile_virtual_operations():
+    generated={};metrics={}
+    for node in ast.walk(_source_tree(Battle.use_ability)):
+        if not isinstance(node,ast.If) or len(node.body)!=4:continue
+        test=node.test
+        if not (isinstance(test,ast.Compare) and ast.unparse(test.left)=='effect'
+                and len(test.ops)==1 and isinstance(test.ops[0],ast.Eq)
+                and isinstance(test.comparators[0],ast.Constant) and type(test.comparators[0].value) is str):continue
+        guard,append,stamp,log=node.body
+        if not (isinstance(guard,ast.If) and ast.unparse(guard.test)=='target is not None or len(own.hand) >= 10'
+                and len(guard.body)==1 and isinstance(guard.body[0],ast.Raise) and not guard.orelse):continue
+        if not (isinstance(append,ast.Expr) and isinstance(append.value,ast.Call) and ast.unparse(append.value.func)=='own.hand.append'
+                and len(append.value.args)==1 and not append.value.keywords):continue
+        card=append.value.args[0]
+        if not isinstance(card,ast.Call) or ast.unparse(card.func)!='Card':continue
+        if ast.unparse(stamp)!='pokemon.ability_used_turn = self.turn':continue
+        if not isinstance(log,ast.Expr) or not isinstance(log.value,ast.Call) or ast.unparse(log.value.func)!='self.log.append':continue
+        try:entry=Card(*(ast.literal_eval(arg) for arg in card.args),**{k.arg:ast.literal_eval(k.value) for k in card.keywords})
+        except (TypeError,ValueError,KeyError):continue
+        if entry.kind!='item' or entry.tags!=('rental',) or ('item',entry.effect) not in TRAINERS:continue
+        generated[test.comparators[0].value]=entry
+    for node in ast.walk(_source_tree(Battle.attack)):
+        effect=_effect_branch(node,'selected')
+        if not effect or len(node.body)!=3:continue
+        count,damage,log=node.body
+        if not (isinstance(count,ast.Assign) and len(count.targets)==1 and ast.unparse(count.targets[0])=='count'
+                and isinstance(count.value,ast.Call) and ast.unparse(count.value.func)=='sum'
+                and len(count.value.args)==1 and not count.value.keywords and isinstance(count.value.args[0],ast.GeneratorExp)):continue
+        gen=count.value.args[0]
+        if len(gen.generators)!=1 or ast.unparse(gen.generators[0].target)!='card' or ast.unparse(gen.generators[0].iter)!='me.hand' or gen.generators[0].ifs:continue
+        terms=gen.elt.values if isinstance(gen.elt,ast.BoolOp) and isinstance(gen.elt.op,ast.And) else [gen.elt]
+        checks=[]
+        for term in terms:
+            if not (isinstance(term,ast.Compare) and isinstance(term.left,ast.Attribute) and ast.unparse(term.left.value)=='card'
+                    and term.left.attr in ('effect','name','kind') and len(term.ops)==1 and isinstance(term.ops[0],ast.Eq)
+                    and isinstance(term.comparators[0],ast.Constant) and type(term.comparators[0].value) is str):break
+            checks.append((term.left.attr,term.comparators[0].value))
+        if len(checks)!=len(terms):continue
+        if not (isinstance(damage,ast.Assign) and len(damage.targets)==1 and ast.unparse(damage.targets[0])=='damage'
+                and isinstance(damage.value,ast.BinOp) and isinstance(damage.value.op,ast.Mult)
+                and isinstance(damage.value.left,ast.Constant) and type(damage.value.left.value) is int and 1<=damage.value.left.value<=90
+                and ast.unparse(damage.value.right)=='count'):continue
+        if not isinstance(log,ast.Expr) or not isinstance(log.value,ast.Call) or ast.unparse(log.value.func)!='self.log.append':continue
+        metrics[effect]=(tuple(checks),damage.value.left.value)
+    if len(generated)>8 or len(metrics)>8:raise ValueError('Virtual operation capacity')
+    return generated,metrics
+
+FIXTURE_PASSIVES=tuple(PASSIVE)
+VIRTUAL_PROFILES,HAND_PROFILES=compile_virtual_operations()
+for i,effect in enumerate(VIRTUAL_PROFILES):PASSIVE[effect]=23+i
+EFFECTS=(*EFFECTS,*HAND_PROFILES)
+VIRTUAL_CARDS=frozenset(VIRTUAL_PROFILES.values())
+
+def hand_mask(card):
+    return sum(1<<i for i,(checks,_) in enumerate(HAND_PROFILES.values()) if all(getattr(card,k)==v for k,v in checks))
+
+def hand_metric(attack):
+    return next(((1<<i,n) for i,(effect,(_,n)) in enumerate(HAND_PROFILES.items()) if effect==attack.effect),(0,0))
+
 class UnsupportedCheckpoint(ValueError):pass
 
 class CountedRandom(Random):
@@ -330,7 +391,10 @@ class PreparedCatalog:
             require(len(roster)==20,'Unsupported roster length')
             for c in roster:
                 if id(c) not in seen:validate_card(c);seen.add(id(c))
-        self.cards=tuple(dict.fromkeys(c for roster in self.rosters for c in roster))
+        virtual=tuple(tuple(dict.fromkeys(VIRTUAL_PROFILES[c.ability] for c in roster if c.ability in VIRTUAL_PROFILES)) for roster in self.rosters)
+        self.virtual_by_roster=tuple(frozenset(v) for v in virtual)
+        self.virtual=frozenset(c for entries in virtual for c in entries)
+        self.cards=tuple(dict.fromkeys(c for entries in (*self.rosters,*virtual) for c in entries))
         require(1<=len(self.cards)<=80,'Catalog size')
         self.ids=CardIds(self.cards,self.rosters)
         self.counts=tuple(Counter(self.ids[c] for c in roster) for roster in self.rosters)
@@ -387,6 +451,13 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
                 if m.tool is not None:physical.append(m.tool)
         else:
             for m in mons:physical.extend((*m.pre_evolutions,m.card));physical.extend([m.tool] if m.tool is not None else [])
+        if cat.virtual:
+            # Generated entries have no initial physical copy. Bound their
+            # current count by executed turns and admit only declared producers.
+            generated=[c for c in physical if c in cat.virtual]
+            require(all(c in cat.virtual_by_roster[i] for c in generated) and len(generated)<=4*p.turns_taken,'Invalid generated inventory')
+            require(not any(c in cat.virtual for c in (*p.discarded_pokemon,*p.discarded_tools)),'Invalid generated location')
+            physical=[c for c in physical if c not in cat.virtual]
         if fast_validation:
             # Dense immutable template, copied per call. Never cache current inventory.
             remaining=list(cat.dense_counts[i])
@@ -468,13 +539,14 @@ def tape_for(b):
 def encode_catalog(cards):
     out=[VERSION,len(cards)]
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
+    positions={c:i for i,c in enumerate(cards)}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:]])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c)])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
-            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta])
+            delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a)])
     return out
 
 def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
@@ -546,6 +618,8 @@ def activate_family(b,p):
             for donor in p.bench:
                 if donor.card.element=='water':
                     for _ in range(donor.energy.count('water')):b.use_ability(m,donor)
+        elif effect in VIRTUAL_PROFILES:
+            if len(p.hand)<10:b.use_ability(m)
         elif effect in ABILITY_RULES:
             zone,target,n,recoil,heal,draw=ABILITY_RULES[effect]
             if zone>=0 and p.energy_types[0]!=KINDS[zone]:continue
@@ -642,7 +716,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_785
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_790
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
@@ -701,7 +775,7 @@ def fixture(seed,prefix=0,*,multi=False):
                 if seed%5==2:name='Silvally'
             c=Card(f'{side}-{i}',name,'pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=zone if seed%3==0 else rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
-                retreat=rng.randrange(3),attacks=tuple(attacks),ability=tuple(PASSIVE)[(seed+i+side)%len(PASSIVE)] if seed%4 and (i%3==0 or seed%5==0) else '')
+                retreat=rng.randrange(3),attacks=tuple(attacks),ability=FIXTURE_PASSIVES[(seed+i+side)%len(FIXTURE_PASSIVES)] if seed%4 and (i%3==0 or seed%5==0) else '')
             if (seed+i+side)%3==0:
                 from dataclasses import replace
                 secondary=CARD_TYPES[(CARD_IDS[c.element]+1+(seed+i)% (len(CARD_TYPES)-1))%len(CARD_TYPES)]
