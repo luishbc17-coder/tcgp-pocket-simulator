@@ -16,7 +16,23 @@ from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
-VERSION=675
+# Card classification is separate from attachable energy. Metadata does not
+# relax the existing whitelist of executable effects.
+CARD_TYPES=(*KINDS,'dragon')
+CARD_IDS={v:i for i,v in enumerate(CARD_TYPES)}
+# These tags have no active consumers in the existing effect whitelist.
+# Any new effect or tag remains rejected until separately validated.
+INERT_TAGS=frozenset(('ancient','future','ultra_beasts','dual_type'))
+def metadata_blockers(c):
+    errors=set()
+    if any(type(t) is not str or t not in INERT_TAGS for t in c.tags):errors.add('tags')
+    if (c.element not in CARD_IDS or c.second_type and
+            (c.second_type not in CARD_IDS or c.second_type==c.element) or
+            ('dual_type' in c.tags and not c.second_type)):
+        errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
+    return errors
+
+VERSION=690
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -134,13 +150,13 @@ def validate_card(c):
             and all(type(getattr(c,n)) is int for n in ('stage','hp','points','retreat')) and type(c.attacks) is tuple and type(c.tags) is tuple,
             'Unsupported immutable card schema')
     if (c.kind,c.effect) in TRAINERS:
-        require(type(c) is Card and not c.tags and not c.ability and not c.attacks,'Unsupported trainer metadata')
+        require(type(c) is Card and not c.tags and not c.second_type and not c.ability and not c.attacks,'Unsupported trainer metadata')
         return
     require(type(c) is Card and c.kind=='pokemon' and c.stage in (0,1,2) and bool(c.evolves_from)==bool(c.stage) and
-        c.ability in PASSIVE and not c.effect and not c.tags and not c.second_type and
+        c.ability in PASSIVE and not c.effect and not metadata_blockers(c) and
         type(c.hp) is int and 1<=c.hp<=500 and type(c.points) is int and 1<=c.points<=3 and
-        type(c.retreat) is int and 0<=c.retreat<=10 and c.element in IDS and
-        (not c.weakness or c.weakness in IDS) and 1<=len(c.attacks)<=4,'Unsupported card')
+        type(c.retreat) is int and 0<=c.retreat<=10 and c.element in CARD_IDS and
+        (not c.weakness or c.weakness in CARD_IDS) and 1<=len(c.attacks)<=4,'Unsupported card')
     for a in c.attacks:
         require(type(a) is Attack and type(a.name) is str and type(a.effect) is str and a.effect in EFFECTS and
             type(a.damage) is int and 0<=a.damage<=500 and type(a.cost) is tuple and
@@ -291,7 +307,7 @@ def encode_catalog(cards):
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,IDS.get(c.element,0),IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0))])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0)])
@@ -454,7 +470,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_675
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_690
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
@@ -514,6 +530,13 @@ def fixture(seed,prefix=0):
             c=Card(f'{side}-{i}',name,'pokemon',stage=stage,evolves_from=parent,hp=rng.randrange(50,151,10),
                 points=rng.choice((1,1,1,2,3)),element=zone if seed%3==0 else rng.choice(KINDS),weakness=rng.choice(('',*KINDS)),
                 retreat=rng.randrange(3),attacks=tuple(attacks),ability=tuple(PASSIVE)[(seed+i+side)%len(PASSIVE)] if seed%4 and (i%3==0 or seed%5==0) else '')
+            if (seed+i+side)%3==0:
+                from dataclasses import replace
+                secondary=CARD_TYPES[(CARD_IDS[c.element]+1+(seed+i)% (len(CARD_TYPES)-1))%len(CARD_TYPES)]
+                c=replace(c,second_type=secondary,tags=('dual_type',))
+            elif (seed+i+side)%4==0:
+                from dataclasses import replace
+                c=replace(c,tags=(('ancient','future','ultra_beasts')[i%3],))
             deck.extend((c,c))
         if trainer_keys:
             for k,e in trainer_keys:
