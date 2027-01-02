@@ -31,6 +31,58 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(coverage_priority(rows,budget=0)['conditional_additional'],0)
         with self.assertRaises(ValueError):coverage_priority(rows+[rows[0]])
 
+    def test_budget_search_beats_greedy_and_respects_cap(self):
+        from tools.rollout_benchmark535 import coverage_budget_search
+        from itertools import combinations
+        a,b,c,d=('attack:'+x for x in 'abcd')
+        def row(name,reasons):
+            return dict(deck=name,blockers=list(reasons),native_paired_verified=False,route='python_reference_only')
+        entries=[row('single'+str(i),[a]) for i in range(4)]+[row('pair'+str(i),[b,c]) for i in range(7)]
+        exact=coverage_budget_search(entries,budget=2)
+        self.assertTrue(exact['search_complete'])
+        self.assertEqual(exact['greedy_candidates'],4)
+        self.assertEqual(exact['conditional_additional'],7)
+        self.assertEqual(exact['selected_blockers'],[b,c])
+        self.assertEqual(exact,coverage_budget_search(reversed(entries),budget=2))
+        capped=coverage_budget_search(entries,budget=2,max_states=1)
+        self.assertFalse(capped['search_complete'])
+        self.assertEqual(capped['conditional_additional'],4)
+        self.assertEqual(capped['states_visited'],1)
+        self.assertEqual(coverage_budget_search(entries,budget=0)['conditional_additional'],0)
+        self.assertEqual(coverage_budget_search(entries,limit=0)['conditional_additional'],0)
+        rng=Random(805)
+        for _ in range(40):
+            rows=[row(str(i),rng.sample([a,b,c,d],rng.randint(1,3))) for i in range(16)]
+            for limit in (1,2,3):
+                groups={frozenset(r['blockers']) for r in rows}
+                proposals={frozenset().union(*combo) for n in range(limit+1) for combo in combinations(groups,n)}
+                expected=max(sum(set(r['blockers'])<=p for r in rows) for p in proposals if len(p)<=3)
+                actual=coverage_budget_search(rows,budget=3,limit=limit)
+                self.assertTrue(actual['search_complete'])
+                self.assertEqual(actual['conditional_additional'],expected)
+
+    def test_boundary_preparation_exact_across_mutations(self):
+        from tools.rollout535 import FIELD_HP_FLAGS
+        cache=CatalogCache()
+        for i in range(48):
+            b=fixture(887500000+i,i%5,multi=bool(i%2));state=b.rng.getstate()
+            expected=pack(b,raw_array=True,cache=cache,fast_boundary=False)
+            for dense in (False,True):
+                self.assertEqual(expected,pack(b,raw_array=True,cache=cache,fast_boundary=True,fast_validation=dense))
+            for flag in FIELD_HP_FLAGS:
+                m=b.players[0].active;old=getattr(m,flag)
+                for wrong in (not old,1 if old else 0):
+                    setattr(m,flag,wrong)
+                    errors=[]
+                    for fast in (False,True):
+                        with self.assertRaises(UnsupportedCheckpoint) as err:
+                            pack(b,cache=cache,fast_boundary=fast)
+                        errors.append(str(err.exception))
+                    self.assertEqual(*errors)
+                setattr(m,flag,old)
+            self.assertEqual(expected,pack(b,raw_array=True,cache=cache))
+            self.assertEqual(state,b.rng.getstate())
+
     def test_hybrid_projection_cache_bounded_and_immutable(self):
         from tools.projection525 import CachedProjection,python_projection
         calls=[]
@@ -795,6 +847,8 @@ class TestRollout535(unittest.TestCase):
         for mode in ('install','replace','terminal'):
             b=game(mode);p,foe=b.players;old=(p.active,foe.active)
             self.assertEqual(pack(b),list(pack(b,raw_array=True)))
+            for dense in (False,True):
+                self.assertEqual(pack(b,fast_boundary=False,fast_validation=dense),pack(b,fast_boundary=True,fast_validation=dense))
             pilot_turn(b)
             if mode=='install':
                 self.assertTrue(getattr(p.active,flag));self.assertEqual(p.active.max_hp,p.active.card.hp+bonus)
