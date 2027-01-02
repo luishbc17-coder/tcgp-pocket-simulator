@@ -174,7 +174,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],795)
+            self.assertEqual(d[0],800)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -771,6 +771,65 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(b.strip_ambiguous_targets,1);self.assertEqual(b.strip_ambiguous_actions,int(not alternate))
             self.assertEqual(pack(b),pack(b,fast_validation=False))
             if native:self.assertEqual(native(build(alternate)),reference(build(alternate)))
+
+    def test_continuous_field_and_simultaneous_removal(self):
+        from dataclasses import replace
+        from tools.rollout535 import FIELD_HP_PROFILES
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(FIELD_HP_PROFILES)
+        effect,(flag,stage,bonus)=next(iter(FIELD_HP_PROFILES.items()))
+        def take_stadium(p,e,name):
+            old=p.deck.pop();card=replace(old,kind='stadium',effect=e,name=name,attacks=(),hp=0,points=0)
+            p.starting_roster=tuple(card if c is old else c for c in p.starting_roster)
+            return card
+        def game(mode):
+            b=self.mobility_duel();p,foe=b.players
+            stadium=take_stadium(p,effect,'Fixture Field')
+            if mode=='install':p.hand.append(stadium)
+            else:
+                b._set_stadium(stadium);p.hand.append(take_stadium(p,'hiking_trail','Fixture Replacement'))
+                for owner in (p,foe):
+                    owner.active.damage=owner.active.card.hp
+                    if mode=='terminal':owner.points=2
+            return b
+        for mode in ('install','replace','terminal'):
+            b=game(mode);p,foe=b.players;old=(p.active,foe.active)
+            self.assertEqual(pack(b),list(pack(b,raw_array=True)))
+            pilot_turn(b)
+            if mode=='install':
+                self.assertTrue(getattr(p.active,flag));self.assertEqual(p.active.max_hp,p.active.card.hp+bonus)
+            else:
+                self.assertEqual([p.points,foe.points],[3,3] if mode=='terminal' else [1,1])
+                self.assertTrue(all(m.card in owner.discarded_pokemon for m,owner in zip(old,(p,foe))))
+                self.assertEqual(b.finished,mode=='terminal')
+            if native:self.assertEqual(native(game(mode)),reference(game(mode)))
+        b=game('install');setattr(b.players[0].active,flag,True)
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+
+    def test_compiled_random_target_groups(self):
+        from tools.rollout535 import RANDOM_BOARD_PROFILES,RANDOM_BENCH_PROFILES
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        self.assertTrue(RANDOM_BOARD_PROFILES and RANDOM_BENCH_PROFILES)
+        def game(effect,seed,bench,lethal):
+            b=self.tool_duel('lucky_mittens','rescue_scarf',damage=20,attack_effect=effect,left_hp=150,right_hp=140)
+            from tools.rollout535 import CountedRandom
+            from random import Random
+            b.rng=CountedRandom();b.rng.setstate(Random(seed).getstate())
+            foe=b.players[1]
+            for k in range(bench):
+                card=next(c for c in foe.deck if c.kind=='pokemon' and c!=foe.active.card and all(m.card!=c for m in foe.bench))
+                foe.deck.remove(card);m=InPlay(card,entered_at=-1,damage=card.hp-10 if lethal else 0)
+                if k==0:
+                    tool=next(c for c in foe.deck if c.kind=='tool')
+                    foe.deck.remove(tool);m.tool=tool
+                foe.bench.append(m)
+            return b
+        for effect in (*RANDOM_BOARD_PROFILES,*RANDOM_BENCH_PROFILES):
+            for seed,bench,lethal in ((43,0,False),(44,1,True),(45,3,True),(46,3,False)):
+                b=game(effect,seed,bench,lethal);self.assertEqual(pack(b),list(pack(b,raw_array=True)))
+                before=b.rng.words;pilot_turn(b)
+                if effect in RANDOM_BOARD_PROFILES or bench:self.assertGreater(b.rng.words,before)
+                if native:self.assertEqual(native(game(effect,seed,bench,lethal)),reference(game(effect,seed,bench,lethal)),(effect,seed,bench,lethal))
 
     def test_inventory_validation_exact_on_invalid_states(self):
         from dataclasses import replace
