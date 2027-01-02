@@ -3,8 +3,8 @@
 use std::slice;
 const MAX_TURNS:i32=30;
 const MAX_WORDS:i32=2048;
-#[derive(Clone)] struct Attack {cost:i32,required:[i32;8],damage:i32,coin:i32,flips:i32,per_passive:i32,typed_energy:i32,per_head:i32,add:i32,metric:i32,threshold:i32,multiplier:i32,replace:i32,discard_mode:i32,discard_n:i32,discard_type:i32,heal:i32,draw_self:i32,draw_foe:i32,recoil:i32,recoil_on_ko:i32,attach:i32,attach_type:i32,attach_required:i32,deck_discard:i32,until_tails:i32,search:i32,movement:i32,allocation_slots:i32,allocation_type:i32,sleep_rule:i32,group_delta:Vec<i32>}
-#[derive(Clone)] struct Card {hp:i32,points:i32,retreat:i32,element:i32,second_type:i32,weakness:i32,kind:i32,stage:i32,name:i32,parent:i32,switch_stage:i32,damaged:i32,retreat_discount:i32,passive:i32,stadium_flips:i32,stadium_cap:i32,stadium_draw:i32,end_floor:i32,end_heal:i32,plaza:i32,training:i32,is_ex:i32,mart:i32,heal:i32,heal_mode:i32,heal_type:i32,heal_stage:i32,heal_group:i32,tool:[i32;14],pikachu:i32,search_mask:i32,mobility_names:i32,ability_rule:[i32;6],grant_mask:i32,grant_kind:i32,grant_n:i32,attacks:Vec<Attack>}
+#[derive(Clone)] struct Attack {cost:i32,required:[i32;8],damage:i32,coin:i32,flips:i32,per_passive:i32,typed_energy:i32,per_head:i32,add:i32,metric:i32,threshold:i32,multiplier:i32,replace:i32,discard_mode:i32,discard_n:i32,discard_type:i32,heal:i32,draw_self:i32,draw_foe:i32,recoil:i32,recoil_on_ko:i32,attach:i32,attach_type:i32,attach_required:i32,deck_discard:i32,until_tails:i32,search:i32,movement:i32,allocation_slots:i32,allocation_type:i32,sleep_rule:i32,group_delta:Vec<i32>,hand_mask:i32,hand_multiplier:i32}
+#[derive(Clone)] struct Card {hp:i32,points:i32,retreat:i32,element:i32,second_type:i32,weakness:i32,kind:i32,stage:i32,name:i32,parent:i32,switch_stage:i32,damaged:i32,retreat_discount:i32,passive:i32,stadium_flips:i32,stadium_cap:i32,stadium_draw:i32,end_floor:i32,end_heal:i32,plaza:i32,training:i32,is_ex:i32,mart:i32,heal:i32,heal_mode:i32,heal_type:i32,heal_stage:i32,heal_group:i32,tool:[i32;14],pikachu:i32,search_mask:i32,mobility_names:i32,ability_rule:[i32;6],grant_mask:i32,grant_kind:i32,grant_n:i32,virtual_entry:i32,generated_id:i32,hand_mask:i32,attacks:Vec<Attack>}
 #[derive(Clone)] struct Mon {card:usize,damage:i32,energy:Vec<i32>,entered:i32,active_at:i32,evolved:i32,ability_turn:i32,sleep:i32,tool:Option<usize>,stack:Vec<usize>}
 struct Player {zone:i32,zones:[i32;3],zone_count:usize,zone_now:i32,zone_next:i32,points:i32,turns:i32,used:i32,retreated:i32,available:i32,discard_energy:[i32;8],supporter:i32,discount:i32,stadium_used:i32,draw_mask:i32,items:Vec<usize>,tools:Vec<usize>,deck:Vec<usize>,hand:Vec<usize>,discard:Vec<usize>,active:Option<Mon>,bench:Vec<Mon>}
 struct State {turn:i32,current:usize,first:usize,winner:i32,finished:bool,consumed:usize,coins:usize,stadium:Option<usize>,p:[Player;2]}
@@ -12,12 +12,12 @@ struct Read<'a>{s:&'a[i32],i:usize}
 impl<'a> Read<'a>{
  fn get(&mut self)->Option<i32>{let v=*self.s.get(self.i)?;self.i+=1;Some(v)}
  fn range(&mut self,l:i32,h:i32)->Option<i32>{let v=self.get()?;if l<=v&&v<=h{Some(v)}else{None}}
- fn cards(&mut self,n:usize)->Option<Vec<usize>>{let count=self.range(0,20)?;let mut x=Vec::with_capacity(count as usize);for _ in 0..count{x.push(self.range(0,n as i32-1)? as usize)}Some(x)}
+ fn cards(&mut self,n:usize,cap:i32)->Option<Vec<usize>>{let count=self.range(0,cap)?;let mut x=Vec::with_capacity(count as usize);for _ in 0..count{x.push(self.range(0,n as i32-1)? as usize)}Some(x)}
  fn mon(&mut self,c:&[Card],turn:i32)->Option<Mon>{
   let card=self.range(0,c.len() as i32-1)? as usize;if c[card].kind!=0{return None;}
   let damage=self.range(0,550)?;let n=self.range(0,256)?;let mut energy=Vec::with_capacity(n as usize);for _ in 0..n{energy.push(self.range(0,7)?);}let entered=self.range(-1,turn)?;let active_at=self.range(-1,turn)?;let evolved=self.range(-1,turn)?;let ability_turn=self.range(-1,turn-1)?;
   let sleep=self.range(0,2)?;let tool_id=self.range(-1,c.len() as i32-1)?;let tool=if tool_id<0{None}else{let id=tool_id as usize;if !is_tool(c[id].kind){return None;}Some(id)};
-  let mon=Mon{card,damage,energy,entered,active_at,evolved,ability_turn,sleep,tool,stack:self.cards(c.len())?};if damage>=max_hp(&mon,c)||mon.sleep>0&&status_protection(&mon,c){return None;}Some(mon)
+  let mon=Mon{card,damage,energy,entered,active_at,evolved,ability_turn,sleep,tool,stack:self.cards(c.len(),20)?};if damage>=max_hp(&mon,c)||mon.sleep>0&&status_protection(&mon,c){return None;}Some(mon)
  }
  fn player(&mut self,c:&[Card],turn:i32)->Option<Player>{
   let zone=self.range(0,7)?;let points=self.range(0,2)?;let turns=self.range(0,30)?;let used=self.range(0,1)?;let retreated=self.range(0,1)?;let available=self.range(0,1)?;let zone_count=self.range(1,3)? as usize;let mut zones=[-1;3];let mut mask=0u8;
@@ -25,11 +25,13 @@ impl<'a> Read<'a>{
   let zone_now=self.range(-1,7)?;let zone_next=self.range(0,7)?;
   if zone!=zones[0]||!zones[..zone_count].contains(&zone_next)||zone_now>=0&&!zones[..zone_count].contains(&zone_now)||available!=(zone_now>=0) as i32{return None;}
   let mut discard_energy=[0;8];for e in &mut discard_energy{*e=self.range(0,512)?;}if discard_energy.iter().sum::<i32>()>512{return None;}let supporter=self.range(0,1)?;let discount=self.range(0,40)?;let stadium_used=self.range(0,1)?;let draw_mask=self.range(0,(1<<14)|(1<<15))?;if draw_mask&!((1<<14)|(1<<15))!=0{return None;}
-  let deck=self.cards(c.len())?;let hand=self.cards(c.len())?;let discard=self.cards(c.len())?;let items=self.cards(c.len())?;let tools=self.cards(c.len())?;if tools.iter().any(|&id|!is_tool(c[id].kind)){return None;}
+  let deck=self.cards(c.len(),140)?;let hand=self.cards(c.len(),10)?;let discard=self.cards(c.len(),20)?;let items=self.cards(c.len(),140)?;let tools=self.cards(c.len(),20)?;if tools.iter().any(|&id|!is_tool(c[id].kind)){return None;}
   if hand.len()>10 || self.range(1,1)?!=1{return None;}
   let active=Some(self.mon(c,turn)?);let count=self.range(0,3)?;let mut bench=Vec::new();
   for _ in 0..count{let m=self.mon(c,turn)?;if m.sleep!=0{return None;}bench.push(m)}
-  if deck.len()+hand.len()+discard.len()+items.len()+tools.len()+1+bench.len()+active.as_ref()?.stack.len()+active.iter().chain(bench.iter()).filter(|m|m.tool.is_some()).count()+bench.iter().map(|m|m.stack.len()).sum::<usize>()>20{return None;}
+  let virtual_n=deck.iter().chain(hand.iter()).chain(items.iter()).filter(|&&id|c[id].virtual_entry==1).count();
+  if virtual_n>4*turns as usize||discard.iter().any(|&id|c[id].virtual_entry==1){return None;}
+  if deck.len()+hand.len()+discard.len()+items.len()+tools.len()+1+bench.len()+active.as_ref()?.stack.len()+active.iter().chain(bench.iter()).filter(|m|m.tool.is_some()).count()+bench.iter().map(|m|m.stack.len()).sum::<usize>()-virtual_n>20{return None;}
   Some(Player{zone,zones,zone_count,zone_now,zone_next,points,turns,used,retreated,available,discard_energy,supporter,discount,stadium_used,draw_mask,items,tools,deck,hand,discard,active,bench})
  }
 }
@@ -206,6 +208,9 @@ fn grant_target(rule:&Card,p:&Player,c:&[Card])->Option<usize>{
  let mask=1i32<<(rule.kind-62);
  (0..1+p.bench.len()).find(|&slot|board_mon(p,slot).map_or(false,|m|c[m.card].grant_mask&mask!=0))
 }
+fn hand_count(p:&Player,c:&[Card],mask:i32)->i32{
+ p.hand.iter().filter(|&&id|c[id].hand_mask&mask!=0).count() as i32
+}
 fn apply_group_delta(p:&mut Player,values:&[i32])->Option<()>{
  if values.is_empty(){return Some(());}
  let mut plan=[(0,0);3];let n=p.bench.len();if n>plan.len(){return None;}
@@ -287,6 +292,8 @@ fn activate_family(p:&mut Player,opponent:&mut Player,c:&[Card],turn:i32,i:usize
   }else if rule.passive==18&&c[p.active.as_ref()?.card].element==2{
    let mut total=0;for donor in &mut p.bench{if c[donor.card].element==2{total+=take_type(donor,2);}}
    grant(p.active.as_mut()?,2,total);
+  }else if rule.generated_id>=0{
+   if p.hand.len()<10{p.hand.push(rule.generated_id as usize);board_mon_mut(p,k)?.ability_turn=turn;}
   }else if amount>0||heal>0||draw_n>0{
    if zone>=0&&p.zone!=zone{continue;}
    if target==2&&c[p.active.as_ref()?.card].element!=zone{continue;}
@@ -442,6 +449,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
   if attack.until_tails>0{let mut tails=false;for _ in 0..1024{let head=below(2,tape,&mut s.consumed)?==0;s.coins+=1;if !head{tails=true;break;}damage+=attack.until_tails;}if !tails{return None;}}
   if attack.coin==2{damage+=30*p.bench.len() as i32;}
   if attack.coin==11&&stadium.is_some(){damage+=40;}
+  if attack.hand_mask>0{damage=hand_count(p,c,attack.hand_mask)*attack.hand_multiplier;}
   let damage_before_metric=damage;
   if attack.metric>0{
    let foe=opponent.active.as_ref()?;
@@ -537,13 +545,14 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  Some(())
 }
 fn run(input:&[i32])->Option<Vec<i32>>{
- let mut r=Read{s:input,i:0};if r.get()?!=785{return None;}
+ let mut r=Read{s:input,i:0};if r.get()?!=790{return None;}
  let count=r.range(1,80)?;let mut cards=Vec::new();
  for _ in 0..count{
-  let kind=r.range(0,69)?;let stage=r.range(0,2)?;let name=r.range(0,79)?;let parent=r.range(-1,79)?;let hp=r.range(if kind==0{1}else{0},500)?;let points=r.range(if kind==0{1}else{0},3)?;let retreat=r.range(0,10)?;let element=r.range(0,9)?;let second_type=r.range(-1,9)?;if second_type==element||(kind!=0&&second_type>=0){return None;}let weakness=r.range(-1,9)?;let n=r.range(if kind==0{1}else{0},4)?;let switch_stage=r.range(-2,2)?;let damaged=r.range(0,1)?;let retreat_discount=r.range(0,2)?;let passive=r.range(0,22)?;let stadium_flips=r.range(0,3)?;let stadium_cap=r.range(0,10)?;let stadium_draw=r.range(0,10)?;let end_floor=r.range(0,3)?;let end_heal=r.range(0,20)?;let plaza=r.range(0,2)?;let training=r.range(0,10)?;let is_ex=r.range(0,1)?;let mart=r.range(0,1)?;let heal=r.range(0,60)?;let heal_mode=r.range(0,2)?;let heal_type=r.range(-1,7)?;let heal_stage=r.range(-1,2)?;let heal_group=r.range(0,1)?;let mut tool=[0;14];for v in &mut tool{*v=r.range(-1,120)?;}let pikachu=r.range(0,1)?;let search_mask=r.range(0,255)?;let mobility_names=r.range(0,3)?;let mut ability_rule=[0;6];for v in &mut ability_rule{*v=r.range(-1,30)?;}if ability_rule[2]>0&&!(0..=7).contains(&ability_rule[0]){return None;}let grant_mask=r.range(0,255)?;let grant_kind=r.range(-1,7)?;let grant_n=r.range(0,8)?;if (62..=69).contains(&kind){if grant_kind<0||matches!(grant_kind,1|6)||grant_n==0||grant_mask!=0{return None;}}else if grant_kind!=-1||grant_n!=0||kind!=0&&grant_mask!=0{return None;}let mut attacks=Vec::with_capacity(n as usize);
-  for _ in 0..n{let cost=r.range(0,10)?;let mut required=[0;8];for v in &mut required{*v=r.range(0,10)?;}if required.iter().sum::<i32>()>cost{return None;}let damage=r.range(0,500)?;let coin=r.range(0,80)?;let flips=r.range(0,3)?;let per_passive=r.range(0,3)?;let typed_energy=r.range(-1,7)?;let per_head=r.range(-1,90)?;let add=r.range(0,1)?;let metric=r.range(0,18)?;let threshold=r.range(-1,30)?;let multiplier=r.range(0,90)?;let replace=r.range(0,1)?;let discard_mode=r.range(0,3)?;let discard_n=r.range(0,2)?;let discard_type=r.range(-1,7)?;let heal=r.range(0,30)?;let draw_self=r.range(0,1)?;let draw_foe=r.range(0,1)?;let recoil=r.range(0,50)?;let recoil_on_ko=r.range(0,1)?;let attach=r.range(0,2)?;let attach_type=r.range(-1,7)?;let attach_required=r.range(0,2)?;if attach>0&&(attach_type<0||attach_type==1||attach_type==6) || discard_mode==1&&discard_type<0{return None;}let deck_discard=r.range(0,2)?;let until_tails=r.range(0,50)?;let search=r.range(0,6)?;let movement=r.range(0,3)?;let allocation_slots=r.range(0,3)?;let allocation_type=r.range(-1,7)?;let sleep_rule=r.range(0,2)?;if sleep_rule>0&&(allocation_slots>0||movement>0||search>0){return None;}if (allocation_slots==0)!=(allocation_type<0)||allocation_slots>0&&(allocation_type!=4||movement!=0||search!=0){return None;}let group_len=r.range(0,count)?;if group_len!=0&&group_len!=count{return None;}let mut group_delta=Vec::with_capacity(group_len as usize);for _ in 0..group_len{group_delta.push(r.range(0,500)?);}attacks.push(Attack{cost,required,damage,coin,flips,per_passive,typed_energy,per_head,add,metric,threshold,multiplier,replace,discard_mode,discard_n,discard_type,heal,draw_self,draw_foe,recoil,recoil_on_ko,attach,attach_type,attach_required,deck_discard,until_tails,search,movement,allocation_slots,allocation_type,sleep_rule,group_delta});}
-  cards.push(Card{hp,points,retreat,element,second_type,weakness,kind,stage,name,parent,switch_stage,damaged,retreat_discount,passive,stadium_flips,stadium_cap,stadium_draw,end_floor,end_heal,plaza,training,is_ex,mart,heal,heal_mode,heal_type,heal_stage,heal_group,tool,pikachu,search_mask,mobility_names,ability_rule,grant_mask,grant_kind,grant_n,attacks});
+  let kind=r.range(0,69)?;let stage=r.range(0,2)?;let name=r.range(0,79)?;let parent=r.range(-1,79)?;let hp=r.range(if kind==0{1}else{0},500)?;let points=r.range(if kind==0{1}else{0},3)?;let retreat=r.range(0,10)?;let element=r.range(0,9)?;let second_type=r.range(-1,9)?;if second_type==element||(kind!=0&&second_type>=0){return None;}let weakness=r.range(-1,9)?;let n=r.range(if kind==0{1}else{0},4)?;let switch_stage=r.range(-2,2)?;let damaged=r.range(0,1)?;let retreat_discount=r.range(0,2)?;let passive=r.range(0,30)?;let stadium_flips=r.range(0,3)?;let stadium_cap=r.range(0,10)?;let stadium_draw=r.range(0,10)?;let end_floor=r.range(0,3)?;let end_heal=r.range(0,20)?;let plaza=r.range(0,2)?;let training=r.range(0,10)?;let is_ex=r.range(0,1)?;let mart=r.range(0,1)?;let heal=r.range(0,60)?;let heal_mode=r.range(0,2)?;let heal_type=r.range(-1,7)?;let heal_stage=r.range(-1,2)?;let heal_group=r.range(0,1)?;let mut tool=[0;14];for v in &mut tool{*v=r.range(-1,120)?;}let pikachu=r.range(0,1)?;let search_mask=r.range(0,255)?;let mobility_names=r.range(0,3)?;let mut ability_rule=[0;6];for v in &mut ability_rule{*v=r.range(-1,30)?;}if ability_rule[2]>0&&!(0..=7).contains(&ability_rule[0]){return None;}let grant_mask=r.range(0,255)?;let grant_kind=r.range(-1,7)?;let grant_n=r.range(0,8)?;if (62..=69).contains(&kind){if grant_kind<0||matches!(grant_kind,1|6)||grant_n==0||grant_mask!=0{return None;}}else if grant_kind!=-1||grant_n!=0||kind!=0&&grant_mask!=0{return None;}let virtual_entry=r.range(0,1)?;let generated_id=r.range(-1,count-1)?;let hand_mask=r.range(0,255)?;if virtual_entry==1&&!matches!(kind,2|3|6|7|8|11|12|20..=23|51..=55|60)||generated_id>=0&&kind!=0||(passive>=23)!=(generated_id>=0){return None;}let mut attacks=Vec::with_capacity(n as usize);
+  for _ in 0..n{let cost=r.range(0,10)?;let mut required=[0;8];for v in &mut required{*v=r.range(0,10)?;}if required.iter().sum::<i32>()>cost{return None;}let damage=r.range(0,500)?;let coin=r.range(0,80)?;let flips=r.range(0,3)?;let per_passive=r.range(0,3)?;let typed_energy=r.range(-1,7)?;let per_head=r.range(-1,90)?;let add=r.range(0,1)?;let metric=r.range(0,18)?;let threshold=r.range(-1,30)?;let multiplier=r.range(0,90)?;let replace=r.range(0,1)?;let discard_mode=r.range(0,3)?;let discard_n=r.range(0,2)?;let discard_type=r.range(-1,7)?;let heal=r.range(0,30)?;let draw_self=r.range(0,1)?;let draw_foe=r.range(0,1)?;let recoil=r.range(0,50)?;let recoil_on_ko=r.range(0,1)?;let attach=r.range(0,2)?;let attach_type=r.range(-1,7)?;let attach_required=r.range(0,2)?;if attach>0&&(attach_type<0||attach_type==1||attach_type==6) || discard_mode==1&&discard_type<0{return None;}let deck_discard=r.range(0,2)?;let until_tails=r.range(0,50)?;let search=r.range(0,6)?;let movement=r.range(0,3)?;let allocation_slots=r.range(0,3)?;let allocation_type=r.range(-1,7)?;let sleep_rule=r.range(0,2)?;if sleep_rule>0&&(allocation_slots>0||movement>0||search>0){return None;}if (allocation_slots==0)!=(allocation_type<0)||allocation_slots>0&&(allocation_type!=4||movement!=0||search!=0){return None;}let group_len=r.range(0,count)?;if group_len!=0&&group_len!=count{return None;}let mut group_delta=Vec::with_capacity(group_len as usize);for _ in 0..group_len{group_delta.push(r.range(0,500)?);}let hand_mask=r.range(0,255)?;let hand_multiplier=r.range(0,90)?;if (hand_mask==0)!=(hand_multiplier==0){return None;}attacks.push(Attack{cost,required,damage,coin,flips,per_passive,typed_energy,per_head,add,metric,threshold,multiplier,replace,discard_mode,discard_n,discard_type,heal,draw_self,draw_foe,recoil,recoil_on_ko,attach,attach_type,attach_required,deck_discard,until_tails,search,movement,allocation_slots,allocation_type,sleep_rule,group_delta,hand_mask,hand_multiplier});}
+  cards.push(Card{hp,points,retreat,element,second_type,weakness,kind,stage,name,parent,switch_stage,damaged,retreat_discount,passive,stadium_flips,stadium_cap,stadium_draw,end_floor,end_heal,plaza,training,is_ex,mart,heal,heal_mode,heal_type,heal_stage,heal_group,tool,pikachu,search_mask,mobility_names,ability_rule,grant_mask,grant_kind,grant_n,virtual_entry,generated_id,hand_mask,attacks});
  }
+ if cards.iter().any(|c|c.generated_id>=0&&cards[c.generated_id as usize].virtual_entry!=1){return None;}
  let turn=r.range(0,MAX_TURNS-1)?;let current=r.range(0,1)? as usize;let first=r.range(0,1)? as usize;let stadium_id=r.range(-1,count-1)?;let stadium=if stadium_id<0{None}else{let id=stadium_id as usize;if !(14..=19).contains(&cards[id].kind){return None;}Some(id)};
  let p0=r.player(&cards,turn)?;let p1=r.player(&cards,turn)?;
  let tape_n=r.range(MAX_WORDS,MAX_WORDS)? as usize;let tape=input.get(r.i..r.i+tape_n)?;r.i+=tape_n;
@@ -553,7 +562,7 @@ fn run(input:&[i32])->Option<Vec<i32>>{
  while !s.finished{step(&mut s,&cards,tape)?;frame(&s,&mut out);}
  Some(out)
 }
-#[no_mangle] pub unsafe extern "C" fn rollout_785(input:*const i32,len:usize,output:*mut i32,cap:usize)->isize{
+#[no_mangle] pub unsafe extern "C" fn rollout_790(input:*const i32,len:usize,output:*mut i32,cap:usize)->isize{
  if input.is_null()||output.is_null()||len>16384||cap>131072{return -1;}
  match run(slice::from_raw_parts(input,len)){Some(v) if v.len()<=cap=>{std::ptr::copy_nonoverlapping(v.as_ptr(),output,v.len());v.len() as isize},_=>-1}
 }
@@ -574,7 +583,7 @@ fn run(input:&[i32])->Option<Vec<i32>>{
    active:Some(synthetic_entry(0,30)),bench:vec![synthetic_entry(1,10),synthetic_entry(2,20),synthetic_entry(3,40)]}
  }
  fn synthetic_card()->Card{
-  Card{hp:100,points:1,retreat:0,element:0,second_type:-1,weakness:-1,kind:0,stage:0,name:0,parent:-1,switch_stage:-2,damaged:0,retreat_discount:0,passive:0,stadium_flips:0,stadium_cap:0,stadium_draw:0,end_floor:0,end_heal:0,plaza:0,training:0,is_ex:0,mart:0,heal:0,heal_mode:0,heal_type:-1,heal_stage:-1,heal_group:0,tool:[0;14],pikachu:0,search_mask:0,mobility_names:0,ability_rule:[0;6],grant_mask:0,grant_kind:-1,grant_n:0,attacks:Vec::new()}
+  Card{hp:100,points:1,retreat:0,element:0,second_type:-1,weakness:-1,kind:0,stage:0,name:0,parent:-1,switch_stage:-2,damaged:0,retreat_discount:0,passive:0,stadium_flips:0,stadium_cap:0,stadium_draw:0,end_floor:0,end_heal:0,plaza:0,training:0,is_ex:0,mart:0,heal:0,heal_mode:0,heal_type:-1,heal_stage:-1,heal_group:0,tool:[0;14],pikachu:0,search_mask:0,mobility_names:0,ability_rule:[0;6],grant_mask:0,grant_kind:-1,grant_n:0,virtual_entry:0,generated_id:-1,hand_mask:0,attacks:Vec::new()}
  }
  fn damages(p:&Player)->Vec<i32>{p.active.iter().chain(p.bench.iter()).map(|m|m.damage).collect()}
  #[test] fn board_deltas_validate_entire_plan_before_commit(){
@@ -593,6 +602,18 @@ fn run(input:&[i32])->Option<Vec<i32>>{
   cards[4].kind=63;assert_eq!(grant_target(&cards[4],&p,&cards),None);
   let original=damages(&p);assert_eq!(apply_group_delta(&mut p,&[0,10]),None);assert_eq!(damages(&p),original);
   assert_eq!(apply_group_delta(&mut p,&[99,10,20,0]),Some(()));assert_eq!(damages(&p),[30,20,40,40]);
+ }
+ #[test] fn generated_entries_and_hand_masks_are_independent(){
+  let mut p=synthetic_player();let mut cards=vec![synthetic_card();5];
+  cards[4].kind=20;cards[4].virtual_entry=1;cards[4].hand_mask=2;cards[3].hand_mask=2;
+  cards[0].generated_id=4;cards[0].passive=23;
+  let mut foe=synthetic_player();let(mut finished,mut winner)=(false,-1);
+  p.hand=vec![3,1];
+  assert_eq!(activate_family(&mut p,&mut foe,&cards,1,0,&mut finished,&mut winner),Some(()));
+  assert_eq!(p.hand,[3,1,4]);assert_eq!(hand_count(&p,&cards,2),2);
+  assert_eq!(activate_family(&mut p,&mut foe,&cards,1,0,&mut finished,&mut winner),Some(()));assert_eq!(p.hand.len(),3);
+  p.hand=vec![1;10];assert_eq!(activate_family(&mut p,&mut foe,&cards,2,0,&mut finished,&mut winner),Some(()));
+  assert_eq!(p.active.as_ref().unwrap().ability_turn,1);assert_eq!(p.hand.len(),10);
  }
  #[test] fn batch_removal_preserves_original_slots_and_order(){
   let mut players=[synthetic_player(),synthetic_player()];let cards=vec![synthetic_card();4];
@@ -660,7 +681,7 @@ fn run(input:&[i32])->Option<Vec<i32>>{
   assert_eq!(advance_resource(&mut p,false,&tape,&mut pos),None);assert_eq!((p.zone_now,p.zone_next,pos),(2,6,3));
   assert!(has_zone(&p,1));assert!(!has_zone(&p,0));
  }
- #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[785,1,0]).is_none());}
+ #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[790,1,0]).is_none());}
 }
 
 
