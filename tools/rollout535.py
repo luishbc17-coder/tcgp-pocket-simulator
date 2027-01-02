@@ -36,7 +36,7 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=815
+VERSION=820
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -510,6 +510,158 @@ def scoped_item_target(effect,p):
         return next((m for m in p.bench if m.card.has_type(kind)),None)
     return None
 
+def compile_skip_operation():
+    # The intermediate may be absent from the physical roster. Only the
+    # caller's canonical lineage supplies the relationship.
+    body=_source_tree(Battle.rare_candy).body[0].body
+    required={'p.hand.remove(candy)','p.discarded_items.append(candy)','p.hand.remove(evolution)',
+              'target.pre_evolutions.append(target.card.physical_card())','target.card = evolution',
+              'target.clear_active_effects()','target.evolved_at = self.turn'}
+    if not required<={ast.unparse(n) for n in body}:return None
+    for n in ast.walk(_source_tree(Battle.rare_candy)):
+        if isinstance(n,ast.Compare) and ast.unparse(n.left)=='candy.effect' and len(n.ops)==1 and isinstance(n.ops[0],ast.NotEq):
+            if len(n.comparators)==1 and isinstance(n.comparators[0],ast.Constant) and type(n.comparators[0].value) is str:
+                return n.comparators[0].value
+    return None
+
+SKIP_OPERATION=compile_skip_operation()
+if SKIP_OPERATION:TRAINERS[('item',SKIP_OPERATION)]=84
+
+def roster_lineage(rosters,canonical):
+    if not any(c.kind=='item' and c.effect==SKIP_OPERATION for roster in rosters for c in roster):return None
+    require(canonical is not None,'Canonical lineage required for skipped evolution')
+    relevant={c.evolves_from.casefold() for roster in rosters for c in roster if c.kind=='pokemon' and c.stage==2}
+    return tuple(sorted((k,canonical[k].casefold()) for k in relevant if k in canonical and canonical[k]))
+
+def valid_stack(m,cat,owner):
+    stack=m.pre_evolutions;stage=m.card.stage
+    if len(stack)==stage:
+        return all(c.kind=='pokemon' and c.stage==k for k,c in enumerate(stack)) and all(
+            child.evolves_from.casefold()==parent.name.casefold() for parent,child in zip(stack,(*stack[1:],m.card)))
+    return bool(stage==2 and len(stack)==1 and stack[0].kind=='pokemon' and stack[0].stage==0
+                and cat.lineage_map.get(m.card.evolves_from.casefold(),'')==stack[0].name.casefold()
+                and cat.skip_rosters[owner])
+
+def compile_filtered_operations():
+    """Extract bounded filters from the existing local search loops, not card data."""
+    result={}
+    def predicate(expr,var):
+        # Accepted metadata shapes, all evaluated against immutable catalog entries.
+        if ast.unparse(expr)==f"{var}.kind == 'pokemon'":return ('all',None)
+        if ast.unparse(expr)==f"{var}.kind == 'tool'":return ('tools',None)
+        if isinstance(expr,ast.BoolOp) and isinstance(expr.op,ast.And) and len(expr.values)==2:
+            a,b=expr.values
+            if ast.unparse(a)==f"{var}.kind == 'pokemon'" and ast.unparse(b)==f'{var}.stage == 1':return ('stage1',None)
+        if isinstance(expr,ast.BoolOp) and isinstance(expr.op,ast.And) and len(expr.values)==3:
+            a,b,c=expr.values
+            if ast.unparse(a)!=f"{var}.kind == 'pokemon'" or ast.unparse(b)!=f'{var}.stage == 0':return None
+            if isinstance(c,ast.Compare) and ast.unparse(c.left)==f'{var}.hp' and len(c.ops)==1 and isinstance(c.ops[0],ast.LtE) and len(c.comparators)==1 and isinstance(c.comparators[0],ast.Constant) and type(c.comparators[0].value) is int:
+                return ('basic_hp',c.comparators[0].value)
+            if isinstance(c,ast.Call) and ast.unparse(c.func)==f'{var}.has_type' and len(c.args)==1 and isinstance(c.args[0],ast.Constant) and c.args[0].value in KINDS[:8]:
+                return ('basic_type',c.args[0].value)
+        if isinstance(expr,ast.Compare) and ast.unparse(expr.left)==f'{var}.name' and len(expr.ops)==1 and isinstance(expr.ops[0],ast.In) and len(expr.comparators)==1 and isinstance(expr.comparators[0],ast.Tuple):
+            values=expr.comparators[0].elts
+            if all(isinstance(x,ast.Constant) and type(x.value) is str for x in values):return ('names',tuple(x.value for x in values))
+        return None
+    def pool(n):
+        if not isinstance(n,ast.Assign) or ast.unparse(n.targets[0])!='matching' or not isinstance(n.value,ast.ListComp):return None
+        comp=n.value
+        if len(comp.generators)!=1:return None
+        gen=comp.generators[0]
+        if ast.unparse(gen.iter)!='p.deck' or ast.unparse(comp.elt)!=ast.unparse(gen.target) or len(gen.ifs)!=1:return None
+        return predicate(gen.ifs[0],ast.unparse(gen.target))
+    def count(loop,mode):
+        if not isinstance(loop,ast.For) or not isinstance(loop.iter,ast.Call) or ast.unparse(loop.iter.func)!='range' or len(loop.iter.args)!=1:return None
+        n=loop.iter.args[0]
+        if not isinstance(n,ast.Call) or ast.unparse(n.func)!='min' or len(n.args)!=3 or not isinstance(n.args[0],ast.Constant) or type(n.args[0].value) is not int or not 1<=n.args[0].value<=4:return None
+        if [ast.unparse(x) for x in n.args[1:]]!=['len(matching)','10 - len(p.hand)']:return None
+        if [ast.unparse(x) for x in loop.body[:4]]!=['chosen = self.rng.choice(matching)','matching.remove(chosen)','p.deck.remove(chosen)','p.hand.append(chosen)']:return None
+        if mode and (len(loop.body)!=5 or ast.unparse(loop.body[4])!='drawn.append(chosen)'):return None
+        return n.args[0].value
+    for node in ast.walk(_source_tree(Battle._play_trainer_effect)):
+        if not isinstance(node,ast.If):continue
+        eff=_effect_branch(node,'card')
+        if len(node.body)==4 and isinstance(node.body[0],ast.If) and ast.unparse(node.body[2])=='p.hand.remove(card)':
+            split=node.body[0];first=_effect_branch(split,'card')
+            test=node.test
+            if first and isinstance(test,ast.Compare) and ast.unparse(test.left)=='card.effect' and len(test.ops)==1 and isinstance(test.ops[0],ast.In) and len(test.comparators)==1 and isinstance(test.comparators[0],ast.Tuple):
+                names=[x.value for x in test.comparators[0].elts if isinstance(x,ast.Constant) and type(x.value) is str]
+                n=count(node.body[3],False)
+                if len(names)==2 and first in names and n and len(split.body)==len(split.orelse)==1:
+                    for e,branch in [(first,split.body[0]),(next(x for x in names if x!=first),split.orelse[0])]:
+                        f=pool(branch)
+                        if f:result[e]=(f,n,0)
+        if eff and len(node.body)==8 and ast.unparse(node.body[2])=='p.hand.remove(card)' and ast.unparse(node.body[3])=='drawn = []':
+            f=pool(node.body[0]);n=count(node.body[4],True);returns=node.body[5]
+            if f and n and isinstance(returns,ast.For) and ast.unparse(returns.iter)=='drawn' and [ast.unparse(x) for x in returns.body[2:]]==[
+               'chosen = min(returns, key=lambda x: (x.stage, x.hp))','p.hand.remove(chosen)','p.deck.append(chosen)'] and ast.unparse(node.body[6])=='self.rng.shuffle(p.deck)':
+                result[eff]=(f,n,1)
+        if eff and len(node.body) in (7,8) and ast.unparse(node.body[1])=='p.hand.remove(card)':
+            viewed=node.body[2]
+            if isinstance(viewed,ast.Assign) and isinstance(viewed.value,ast.ListComp) and ast.unparse(viewed.targets[0])=='viewed':
+                comp=viewed.value;gen=comp.generators[0]
+                if ast.unparse(comp.elt)=='p.deck.pop()' and isinstance(gen.iter,ast.Call) and ast.unparse(gen.iter.func)=='range' and len(gen.iter.args)==1:
+                    n=gen.iter.args[0];loop=node.body[-3]
+                    if isinstance(n,ast.Call) and ast.unparse(n.func)=='min' and len(n.args)==2 and isinstance(n.args[0],ast.Constant) and type(n.args[0].value) is int and 1<=n.args[0].value<=4 and ast.unparse(n.args[1])=='len(p.deck)' and isinstance(loop,ast.For) and ast.unparse(loop.iter)=='viewed' and len(loop.body)==1 and isinstance(loop.body[0],ast.If):
+                        cond=loop.body[0];tests=cond.test
+                        if isinstance(tests,ast.BoolOp) and isinstance(tests.op,ast.And) and ast.unparse(tests.values[-1])=='len(p.hand) < 10':
+                            rest=tests.values[:-1];expr=rest[0] if len(rest)==1 else ast.BoolOp(op=ast.And(),values=rest)
+                            f=predicate(expr,'candidate')
+                            if f and [ast.unparse(x) for x in cond.body]==['p.hand.append(candidate)','taken += 1'] and len(cond.orelse)==1:
+                                append=ast.unparse(cond.orelse[0]);after=ast.unparse(node.body[-2])
+                                if append=='p.deck.append(candidate)' and after=='self.rng.shuffle(p.deck)':result[eff]=(f,n.args[0].value,3)
+                                elif append=='returned.append(candidate)' and after=='if returned:\n    p.deck.extend(returned)\n    self.rng.shuffle(p.deck)':result[eff]=(f,n.args[0].value,4)
+        if eff and len(node.body)==2 and isinstance(node.body[0],ast.For) and ast.unparse(node.body[1])=='self.rng.shuffle(p.deck)':
+            loop=node.body[0]
+            if not isinstance(loop.iter,ast.Call) or ast.unparse(loop.iter.func)!='range' or len(loop.iter.args)!=1 or not isinstance(loop.iter.args[0],ast.Constant) or type(loop.iter.args[0].value) is not int or not 1<=loop.iter.args[0].value<=4 or len(loop.body)!=3:continue
+            assignment=loop.body[0]
+            if not isinstance(assignment,ast.Assign) or ast.unparse(assignment.targets[0])!='slots' or not isinstance(assignment.value,ast.ListComp):continue
+            comp=assignment.value
+            if len(comp.generators)!=1 or ast.unparse(comp.generators[0].iter)!='enumerate(p.deck)' or ast.unparse(comp.elt)!='j' or len(comp.generators[0].ifs)!=1:continue
+            f=predicate(comp.generators[0].ifs[0],'c')
+            if f and ast.unparse(loop.body[2])=='p.hand.append(p.deck.pop(self.rng.choice(slots)))':result[eff]=(f,loop.iter.args[0].value,2)
+    if len(result)>8:raise ValueError('Filtered operation capacity')
+    return result
+
+FILTERED_PROFILES=compile_filtered_operations()
+for effect in FILTERED_PROFILES:TRAINERS[('supporter',effect)]=85
+
+def filtered_matches(card,descriptor):
+    kind,value=descriptor
+    if kind=='names':return card.name in value
+    if kind=='tools':return card.kind=='tool'
+    if card.kind!='pokemon':return False
+    if kind=='all':return True
+    if kind=='stage1':return card.stage==1
+    if card.stage!=0:return False
+    if kind=='basic_hp':return card.hp<=value
+    if kind=='basic_type':return card.has_type(value)
+    return False
+
+def filtered_mask(card):
+    return sum(1<<i for i,(f,_,_) in enumerate(FILTERED_PROFILES.values()) if filtered_matches(card,f))
+
+def filtered_rule(card):
+    return next(((1<<i,n,mode) for i,(effect,(_,n,mode)) in enumerate(FILTERED_PROFILES.items()) if card.effect==effect),(0,0,0))
+
+def filtered_possible(effect,p):
+    return effect in FILTERED_PROFILES and any(filtered_matches(c,FILTERED_PROFILES[effect][0]) for c in p.deck)
+
+def compile_rotation_operation():
+    body=_source_tree(Battle.use_stadium).body[0].body
+    if [ast.unparse(x) for x in body[-5:-1]]!=['before = p.zone_energy','p.stadium_action_used = True','p.energy_discard[before] += 1','self._advance_zone(p)']:return None
+    guard=body[-6]
+    if not isinstance(guard,ast.If) or not isinstance(guard.test,ast.BoolOp):return None
+    for x in guard.test.values:
+        if isinstance(x,ast.Compare) and ast.unparse(x.left)=='self.stadium.effect' and len(x.ops)==1 and isinstance(x.ops[0],ast.NotEq) and len(x.comparators)==1 and isinstance(x.comparators[0],ast.Constant):
+            return x.comparators[0].value
+    return None
+
+ROTATION_OPERATION=compile_rotation_operation()
+if ROTATION_OPERATION:
+    TRAINERS[('stadium',ROTATION_OPERATION)]=86
+    STADIUM_RULES[ROTATION_OPERATION]=(0,0,0,0,0,0,0)
+
 def field_hp(card):
     return FIELD_HP_PROFILES.get(card.effect,(None,-1,0))[1:]
 
@@ -524,7 +676,8 @@ class CountedRandom(Random):
         return super().getrandbits(k)
 
 class CountedBattle(Battle):
-    def __init__(self,*args,**kwargs):
+    def __init__(self,*args,lineage=None,**kwargs):
+        self.lineage=lineage
         self.coin_count=0
         self.strip_ambiguous_targets=0
         self.strip_ambiguous_actions=0
@@ -558,7 +711,7 @@ def validate_card(c):
 
 # Defaults are private, read-only sentinel data; all non-contract fields remain checked.
 _PLAYER_FIELDS={'deck','energy_types','hand','active','bench','points','turns_taken','energy_used','retreated',
- 'supporter_used','retreat_discount','stadium_used','draw_stadiums_used','discarded_items','discarded_tools',
+ 'supporter_used','retreat_discount','stadium_used','stadium_action_used','draw_stadiums_used','discarded_items','discarded_tools',
  'energy_discard','discarded_pokemon','zone_energy','zone_next','starting_roster'}
 _MON_FIELDS={'card','damage','energy','entered_at','entered_active_at','evolved_at','pre_evolutions','tool','ability_used_turn','status','sleep_coins'}|FIELD_HP_FLAGS
 _PLAYER_DEFAULT=vars(Player([],('water',)))
@@ -599,7 +752,10 @@ class CardIds:
 
 class PreparedCatalog:
     """One bounded, immutable roster cache entry; never retains a Battle or mutable state."""
-    def __init__(self,rosters):
+    def __init__(self,rosters,lineage=None):
+        self.lineage=lineage
+        require(lineage is None or type(lineage) is tuple and all(type(pair) is tuple and len(pair)==2 and all(type(x) is str and x==x.casefold() and x for x in pair) for pair in lineage) and len(dict(lineage))==len(lineage),'Invalid lineage schema')
+        self.lineage_map=dict(lineage or ())
         # Keep strong references to exact frozen objects so identity cannot be recycled.
         self.rosters=tuple(tuple(roster) for roster in rosters)
         self.key=tuple(tuple(map(id,roster)) for roster in self.rosters)
@@ -608,6 +764,9 @@ class PreparedCatalog:
             require(len(roster)==20,'Unsupported roster length')
             for c in roster:
                 if id(c) not in seen:validate_card(c);seen.add(id(c))
+        self.rotation_present=any(c.kind=='stadium' and c.effect==ROTATION_OPERATION for roster in rosters for c in roster)
+        self.skip_rosters=tuple(any(c.kind=='item' and c.effect==SKIP_OPERATION for c in roster) for roster in rosters)
+        require(not any(self.skip_rosters) or lineage is not None,'Canonical lineage required')
         virtual=tuple(tuple(dict.fromkeys(VIRTUAL_PROFILES[c.ability] for c in roster if c.ability in VIRTUAL_PROFILES)) for roster in self.rosters)
         self.virtual_by_roster=tuple(frozenset(v) for v in virtual)
         self.virtual=frozenset(c for entries in virtual for c in entries)
@@ -622,7 +781,7 @@ class PreparedCatalog:
         self._prefix=None;self._raw_prefix=None
     @property
     def prefix(self):
-        if self._prefix is None:self._prefix=tuple(encode_catalog(self.cards))
+        if self._prefix is None:self._prefix=tuple(encode_catalog(self.cards,self.lineage_map))
         return self._prefix
     @property
     def raw_prefix(self):
@@ -635,11 +794,11 @@ class CatalogCache:
         rosters=tuple(p.starting_roster for p in b.players)
         # A cache entry retains the exact immutable roster tuples. On a miss,
         # retain the original identity-key checks and full schema validation.
-        if fast_metadata and self.entry is not None and all(a is z for a,z in zip(rosters,self.entry.rosters)) and len(rosters)==len(self.entry.rosters):
+        if fast_metadata and self.entry is not None and all(a is z for a,z in zip(rosters,self.entry.rosters)) and len(rosters)==len(self.entry.rosters) and self.entry.lineage==b.lineage:
             return self.entry
         require(all(type(r) is tuple for r in rosters),'Unsupported roster schema')
         key=tuple(tuple(map(id,roster)) for roster in rosters)
-        if self.entry is None or self.entry.key!=key:self.entry=PreparedCatalog(rosters)
+        if self.entry is None or self.entry.key!=key or self.entry.lineage!=b.lineage:self.entry=PreparedCatalog(rosters,b.lineage)
         return self.entry
 
 def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True,fast_state_checks=True,fast_inventory=True,fast_boundary=True):
@@ -711,6 +870,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
             missing=roster-present
             require(not (present-roster) and all(cards[k].kind in ('supporter','stadium') for k in missing),'Physical inventory mismatch')
             missing_total.update(missing)
+        require(type(p.stadium_action_used) is bool and (not p.stadium_action_used or cat.rotation_present),'Unsupported rotation state')
         require(p.draw_stadiums_used<=DRAW_STADIUMS.keys(),'Unsupported stadium use state')
         require(all(c.kind=='tool' and c.effect in TOOL_RULES for c in p.discarded_tools),'Invalid tool discard')
         for m in mons:
@@ -729,8 +889,8 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
             require(m.tool is None or m.tool.kind=='tool' and m.tool.effect in TOOL_RULES,'Unsupported attached tool')
             require(type(m.damage) is int and 0<=m.damage<m.max_hp and len(m.energy)<=256 and -1<=m.ability_used_turn<b.turn and
                 type(m.energy) is list and all(type(e) is str and e in KINDS[:8] for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
-                m.card.kind=='pokemon' and len(m.pre_evolutions)==m.card.stage and all(c.kind=='pokemon' and c.stage==k for k,c in enumerate(m.pre_evolutions)) and
-                all(child.evolves_from.casefold()==parent.name.casefold() for parent,child in zip(m.pre_evolutions,(*m.pre_evolutions[1:],m.card))), 'Unsupported in-play values')
+                m.card.kind=='pokemon' and valid_stack(m,cat,i), 'Unsupported in-play values')
+        if cat.skip_rosters[i]:require(sum(m.card.stage==2 and len(m.pre_evolutions)==1 for m in mons)<=sum(c.kind=='item' and c.effect==SKIP_OPERATION for c in p.discarded_items),'Skipped stack without consumed item')
     if fast_boundary and fast_validation:
         require(stadium_idx is None or stadium_missing>0,'Stadium inventory mismatch')
     else:
@@ -741,7 +901,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
 def player_row(p,ids,*,out=None,fast=False):
     zone=p.energy_types[0]
     discarded=map(p.energy_discard.__getitem__,KINDS[:8]) if fast else (p.energy_discard[e] for e in KINDS[:8])
-    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),len(p.energy_types),*(IDS[e] for e in p.energy_types),*([-1]*(3-len(p.energy_types))),-1 if p.zone_energy is None else IDS[p.zone_energy],IDS[p.zone_next],*discarded,int(p.supporter_used),p.retreat_discount,int(p.stadium_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
+    result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),len(p.energy_types),*(IDS[e] for e in p.energy_types),*([-1]*(3-len(p.energy_types))),-1 if p.zone_energy is None else IDS[p.zone_energy],IDS[p.zone_next],*discarded,int(p.supporter_used),p.retreat_discount,int(p.stadium_used)+2*int(p.stadium_action_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
     if out is not None:
         out.extend(result)
         result=out
@@ -767,13 +927,14 @@ def tape_for(b):
     raw=rng.getrandbits(MAX_WORDS*32).to_bytes(MAX_WORDS*4,'little')
     return list(struct.unpack(f'<{MAX_WORDS}i',raw))
 
-def encode_catalog(cards):
+def encode_catalog(cards,lineage_map=None):
+    lineage_map=lineage_map or {}
     out=[VERSION,len(cards)]
     names={name:i for i,name in enumerate(dict.fromkeys(c.name.casefold() for c in cards))}
     positions={c:i for i,c in enumerate(cards)}
     for c in cards:
         kind=TRAINERS.get((c.kind,c.effect),0)
-        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2],*field_hp(c),SCOPED_PARAMETERS.get(c.effect,-1)])
+        out.extend([kind,c.stage,names[c.name.casefold()],names.get(c.evolves_from.casefold(),-1),c.hp,c.points,c.retreat,CARD_IDS.get(c.element,0),CARD_IDS.get(c.second_type,-1),CARD_IDS[c.weakness] if c.weakness else -1,len(c.attacks),*MOBILITY.get(c.effect,(-2,0,0)),PASSIVE.get(c.ability,0),*STADIUM_RULES.get(c.effect,(0,0,0,0,0,0,0)),int(c.is_ex),int(Battle.targeted_search_matches('poke_mart_guy',c)),*HEAL_RULES.get(c.effect,(0,0,-1,-1,0)),*TOOL_RULES.get(c.effect,tool_rule()),int(c.name=='Pikachu ex'),search_mask(c),int(c.name in BLUE_NAMES)+2*int(c.name=='Araquanid'),*ABILITY_RULES.get(c.ability,(-1,0,0,0,0,0)),grant_mask(c),*GRANT_PROFILES.get(c.effect,(None,-1,0))[1:],int(c in VIRTUAL_CARDS),positions.get(VIRTUAL_PROFILES.get(c.ability),-1),hand_mask(c),transfer_mask(c),TRANSFER_PROFILES.get(c.effect,(None,None,-1))[2],*field_hp(c),SCOPED_PARAMETERS.get(c.effect,-1),names.get(lineage_map.get(c.evolves_from.casefold(),''),-1) if c.kind=='pokemon' and c.stage==2 else -1,filtered_mask(c),*filtered_rule(c)])
         for a in c.attacks:
             counts=Counter(a.cost)
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
@@ -889,9 +1050,9 @@ def pilot_turn(b):
     supporter=next((c for c in p.hand if c.kind=='supporter' and (c.effect in ('research','copycat') or c.effect=='serenas_choice' and p.deck or switch_target(c,foe) is not None or c.effect=='leaf' and p.bench and p.active.can_retreat and best_attack(p.active) is None and p.active.card.retreat>0)),None)
     if supporter is not None:b.play_trainer(supporter,switch_target(supporter,foe))
     else:
-        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck) or grant_target(c.effect,p) is not None or c.effect in RESET_HAND and len(foe.hand)>max(0,RESET_HAND[c.effect]-foe.points))),None)
+        supporter=next((c for c in p.hand if c.kind=='supporter' and (heal_target(c,p) is not None or c.effect=='poke_mart_guy' and b.targeted_search_possible(c) or c.effect=='rising_star' and rising_target(p) is not None or own_switch_target(c.effect,p,foe) is not None or c.effect in SEARCH_TRAINERS and any(search_mask(x)&SEARCH_TRAINERS[c.effect] for x in p.deck) or grant_target(c.effect,p) is not None or c.effect in RESET_HAND and len(foe.hand)>max(0,RESET_HAND[c.effect]-foe.points) or filtered_possible(c.effect,p))),None)
         if supporter is not None:
-            target=grant_target(supporter.effect,p) if supporter.effect in GRANT_PROFILES else rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS,*RESET_HAND) else p.active
+            target=grant_target(supporter.effect,p) if supporter.effect in GRANT_PROFILES else rising_target(p) if supporter.effect=='rising_star' else own_switch_target(supporter.effect,p,foe) if supporter.effect in ('blues_provocation','skyla','lyra','lana') else None if supporter.effect in ('irida','poke_mart_guy',*SEARCH_TRAINERS,*RESET_HAND,*FILTERED_PROFILES) else p.active
             b.play_trainer(supporter,target)
     item=next((c for c in p.hand if c.kind=='item' and switch_target(c,foe) is not None),None)
     if item is not None:b.play_trainer(item,switch_target(item,foe))
@@ -924,6 +1085,16 @@ def pilot_turn(b):
     for c in tuple(p.hand):
         if len(p.bench)<3 and c.kind=='pokemon' and c.stage==0:b.bench_basic(c)
     if p.turns_taken>1:
+        if b.lineage is not None:
+            line_map=dict(b.lineage)
+            for m in p.all_in_play():
+                if m.card.stage!=0 or m.entered_at==b.turn or m.evolved_at==b.turn:continue
+                item=next((c for c in p.hand if c.kind=='item' and c.effect==SKIP_OPERATION),None)
+                if item is None:break
+                evo=next((c for c in p.hand if c.kind=='pokemon' and c.stage==2 and line_map.get(c.evolves_from.casefold(),'')==m.card.name.casefold() and c.hp>m.damage),None)
+                if evo is not None:
+                    b.rare_candy(item,m,evo,line_map)
+                    if b.finished:b.end_turn();return
         for m in p.all_in_play():
             if m.entered_at==b.turn or m.evolved_at==b.turn:continue
             evo=next((c for c in p.hand if c.kind=='pokemon' and c.stage==m.card.stage+1 and c.evolves_from.casefold()==m.hand_parent() and c.hp>m.damage),None)
@@ -949,6 +1120,8 @@ def pilot_turn(b):
             if target is not None:
                 b.play_trainer(c,target)
                 if b.finished:b.end_turn();return
+    if b.stadium and b.stadium.effect==ROTATION_OPERATION and p.zone_energy and not p.energy_used and not p.stadium_action_used and len(p.energy_types)>1 and p.active.card.has_type(p.zone_next) and not p.active.card.has_type(p.zone_energy):
+        b.use_stadium()
     if not (b.turn==0 and b.current==b.first):b.attach(p.active)
     if b.finished:b.end_turn();return
     if p.active.can_retreat and best_attack(p.active) is None and p.bench:
@@ -979,7 +1152,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_815
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_820
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
