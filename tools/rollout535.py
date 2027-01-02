@@ -563,7 +563,7 @@ class CatalogCache:
         if self.entry is None or self.entry.key!=key:self.entry=PreparedCatalog(rosters)
         return self.entry
 
-def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True,fast_state_checks=True,fast_inventory=True):
+def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True,fast_state_checks=True,fast_inventory=True,fast_boundary=True):
     require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
             and b.winner is None and type(b.rng) is CountedRandom and len(b.players)==2 and
             0<=b.turn<MAX_TURNS and b.first in (0,1) and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
@@ -572,7 +572,11 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
     if profile is not None:profile['catalog']=perf_counter()-t;t=perf_counter()
     cards,ids=cat.cards,cat.ids
     require(b.stadium is None or b.stadium in ids and b.stadium.effect in STADIUM_RULES,'Unsupported stadium')
-    missing_total=[0]*len(cards) if fast_validation else Counter()
+    # Reuse only values derived from the current boundary, never mutable state across calls.
+    stadium_idx=ids[b.stadium] if b.stadium is not None and fast_boundary else None
+    expected_flags=tuple((flag,bool(b.stadium and FIELD_HP_PROFILES.get(b.stadium.effect,(None,))[0]==flag)) for flag in FIELD_HP_FLAGS) if fast_boundary else ()
+    stadium_missing=0
+    missing_total=None if fast_boundary and fast_validation else ([0]*len(cards) if fast_validation else Counter())
     for i,p in enumerate(b.players):
         require(type(p) is Player and type(p.energy_types) is tuple,'Unsupported energy zone')
         zones=zone_types(p.energy_types);state=vars(p)
@@ -617,7 +621,9 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
             else:
                 valid=all(n==0 or n>0 and allowed for n,allowed in zip(remaining,cat.missing_allowed))
             require(valid,'Physical inventory mismatch')
-            if b.stadium is not None:
+            if fast_boundary:
+                if stadium_idx is not None:stadium_missing+=remaining[stadium_idx]
+            elif b.stadium is not None:
                 k=ids[b.stadium];missing_total[k]+=remaining[k]
         else:
             try:present=Counter(ids[c] for c in physical)
@@ -632,7 +638,11 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
             state=vars(m)
             require(type(m) is InPlay and state.keys()==_MON_DEFAULT.keys() and
                 (all(map(eq,_MON_GET(state),_MON_VALUES)) if fast_state_checks else all(state[k]==v for k,v in _MON_OTHER)),'Unsupported in-play effect')
-            require(all(type(getattr(m,flag)) is bool and getattr(m,flag)==bool(b.stadium and FIELD_HP_PROFILES.get(b.stadium.effect,(None,))[0]==flag) for flag in FIELD_HP_FLAGS),'Unsupported continuous modifier state')
+            if fast_boundary:
+                for flag,expected in expected_flags:
+                    require(getattr(m,flag) is expected,'Unsupported continuous modifier state')
+            else:
+                require(all(type(getattr(m,flag)) is bool and getattr(m,flag)==bool(b.stadium and FIELD_HP_PROFILES.get(b.stadium.effect,(None,))[0]==flag) for flag in FIELD_HP_FLAGS),'Unsupported continuous modifier state')
             require(type(m.status) is str and m.status in ('','asleep') and type(m.sleep_coins) is int
                     and m.sleep_coins in (1,2) and (m.status=='asleep' or m.sleep_coins==1)
                     and (m is p.active or not m.status)
@@ -642,7 +652,10 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
                 type(m.energy) is list and all(type(e) is str and e in KINDS[:8] for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
                 m.card.kind=='pokemon' and len(m.pre_evolutions)==m.card.stage and all(c.kind=='pokemon' and c.stage==k for k,c in enumerate(m.pre_evolutions)) and
                 all(child.evolves_from.casefold()==parent.name.casefold() for parent,child in zip(m.pre_evolutions,(*m.pre_evolutions[1:],m.card))), 'Unsupported in-play values')
-    require(b.stadium is None or missing_total[ids[b.stadium]]>0,'Stadium inventory mismatch')
+    if fast_boundary and fast_validation:
+        require(stadium_idx is None or stadium_missing>0,'Stadium inventory mismatch')
+    else:
+        require(b.stadium is None or missing_total[ids[b.stadium]]>0,'Stadium inventory mismatch')
     if profile is not None:profile['dynamic_validation']=perf_counter()-t
     return cat if prepared else (cards,ids)
 
@@ -688,8 +701,8 @@ def encode_catalog(cards):
             delta=group_deltas(a.effect,c,cards);out.extend([len(delta),*delta,*hand_metric(a),ENTRY_PROFILES.get(a.effect,0),*GIFT_PROFILES.get(a.effect,(0,-1,0)),*RANDOM_BOARD_PROFILES.get(a.effect,(0,0)),RANDOM_BENCH_PROFILES.get(a.effect,0)])
     return out
 
-def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
-    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_state_checks=fast_state_checks,fast_inventory=fast_inventory);ids=cat.ids
+def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True,fast_boundary=True):
+    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_state_checks=fast_state_checks,fast_inventory=fast_inventory,fast_boundary=fast_boundary);ids=cat.ids
     t=perf_counter() if profile is not None else 0
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
@@ -887,11 +900,11 @@ class NativeRollout:
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
-    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True):
+    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True,fast_inventory=True,fast_boundary=True):
         from time import perf_counter
         t=perf_counter() if profile is not None else 0
         state=b.rng.getstate() if fast_bridge else None
-        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization,fast_state_checks=fast_state_checks,fast_inventory=fast_inventory)
+        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization,fast_state_checks=fast_state_checks,fast_inventory=fast_inventory,fast_boundary=fast_boundary)
         if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
