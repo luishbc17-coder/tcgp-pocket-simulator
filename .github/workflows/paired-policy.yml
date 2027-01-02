@@ -43,14 +43,16 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
-      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
+      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so /tmp/libprojection525.so
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: coverage805
+          name: coverage810
           path: |
-            coverage805.json
-            registered805.json
-            registry805.json
+            coverage810.json
+            registered810.json
+            registry810.json
+            hybrid810.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -75,8 +77,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout805-${{ matrix.worker }}
-          path: rollout805-*.json
+          name: rollout810-${{ matrix.worker }}
+          path: rollout810-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -88,22 +90,23 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout805-*
+          pattern: rollout810-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage805
+          name: coverage810
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics805
+          name: metrics810
           path: |
-            metrics805.json
-            coverage805.json
-            registered805.json
-            registry805.json
-            rollout805-*.json
+            metrics810.json
+            coverage810.json
+            registered810.json
+            registry810.json
+            hybrid810.json
+            rollout810-*.json
           if-no-files-found: error
 
 
