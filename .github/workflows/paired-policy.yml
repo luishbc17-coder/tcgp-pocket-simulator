@@ -2,7 +2,7 @@ name: Native rollout temporary-state lifecycle and registry audit
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/rollout535.py','tools/rollout_benchmark535.py','tests/test_rollout535.py','native/rollout535.rs','.github/workflows/paired-policy.yml']
+    paths: ['tools/rollout535.py','tools/rollout_benchmark535.py','tests/test_rollout535.py','native/rollout535.rs','tools/projection525.py','.github/workflows/paired-policy.yml']
 permissions:
   contents: read
   actions: read
@@ -34,19 +34,24 @@ jobs:
           rustc --edition=2021 --test native/rollout535.rs -o /tmp/rollout535-tests
           /tmp/rollout535-tests
           rustc --edition=2021 --crate-type cdylib -O native/rollout535.rs -o /tmp/librollout535.so
-          ROLLOUT535_LIB=/tmp/librollout535.so python -m unittest discover -s tests -p test_rollout535.py -v
+          rustc --edition=2021 --test native/projection525.rs -o /tmp/projection525-tests
+          /tmp/projection525-tests
+          rustc --edition=2021 --crate-type cdylib -O native/projection525.rs -o /tmp/libprojection525.so
+          PROJECTION525_LIB=/tmp/libprojection525.so ROLLOUT535_LIB=/tmp/librollout535.so python -m unittest discover -s tests -p test_rollout535.py -v
           python -m pip install -r requirements.txt
+          PROJECTION525_LIB=/tmp/libprojection525.so python -m unittest discover -s tests -p test_projection525.py -v
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52905169813 -n inputs459 -D checkpoint-inputs
-      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so
+      - run: PYTHONPATH=.:tools:audit-ref:audit-ref/tools python -m tools.rollout_benchmark535 coverage checkpoint-inputs/prior/cards.json /tmp/librollout535.so /tmp/libprojection525.so
       - uses: actions/upload-artifact@v4
         with:
-          name: coverage770
+          name: coverage775
           path: |
-            coverage770.json
-            registered770.json
-            registry770.json
+            coverage775.json
+            registered775.json
+            registry775.json
+            hybrid775.json
           if-no-files-found: error
   measure:
     needs: verify
@@ -71,8 +76,8 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: rollout770-${{ matrix.worker }}
-          path: rollout770-*.json
+          name: rollout775-${{ matrix.worker }}
+          path: rollout775-*.json
           if-no-files-found: error
   report:
     needs: measure
@@ -84,22 +89,23 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          pattern: rollout770-*
+          pattern: rollout775-*
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          name: coverage770
+          name: coverage775
       - run: python -m tools.rollout_benchmark535 report
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: metrics770
+          name: metrics775
           path: |
-            metrics770.json
-            coverage770.json
-            registered770.json
-            registry770.json
-            rollout770-*.json
+            metrics775.json
+            coverage775.json
+            registered775.json
+            registry775.json
+            hybrid775.json
+            rollout775-*.json
           if-no-files-found: error
 
 
