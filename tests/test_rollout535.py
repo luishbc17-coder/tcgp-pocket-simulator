@@ -31,6 +31,47 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(coverage_priority(rows,budget=0)['conditional_additional'],0)
         with self.assertRaises(ValueError):coverage_priority(rows+[rows[0]])
 
+    def test_hybrid_projection_cache_bounded_and_immutable(self):
+        from tools.projection525 import CachedProjection,python_projection
+        calls=[]
+        def backend(*args):
+            calls.append(args);return python_projection(*args)
+        cache=CachedProjection(backend,capacity=2,row_capacity=4)
+        rows=[(0,(2,),0,-1)]
+        args=(rows,2,False,False,1,0,0,1)
+        result=cache(*args)
+        self.assertEqual(result,(((0,(2,),0,-1),(0,(2,2),0,-1)),))
+        self.assertIs(cache(*args),result)
+        self.assertEqual(len(calls),1)
+        with self.assertRaises(TypeError):result[0][0][0]=7
+        for i in (1,2,3):
+            cache(rows,2,False,False,1,0,i,1)
+        self.assertLessEqual(len(cache.cache),2)
+        self.assertLessEqual(cache.rows,4)
+        self.assertEqual(cache.stats['calls'],cache.stats['hits']+cache.stats['backend_calls'])
+        self.assertGreater(cache.stats['evictions'],0)
+        other=CachedProjection(backend,capacity=1,row_capacity=1)
+        other(*args);other(*args)
+        self.assertEqual(other.stats['oversize'],2);self.assertFalse(other.cache)
+
+    def test_hybrid_registry_pair_schedule_and_full_python_state(self):
+        from tools.rollout_benchmark535 import hybrid_registry_pairs,hybrid_summary
+        from tools.projection525 import python_projection
+        specs={}
+        for i in range(4):
+            b=fixture(882800000+i,0);p=b.players[0]
+            specs[str(i)]=(list(p.starting_roster),p.energy_types)
+        rows,summary=hybrid_registry_pairs(specs,backend=python_projection)
+        self.assertEqual(summary['passed'],8,rows)
+        self.assertEqual(summary['failed'],0)
+        self.assertEqual(set(summary['all_games_exact_decks']),set(specs))
+        self.assertGreater(summary['exact_boundary_count'],8)
+        self.assertGreater(summary['backend_calls'],0)
+        self.assertGreater(summary['cache_hits'],0)
+        self.assertFalse(summary['native_backend'])
+        self.assertEqual(summary['verdict'],'PARITY_PILOT_ONLY_NOT_RELEASE')
+        with self.assertRaises(ValueError):hybrid_summary(rows[:-1],specs,False)
+
     def test_registry_smoke_keeps_all_rosters_and_seats(self):
         from tools.rollout_benchmark535 import python_registry_smoke
         from battle_engine import RuleAgent
