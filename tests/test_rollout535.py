@@ -740,6 +740,38 @@ class TestRollout535(unittest.TestCase):
             self.assertEqual(b.finished,terminal)
             if native:self.assertEqual(native(strip(*args)),reference(strip(*args)))
 
+    def test_strip_owner_equality_collision(self):
+        from dataclasses import replace
+        from tools.rollout535 import STRIP_PROFILES,safe_strip_target
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        effect=next(iter(STRIP_PROFILES))
+        def build(alt=False):
+            b=self.mobility_duel(trainer=effect);p,foe=b.players
+            tr=p.hand[0];p.hand[0]=replace(tr,kind='item')
+            p.starting_roster=tuple(p.hand[0] if c is tr else c for c in p.starting_roster)
+            old=p.active.card;p.active.card=foe.active.card
+            p.starting_roster=tuple(p.active.card if c is old else c for c in p.starting_roster)
+            template=foe.deck.pop();tool=replace(template,kind='tool',effect='giant_cape',attacks=(),hp=0,points=0)
+            foe.starting_roster=tuple(tool if c is template else c for c in foe.starting_roster)
+            template=p.deck.pop();p.starting_roster=tuple(tool if c is template else c for c in p.starting_roster)
+            p.active.tool=tool;foe.active.tool=tool
+            if alt:
+                template=foe.deck.pop();foe.starting_roster=tuple(tool if c is template else c for c in foe.starting_roster)
+                foe.bench[1].tool=tool
+            return b
+        for alternate in (False,True):
+            b=build(alternate);p,foe=b.players
+            self.assertIsNot(p.active,foe.active);self.assertEqual(p.active,foe.active)
+            self.assertIs(safe_strip_target(b,p,foe),foe.bench[1] if alternate else None)
+            b=build(alternate);p,foe=b.players
+            self.assertEqual(pack(b),list(pack(b,raw_array=True)))
+            pilot_turn(b)
+            self.assertIsNotNone(p.active.tool);self.assertIsNotNone(foe.active.tool)
+            self.assertEqual(len(p.discarded_tools),0);self.assertEqual(len(foe.discarded_tools),int(alternate))
+            self.assertEqual(b.strip_ambiguous_targets,1);self.assertEqual(b.strip_ambiguous_actions,int(not alternate))
+            self.assertEqual(pack(b),pack(b,fast_validation=False))
+            if native:self.assertEqual(native(build(alternate)),reference(build(alternate)))
+
     def test_inventory_validation_exact_on_invalid_states(self):
         from dataclasses import replace
         cache=CatalogCache()
