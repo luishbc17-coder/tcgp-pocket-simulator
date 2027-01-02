@@ -11,6 +11,7 @@ import json
 from collections import Counter
 from dataclasses import fields
 from random import Random
+from operator import itemgetter,eq
 from time import perf_counter
 from battle_engine import Attack,Battle,Card,InPlay,Player,MAX_TURNS
 
@@ -178,6 +179,12 @@ _PLAYER_DEFAULT=vars(Player([],('water',)))
 _MON_DEFAULT=vars(InPlay(None))
 _PLAYER_OTHER=tuple((k,v) for k,v in _PLAYER_DEFAULT.items() if k not in _PLAYER_FIELDS)
 _MON_OTHER=tuple((k,v) for k,v in _MON_DEFAULT.items() if k not in _MON_FIELDS)
+# Fixed schema projections: retain the same equality tests and ordering, without
+# per-field generator overhead. Only used after the full schema key check.
+_PLAYER_GET=itemgetter(*(k for k,_ in _PLAYER_OTHER))
+_PLAYER_VALUES=tuple(v for _,v in _PLAYER_OTHER)
+_MON_GET=itemgetter(*(k for k,_ in _MON_OTHER))
+_MON_VALUES=tuple(v for _,v in _MON_OTHER)
 
 def required_zone(c):
     return {KINDS[ATTACH_ATTACKS[a.effect][1]] for a in c.attacks if a.effect in ATTACH_ATTACKS and ATTACH_ATTACKS[a.effect][2]==2}
@@ -239,7 +246,7 @@ class CatalogCache:
         if self.entry is None or self.entry.key!=key:self.entry=PreparedCatalog(rosters)
         return self.entry
 
-def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True):
+def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast_metadata=True,fast_state_checks=True):
     require(type(b) is CountedBattle and MAX_TURNS==30 and not b.finished and not b._in_turn
             and b.winner is None and type(b.rng) is CountedRandom and len(b.players)==2 and
             0<=b.turn<MAX_TURNS and b.first in (0,1) and b.current==(b.first+b.turn)%2,'Unsupported checkpoint boundary')
@@ -253,7 +260,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
         require(type(p) is Player and len(p.energy_types)==1 and p.energy_types[0] in KINDS[:8],'Unsupported energy zone')
         zone=p.energy_types[0];state=vars(p)
         require(cat.zone_requirements[i]<={zone},'Required Energy Zone missing')
-        require(state.keys()==_PLAYER_DEFAULT.keys() and all(state[k]==v for k,v in _PLAYER_OTHER),'Unsupported player effect state')
+        require(state.keys()==_PLAYER_DEFAULT.keys() and (all(map(eq,_PLAYER_GET(state),_PLAYER_VALUES)) if fast_state_checks else all(state[k]==v for k,v in _PLAYER_OTHER)),'Unsupported player effect state')
         require(p.zone_next==zone and p.zone_energy in (None,zone) and p.active is not None and
                 len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30 and 0<=p.retreat_discount<=40,'Invalid board')
         require(all(k in KINDS[:8] and type(v) is int and 0<=v<=512 for k,v in p.energy_discard.items()) and sum(p.energy_discard.values())<=512,'Unsupported discarded energy')
@@ -286,7 +293,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
         for m in mons:
             state=vars(m)
             require(type(m) is InPlay and state.keys()==_MON_DEFAULT.keys() and
-                all(state[k]==v for k,v in _MON_OTHER),'Unsupported in-play effect')
+                (all(map(eq,_MON_GET(state),_MON_VALUES)) if fast_state_checks else all(state[k]==v for k,v in _MON_OTHER)),'Unsupported in-play effect')
             require(type(m.status) is str and m.status in ('','asleep') and type(m.sleep_coins) is int
                     and m.sleep_coins in (1,2) and (m.status=='asleep' or m.sleep_coins==1)
                     and (m is p.active or not m.status)
@@ -340,8 +347,8 @@ def encode_catalog(cards):
             out.extend([len(a.cost),*(counts[e] for e in KINDS[:8]),a.damage,EFFECTS.index(a.effect),*COIN_RULES.get(a.effect,(0,0,-1,0,0)),*DAMAGE_RULES.get(a.effect,(0,0,0,0)),*DISCARD_RULES.get(a.effect,(0,0,-1)),*AFTER_RULES.get(a.effect,(0,0,0)),*RECOIL_RULES.get(a.effect,(0,0)),*ATTACH_ATTACKS.get(a.effect,(0,-1,0,0,0)),SEARCH_ATTACKS.get(a.effect,0),MOBILITY_ATTACKS.get(a.effect,0),*BENCH_GRANTS.get(a.effect,(0,-1)),SLEEP_RULES.get(a.effect,0)])
     return out
 
-def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True):
-    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata);ids=cat.ids
+def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=True,rng_state=None,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True):
+    cat=preflight(b,cache,prepared=True,profile=profile,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_state_checks=fast_state_checks);ids=cat.ids
     t=perf_counter() if profile is not None else 0
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
@@ -510,11 +517,11 @@ class NativeRollout:
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
         self.cache=CatalogCache();self.rng_scratch=Random(0)
-    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True):
+    def __call__(self,b,profile=None,use_cache=True,reuse_rng=True,fast_bridge=True,fast_validation=True,fast_metadata=True,fast_serialization=True,fast_state_checks=True):
         from time import perf_counter
         t=perf_counter() if profile is not None else 0
         state=b.rng.getstate() if fast_bridge else None
-        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization)
+        data=pack(b,raw_array=True,cache=self.cache if use_cache else None,profile=profile,rng_scratch=self.rng_scratch if reuse_rng else None,fast_bridge=fast_bridge,rng_state=state,fast_validation=fast_validation,fast_metadata=fast_metadata,fast_serialization=fast_serialization,fast_state_checks=fast_state_checks)
         if profile is not None:profile['preflight_pack_rng']=perf_counter()-t;t=perf_counter()
         if data.itemsize!=4:raise ValueError('Unsupported int32 buffer')
         arr=(ctypes.c_int32*len(data)).from_buffer(data)
