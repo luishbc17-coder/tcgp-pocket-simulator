@@ -36,7 +36,9 @@ def metadata_blockers(c):
         errors.add('second_type' if c.second_type or 'dual_type' in c.tags else 'card_type')
     return errors
 
-VERSION=820
+VERSION=830
+LEGACY_RESOURCE_WIDTH=8
+MAX_RESOURCE_WIDTH=len(KINDS)
 MAX_WORDS=2048
 EFFECTS=('', 'coin_bonus_30','bench_plus_30','heal_self_30','draw_1','rabbit_jumping','slam_20_twice','two_coins_30_each','three_coins_20_each','psychic_blaster','tail_strike','stadium_plus_40')
 # (base flips, per supporting ability, typed-energy index or -1, per-head damage or -1 printed, add/replace)
@@ -822,7 +824,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
         require(state.keys()==_PLAYER_DEFAULT.keys() and (all(map(eq,_PLAYER_GET(state),_PLAYER_VALUES)) if fast_state_checks else all(state[k]==v for k,v in _PLAYER_OTHER)),'Unsupported player effect state')
         require(p.zone_next in zones and p.zone_energy in (None,*zones) and p.active is not None and
                 len(p.bench)<=3 and len(p.hand)<=10 and 0<=p.points<3 and 0<=p.turns_taken<=30 and 0<=p.retreat_discount<=40,'Invalid board')
-        require(all(k in KINDS[:8] and type(v) is int and 0<=v<=512 for k,v in p.energy_discard.items()) and sum(p.energy_discard.values())<=512,'Unsupported discarded energy')
+        require(all(k in KINDS and type(v) is int and 0<=v<=512 for k,v in p.energy_discard.items()) and sum(p.energy_discard.values())<=512,'Unsupported discarded energy')
         mons=p.all_in_play()
         physical=[*p.deck,*p.hand,*p.discarded_pokemon,*p.discarded_items,*p.discarded_tools]
         if fast_inventory and fast_validation:
@@ -888,7 +890,7 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
                     and not (m.status and (m.ability=='immunity' or Battle.steel_apron_protects(m))),'Unsupported temporary state')
             require(m.tool is None or m.tool.kind=='tool' and m.tool.effect in TOOL_RULES,'Unsupported attached tool')
             require(type(m.damage) is int and 0<=m.damage<m.max_hp and len(m.energy)<=256 and -1<=m.ability_used_turn<b.turn and
-                type(m.energy) is list and all(type(e) is str and e in KINDS[:8] for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
+                type(m.energy) is list and all(type(e) is str and e in KINDS for e in m.energy) and -1<=m.entered_at<=b.turn and -1<=m.entered_active_at<=b.turn and -1<=m.evolved_at<=b.turn and
                 m.card.kind=='pokemon' and valid_stack(m,cat,i), 'Unsupported in-play values')
         if cat.skip_rosters[i]:require(sum(m.card.stage==2 and len(m.pre_evolutions)==1 for m in mons)<=sum(c.kind=='item' and c.effect==SKIP_OPERATION for c in p.discarded_items),'Skipped stack without consumed item')
     if fast_boundary and fast_validation:
@@ -898,9 +900,22 @@ def preflight(b,cache=None,prepared=False,profile=None,fast_validation=True,fast
     if profile is not None:profile['dynamic_validation']=perf_counter()-t
     return cat if prepared else (cards,ids)
 
-def player_row(p,ids,*,out=None,fast=False):
+def resource_width(b):
+    """Fixed for one continuation; source categories remain unchanged.
+
+    Extra attached/discarded resources are transported independently of the
+    source list. Existing checkpoints retain their original frame layout.
+    """
+    extra=KINDS[LEGACY_RESOURCE_WIDTH:]
+    return MAX_RESOURCE_WIDTH if any(
+        any(p.energy_discard[e] for e in extra) or
+        any(e in extra for m in p.all_in_play() for e in m.energy)
+        for p in b.players) else LEGACY_RESOURCE_WIDTH
+
+def player_row(p,ids,*,out=None,fast=False,width=LEGACY_RESOURCE_WIDTH):
+    if width not in (LEGACY_RESOURCE_WIDTH,MAX_RESOURCE_WIDTH):raise ValueError('Invalid resource width')
     zone=p.energy_types[0]
-    discarded=map(p.energy_discard.__getitem__,KINDS[:8]) if fast else (p.energy_discard[e] for e in KINDS[:8])
+    discarded=map(p.energy_discard.__getitem__,KINDS[:width]) if fast else (p.energy_discard[e] for e in KINDS[:width])
     result=[IDS[zone],p.points,p.turns_taken,int(p.energy_used),int(p.retreated),int(p.zone_energy is not None),len(p.energy_types),*(IDS[e] for e in p.energy_types),*([-1]*(3-len(p.energy_types))),-1 if p.zone_energy is None else IDS[p.zone_energy],IDS[p.zone_next],*discarded,int(p.supporter_used),p.retreat_discount,int(p.stadium_used)+2*int(p.stadium_action_used),sum(DRAW_STADIUMS[e] for e in p.draw_stadiums_used)]
     if out is not None:
         out.extend(result)
@@ -918,9 +933,9 @@ def player_row(p,ids,*,out=None,fast=False):
     for m in p.bench:result.extend(mon(m))
     return result
 
-def frame(b,ids,initial_coins,initial_words):
+def frame(b,ids,initial_coins,initial_words,width=LEGACY_RESOURCE_WIDTH):
     return [b.turn,b.current,b.first,-1 if b.winner is None else b.winner,int(b.finished),b.coin_count-initial_coins,b.rng.words-initial_words,-1 if b.stadium is None else ids[b.stadium],
-            *player_row(b.players[0],ids),*player_row(b.players[1],ids)]
+            *player_row(b.players[0],ids,width=width),*player_row(b.players[1],ids,width=width)]
 
 def tape_for(b):
     rng=Random();rng.setstate(b.rng.getstate())
@@ -947,12 +962,13 @@ def pack(b,raw_array=False,cache=None,profile=None,rng_scratch=None,fast_bridge=
     direct=raw_array and fast_bridge
     out=cat.raw_prefix[:] if direct else list(cat.prefix)
     if profile is not None:profile['catalog_encoding']=perf_counter()-t;t=perf_counter()
+    width=resource_width(b)
     if fast_serialization:
-        state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium]]
-        for p in b.players:player_row(p,ids,out=state,fast=True)
+        state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],width]
+        for p in b.players:player_row(p,ids,out=state,fast=True,width=width)
         state.append(MAX_WORDS)
     else:
-        state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],*player_row(b.players[0],ids),*player_row(b.players[1],ids),MAX_WORDS]
+        state=[b.turn,b.current,b.first,-1 if b.stadium is None else ids[b.stadium],width,*player_row(b.players[0],ids,width=width),*player_row(b.players[1],ids,width=width),MAX_WORDS]
     out.extend(array('i',state) if direct else state)
     if profile is not None:profile['state_serialization']=perf_counter()-t;t=perf_counter()
     if raw_array:
@@ -1142,9 +1158,10 @@ def rng_after(state,n,rng_scratch=None):
 
 def reference(b,cache=None):
     _,ids=preflight(b,cache);start=b.coin_count;words=b.rng.words;state=b.rng.getstate()
-    trace=[frame(b,ids,start,words)]
+    width=resource_width(b)
+    trace=[frame(b,ids,start,words,width)]
     while not b.finished:
-        pilot_turn(b);trace.append(frame(b,ids,start,words))
+        pilot_turn(b);trace.append(frame(b,ids,start,words,width))
     consumed=trace[-1][6]
     if consumed>MAX_WORDS:raise ValueError('RNG tape exhausted')
     if rng_after(state,consumed)!=b.rng.getstate():raise ValueError('Unmodeled RNG consumption')
@@ -1152,7 +1169,7 @@ def reference(b,cache=None):
 
 class NativeRollout:
     def __init__(self,path):
-        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_820
+        self.lib=ctypes.CDLL(str(path));self.fn=self.lib.rollout_830
         self.fn.argtypes=(ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t,ctypes.POINTER(ctypes.c_int32),ctypes.c_size_t)
         self.fn.restype=ctypes.c_ssize_t
         self.out=(ctypes.c_int32*131072)()
