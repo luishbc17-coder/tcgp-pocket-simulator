@@ -10,7 +10,7 @@ from tools.rollout535 import fixture,reference,NativeRollout,digest,validate_car
 
 WORKERS=8
 PER=128
-START=874_000_000
+START=875_000_000
 
 def run(worker,mode,lib):
     if not 0<=worker<WORKERS or mode not in ('python','rust'):raise ValueError('Worker/mode')
@@ -38,6 +38,11 @@ def run(worker,mode,lib):
                 prof={};again=fn(b,profile=prof,fast_validation=fast)
                 if again!=result:raise ValueError('Inventory validation changed trajectory')
                 validation[fast]=prof
+            metadata={}
+            for fast in (True,False) if i%16==0 else (False,True):
+                prof={};again=fn(b,profile=prof,fast_metadata=fast)
+                if again!=result:raise ValueError('Metadata optimization changed trajectory')
+                metadata[fast]=prof
             if check!=result or cold_result!=result or fresh_result!=result:raise ValueError('Profile or cache changed result')
             # Separate microbenchmark on the identical checkpoint; not mixed into rollout time.
             times={}
@@ -45,12 +50,12 @@ def run(worker,mode,lib):
                 begin=perf_counter()
                 payload=array('i',pack(b)) if label=='list' else pack(b,raw_array=True)
                 times[label]=perf_counter()-begin
-            parts.update(old_validation=validation[False]['dynamic_validation'],new_validation=validation[True]['dynamic_validation'],old_validation_total=sum(validation[False][k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),new_validation_total=sum(validation[True][k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),old_bridge_prepare=old['preflight_pack_rng'],new_bridge_prepare=new['preflight_pack_rng'],old_bridge_decode=old['decode_rng_restore'],new_bridge_decode=new['decode_rng_restore'],old_bridge_total=sum(old[k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),new_bridge_total=sum(new[k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),pack_list=times['list'],pack_raw=times['raw'],cold_preflight_pack_rng=cold['preflight_pack_rng'],cold_catalog=cold['catalog'],cold_catalog_encoding=cold['catalog_encoding'],fresh_rng_tape=fresh['rng_tape'],fresh_decode_rng_restore=fresh['decode_rng_restore']);profiles.append(parts)
+            parts.update(old_metadata_catalog=metadata[False]['catalog'],new_metadata_catalog=metadata[True]['catalog'],old_metadata_validation=metadata[False]['dynamic_validation'],new_metadata_validation=metadata[True]['dynamic_validation'],old_metadata_prepare=metadata[False]['preflight_pack_rng'],new_metadata_prepare=metadata[True]['preflight_pack_rng'],old_metadata_total=sum(metadata[False][k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),new_metadata_total=sum(metadata[True][k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),old_validation=validation[False]['dynamic_validation'],new_validation=validation[True]['dynamic_validation'],old_validation_total=sum(validation[False][k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),new_validation_total=sum(validation[True][k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),old_bridge_prepare=old['preflight_pack_rng'],new_bridge_prepare=new['preflight_pack_rng'],old_bridge_decode=old['decode_rng_restore'],new_bridge_decode=new['decode_rng_restore'],old_bridge_total=sum(old[k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),new_bridge_total=sum(new[k] for k in ('preflight_pack_rng','native_call','decode_rng_restore')),pack_list=times['list'],pack_raw=times['raw'],cold_preflight_pack_rng=cold['preflight_pack_rng'],cold_catalog=cold['catalog'],cold_catalog_encoding=cold['catalog_encoding'],fresh_rng_tape=fresh['rng_tape'],fresh_decode_rng_restore=fresh['decode_rng_restore']);profiles.append(parts)
         frames,_=result
         if frames[-1][4]!=1:raise ValueError('Incomplete continuation')
         rows.append(dict(seed=seed,prefix=prefix,digest=digest(result),frames=len(frames),
             terminal=frames[-1][:8],wall=wall,cpu=cpu))
-    Path(f'rollout735-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
+    Path(f'rollout740-{worker}-{mode}.json').write_text(json.dumps(dict(mode=mode,worker=worker,
         initialization_seconds=initialization,profiles=profiles,peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,rows=rows),allow_nan=False))
 
 def family(reason):
@@ -81,7 +86,7 @@ def registered_pairs(eligible,lib):
         # Every selected roster is tested against itself and adjacent roster, in both seats.
         for right in sorted({left,names[(i+1)%len(names)],names[(i-1)%len(names)]}):
             for k in range(32):
-                seed=874400000+len(rows)
+                seed=875400000+len(rows)
                 cards0,z0=eligible[left];cards1,z1=eligible[right]
                 results={};pair_latency={};pair_opening={}
                 for mode in ('python','rust') if k%2==0 else ('rust','python'):
@@ -94,7 +99,7 @@ def registered_pairs(eligible,lib):
                         if a!=b:raise ValueError(f'Registered trajectory mismatch {left} {right} {seed} frame {i}: Python={a} Rust={b}')
                     raise ValueError(f'Registered trajectory/RNG mismatch {left} {right} {seed}')
                 trace,_=results['python'];rows.append(dict(left=left,right=right,seed=seed,first=k%2,frames=len(trace),terminal=trace[-1][:8],digest=digest(results['python']),wall_seconds=pair_latency,opening_seconds=pair_opening))
-    Path('registered735.json').write_text(json.dumps(rows,allow_nan=False))
+    Path('registered740.json').write_text(json.dumps(rows,allow_nan=False))
     def distribution(series):
         ordered=sorted(series)
         return dict(p50=ordered[math.ceil(len(ordered)*.5)-1],p95=ordered[math.ceil(len(ordered)*.95)-1],max=ordered[-1])
@@ -112,7 +117,7 @@ def python_registry_smoke(specs,agent_type=None,battle_type=None,line_map=None):
     for i,left in enumerate(names):
         right=names[(i+1)%len(names)]
         for leg in (0,1):
-            seed=874500000+i*2+leg
+            seed=875500000+i*2+leg
             ordered=(left,right) if leg==0 else (right,left)
             cards,zones=zip(*(specs[n] for n in ordered))
             start=perf_counter()
@@ -229,17 +234,17 @@ def coverage(path,lib):
                      python_games_passed=sum(r['ok'] for r in games),
                      python_smoke_passed=bool(games) and all(r['ok'] for r in games))
     if len(registry)!=total or set(registry)!=set(map(str,decks)):raise ValueError('Registry omitted')
-    Path('registry735.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
+    Path('registry740.json').write_text(json.dumps(dict(decks=list(registry.values()),python_games=rows,
          native_pairs=actual['paired_continuations'],lineage_audit=lineage_summary,scope='Audit routes only; no runtime integration or release'),allow_nan=False))
-    print('REGISTRY735',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
+    print('REGISTRY740',json.dumps(dict(registered=total,compiled=compiled,native_verified=eligible,
           python_reference_only=compiled-eligible,compile_blocked=total-compiled,python_smoke=smoke,lineage_audit=lineage_summary),allow_nan=False),flush=True)
     out=dict(registered_pairs=actual,python_registry_smoke=smoke,lineage_audit=lineage_summary,registered_candidates=total,compiled=compiled,native_subset_eligible=eligible,rejections=reasons,all_deck_blockers=blockers,one_listed_blocker=near,
              family_deck_counts=family_counts,family_only_candidates=family_only,blocker_count_histogram=hist,family_count_histogram=family_hist,
              closest_decks=sorted(closest,key=lambda row:(len(row['families']),len(row['blockers']),row['deck']))[:32],
              family_note='Name-based triage, not verified semantic grouping or eligibility; one-family candidate is not necessarily unlockable.',
              scope='Card/zone preflight only; does not establish policy/state compatibility.')
-    Path('coverage735.json').write_text(json.dumps(out))
-    print('COVERAGE735',json.dumps(out))
+    Path('coverage740.json').write_text(json.dumps(out))
+    print('COVERAGE740',json.dumps(out))
 
 def report():
     totals=[dict(wall=0.,cpu=0.,init=0.,rss=[]) for _ in range(2)]
@@ -247,7 +252,7 @@ def report():
     for w in range(WORKERS):
         pair=[]
         for k,m in enumerate(('python','rust')):
-            d=json.loads(Path(f'rollout735-{w}-{m}.json').read_text())
+            d=json.loads(Path(f'rollout740-{w}-{m}.json').read_text())
             if d['mode']!=m or d['worker']!=w or len(d['rows'])!=PER:raise ValueError('Incomplete shard')
             totals[k]['init']+=d['initialization_seconds'];totals[k]['rss'].append(d['peak_rss_kib'])
             for i,r in enumerate(d['rows']):
@@ -260,8 +265,8 @@ def report():
             frames+=a['frames'];coins+=a['terminal'][5];words+=a['terminal'][6];draws+=a['terminal'][3]==-1;seeds.add(a['seed'])
         speedups.append(sum(r['wall'] for r in pair[0])/sum(r['wall'] for r in pair[1]))
     if len(seeds)!=WORKERS*PER or not coins or not draws or words<=coins:raise ValueError('Coverage')
-    cov=json.loads(Path('coverage735.json').read_text())
-    registry=json.loads(Path('registry735.json').read_text())
+    cov=json.loads(Path('coverage740.json').read_text())
+    registry=json.loads(Path('registry740.json').read_text())
     manifest=registry['decks']
     if len(manifest)!=cov['registered_candidates'] or len({r['deck'] for r in manifest})!=len(manifest):raise ValueError('Incomplete all-deck manifest')
     if sum(r['native_paired_verified'] for r in manifest)!=cov['native_subset_eligible']:raise ValueError('Native coverage mismatch')
@@ -274,7 +279,7 @@ def report():
     phases={k:sum(p[k] for p in profiles)/len(profiles) for k in profiles[0]}
     def quantile(values,q):return sorted(values)[math.ceil(len(values)*q)-1]
     profile=dict(samples=len(profiles),mean_seconds=phases,phase_fractions={k:phases[k]/sum(phases[j] for j in ('preflight_pack_rng','native_call','decode_rng_restore')) for k in ('preflight_pack_rng','native_call','decode_rng_restore')},
-        validation_ab_speedup=phases['old_validation']/phases['new_validation'],validation_total_ab_speedup=phases['old_validation_total']/phases['new_validation_total'],bridge_ab_speedup=phases['old_bridge_total']/phases['new_bridge_total'],bridge_prepare_ab_speedup=phases['old_bridge_prepare']/phases['new_bridge_prepare'],bridge_decode_ab_speedup=phases['old_bridge_decode']/phases['new_bridge_decode'],pack_raw_vs_list_speedup=phases['pack_list']/phases['pack_raw'],warm_preparation_speedup=phases['cold_preflight_pack_rng']/phases['preflight_pack_rng'],rng_tape_reuse_speedup=phases['fresh_rng_tape']/phases['rng_tape'],rng_decode_reuse_speedup=phases['fresh_decode_rng_restore']/phases['decode_rng_restore'],latency_seconds={m:{'p50':quantile(values,.5),'p95':quantile(values,.95),'max':max(values)} for m,values in latency.items()},scope='Synthetic rollouts are cold by default; same checkpoint warm/cold preparation A/B uses separate instrumented calls; registered repeated rosters use bounded caches in both backends. RSS includes fixture setup.')
+        metadata_catalog_speedup=phases['old_metadata_catalog']/phases['new_metadata_catalog'],metadata_validation_speedup=phases['old_metadata_validation']/phases['new_metadata_validation'],metadata_prepare_speedup=phases['old_metadata_prepare']/phases['new_metadata_prepare'],metadata_total_speedup=phases['old_metadata_total']/phases['new_metadata_total'],validation_ab_speedup=phases['old_validation']/phases['new_validation'],validation_total_ab_speedup=phases['old_validation_total']/phases['new_validation_total'],bridge_ab_speedup=phases['old_bridge_total']/phases['new_bridge_total'],bridge_prepare_ab_speedup=phases['old_bridge_prepare']/phases['new_bridge_prepare'],bridge_decode_ab_speedup=phases['old_bridge_decode']/phases['new_bridge_decode'],pack_raw_vs_list_speedup=phases['pack_list']/phases['pack_raw'],warm_preparation_speedup=phases['cold_preflight_pack_rng']/phases['preflight_pack_rng'],rng_tape_reuse_speedup=phases['fresh_rng_tape']/phases['rng_tape'],rng_decode_reuse_speedup=phases['fresh_decode_rng_restore']/phases['decode_rng_restore'],latency_seconds={m:{'p50':quantile(values,.5),'p95':quantile(values,.95),'max':max(values)} for m,values in latency.items()},scope='Synthetic rollouts are cold by default; same checkpoint warm/cold preparation A/B uses separate instrumented calls; registered repeated rosters use bounded caches in both backends. RSS includes fixture setup.')
     out=dict(profile=profile,paired_continuations=len(seeds),exact_state_frames=frames,exact_coin_choices=coins,exact_rng_words=words,draws=draws,
         wall_seconds={m:totals[i]['wall'] for i,m in enumerate(('python','rust'))},
         cpu_seconds={m:totals[i]['cpu'] for i,m in enumerate(('python','rust'))},
@@ -287,9 +292,9 @@ def report():
             'Timing includes state preflight, packing, RNG tape, full native or Python pilot, trace decoding and terminal RNG reconstruction.',
             'Exact snapshots of declared contract at every half-turn; not full log, every effect or full Python object graph.',
             'One native call per complete continuation; unsupported states rejected before entry.'])
-    Path('metrics735.json').write_text(json.dumps(out,allow_nan=False))
-    print('ROLLOUT735',json.dumps(out,allow_nan=False))
-    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry735.json')
+    Path('metrics740.json').write_text(json.dumps(out,allow_nan=False))
+    print('ROLLOUT740',json.dumps(out,allow_nan=False))
+    if smoke['failed'] or cov['compiled']!=cov['registered_candidates']:raise ValueError('Registry smoke or compilation failures; see registry740.json')
 
 if __name__=='__main__':
     if sys.argv[1]=='report':report()
