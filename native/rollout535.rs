@@ -357,6 +357,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
   if attack.until_tails>0{let mut tails=false;for _ in 0..1024{let head=below(2,tape,&mut s.consumed)?==0;s.coins+=1;if !head{tails=true;break;}damage+=attack.until_tails;}if !tails{return None;}}
   if attack.coin==2{damage+=30*p.bench.len() as i32;}
   if attack.coin==11&&stadium.is_some(){damage+=40;}
+  let damage_before_metric=damage;
   if attack.metric>0{
    let foe=opponent.active.as_ref()?;
    let metric=match attack.metric{1=>energy_len(foe),2=>energy_len(foe)+energy_len(a),3=>(c[foe.card].passive!=0) as i32,
@@ -368,7 +369,10 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
    let bonus=attack.multiplier*if attack.threshold<0{metric}else{(metric>=attack.threshold) as i32};
    damage=if attack.replace==1{bonus}else{damage+bonus};
   }
-  if damage>0&&c[a.card].stage==1{damage+=stadium.map_or(0,|r|r.training);}
+  // Match the existing Python reference's modifier order: metrics 13, 15, 16
+  // are resolved after the training eligibility check, unlike the other metrics.
+  let training_base=if matches!(attack.metric,13|15|16){damage_before_metric}else{damage};
+  if training_base>0&&c[a.card].stage==1{damage+=stadium.map_or(0,|r|r.training);}
   if damage>0&&c[a.card].pikachu==1&&a.tool.map_or(false,|id|c[id].kind==47){damage+=30;}
   let metal_scrum=opponent.active.iter().chain(opponent.bench.iter()).any(|m|c[m.card].passive==20);
   let foe=opponent.active.as_mut()?;
