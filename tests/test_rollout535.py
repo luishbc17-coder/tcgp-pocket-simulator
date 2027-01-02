@@ -135,6 +135,22 @@ class TestRollout535(unittest.TestCase):
         self.assertEqual(summary['decks_with_unresolved_stage2'],4)
         self.assertEqual(summary['decks_with_reachable_without_intermediate'],0)
 
+    def test_ordered_multi_resource_zones_and_native_parity(self):
+        native=NativeRollout(os.environ['ROLLOUT535_LIB']) if os.getenv('ROLLOUT535_LIB') else None
+        for i in range(160):
+            b=fixture(883100000+i,i%5,multi=True)
+            self.assertTrue(all(2<=len(p.energy_types)<=3 for p in b.players))
+            expected=pack(b,raw_array=True,fast_validation=False)
+            self.assertEqual(expected,pack(b,raw_array=True))
+            if native is not None:self.assertEqual(native(b),reference(b),i)
+            else:reference(b)
+        b=fixture(883101000,0,multi=True);p=b.players[0];existing=p.energy_types
+        for invalid in ((),(existing[0],existing[0]),('invalid',),('colorless',),tuple(KINDS for KINDS in ('water','fire','metal','grass'))):
+            p.energy_types=invalid
+            with self.assertRaises(UnsupportedCheckpoint):pack(b)
+        p.energy_types=existing;p.zone_next='invalid'
+        with self.assertRaises(UnsupportedCheckpoint):pack(b)
+
     def test_bulk_rng_matches_wordwise(self):
         for seed in range(32):
             b=fixture(835000000+seed,seed%5)
@@ -158,7 +174,7 @@ class TestRollout535(unittest.TestCase):
             turn=b.turn;start=len(b.log);trace,state=reference(b)
             for e in events:events[e]+=sum(e in line for line in b.log[start:])
             self.assertEqual(trace[0][0],turn)
-            self.assertEqual(d[0],720)
+            self.assertEqual(d[0],780)
             self.assertEqual(trace[-1][4],1)
             self.assertLessEqual(trace[-1][0],30)
             coins+=trace[-1][5];draws+=trace[-1][3]==-1
@@ -425,7 +441,7 @@ class TestRollout535(unittest.TestCase):
         with self.assertRaises(UnsupportedCheckpoint):pack(b)
         m.energy.pop();p.energy_discard['metal']=-1
         with self.assertRaises(UnsupportedCheckpoint):pack(b)
-        del p.energy_discard['metal'];p.energy_types=('water','fire')
+        del p.energy_discard['metal'];p.energy_types=('water','water')
         with self.assertRaises(UnsupportedCheckpoint):pack(b)
 
     def test_mixed_ability_transfers_and_fixed_grant(self):
