@@ -5,7 +5,7 @@ const MAX_TURNS:i32=30;
 const MAX_WORDS:i32=2048;
 #[derive(Clone)] struct Attack {cost:i32,required:[i32;8],damage:i32,coin:i32,flips:i32,per_passive:i32,typed_energy:i32,per_head:i32,add:i32,metric:i32,threshold:i32,multiplier:i32,replace:i32,discard_mode:i32,discard_n:i32,discard_type:i32,heal:i32,draw_self:i32,draw_foe:i32,recoil:i32,recoil_on_ko:i32,attach:i32,attach_type:i32,attach_required:i32,deck_discard:i32,until_tails:i32,search:i32,movement:i32,allocation_slots:i32,allocation_type:i32,sleep_rule:i32,group_delta:Vec<i32>,hand_mask:i32,hand_multiplier:i32,entry_required:i32,gift_slots:i32,gift_kind:i32,gift_required:i32}
 #[derive(Clone)] struct Card {hp:i32,points:i32,retreat:i32,element:i32,second_type:i32,weakness:i32,kind:i32,stage:i32,name:i32,parent:i32,switch_stage:i32,damaged:i32,retreat_discount:i32,passive:i32,stadium_flips:i32,stadium_cap:i32,stadium_draw:i32,end_floor:i32,end_heal:i32,plaza:i32,training:i32,is_ex:i32,mart:i32,heal:i32,heal_mode:i32,heal_type:i32,heal_stage:i32,heal_group:i32,tool:[i32;14],pikachu:i32,search_mask:i32,mobility_names:i32,ability_rule:[i32;6],grant_mask:i32,grant_kind:i32,grant_n:i32,virtual_entry:i32,generated_id:i32,hand_mask:i32,transfer_mask:i32,transfer_kind:i32,attacks:Vec<Attack>}
-#[derive(Clone)] struct Mon {card:usize,damage:i32,energy:Vec<i32>,entered:i32,active_at:i32,evolved:i32,ability_turn:i32,sleep:i32,tool:Option<usize>,stack:Vec<usize>}
+#[derive(Clone,PartialEq,Eq)] struct Mon {card:usize,damage:i32,energy:Vec<i32>,entered:i32,active_at:i32,evolved:i32,ability_turn:i32,sleep:i32,tool:Option<usize>,stack:Vec<usize>}
 struct Player {zone:i32,zones:[i32;3],zone_count:usize,zone_now:i32,zone_next:i32,points:i32,turns:i32,used:i32,retreated:i32,available:i32,discard_energy:[i32;8],supporter:i32,discount:i32,stadium_used:i32,draw_mask:i32,items:Vec<usize>,tools:Vec<usize>,deck:Vec<usize>,hand:Vec<usize>,discard:Vec<usize>,active:Option<Mon>,bench:Vec<Mon>}
 struct State {turn:i32,current:usize,first:usize,winner:i32,finished:bool,consumed:usize,coins:usize,stadium:Option<usize>,p:[Player;2]}
 struct Read<'a>{s:&'a[i32],i:usize}
@@ -276,8 +276,10 @@ fn transfer_target(rule:&Card,p:&Player,c:&[Card])->Option<usize>{
  for (k,m) in p.bench.iter().enumerate(){let amount=count_energy(m,rule.transfer_kind);if has_type(&c[m.card],rule.transfer_kind)&&amount>n{best=Some(k);n=amount;}}
  best
 }
-fn strip_target(p:&Player)->Option<usize>{
- (0..1+p.bench.len()).find(|&slot|board_mon(p,slot).map_or(false,|m|m.tool.is_some()))
+// Match the experimental Python pilot's fail-closed owner selection.
+fn strip_target(p:&Player,foe:&Player)->Option<usize>{
+ (0..1+foe.bench.len()).find(|&slot|board_mon(foe,slot).map_or(false,|m|
+  m.tool.is_some()&&!p.active.iter().chain(p.bench.iter()).any(|own|own==m)))
 }
 fn remove_external_modifier(p:&mut Player,foe:&mut Player,slot:usize,c:&[Card],turn:i32,i:usize,finished:&mut bool,winner:&mut i32)->Option<()>{
  let m=board_mon_mut(foe,slot)?;let tool_id=m.tool.take()?;let lethal=m.damage>=max_hp(m,c);foe.tools.push(tool_id);
@@ -437,7 +439,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  for id in board_items{
   let rule=&c[id];
   if rule.kind==78{
-   if let Some(slot)=strip_target(opponent){
+   if let Some(slot)=strip_target(p,opponent){
     let k=p.hand.iter().position(|&x|x==id)?;p.items.push(p.hand.remove(k));
     remove_external_modifier(p,opponent,slot,c,s.turn,i,&mut s.finished,&mut s.winner)?;
     if s.finished{break 'actions;}
@@ -667,10 +669,22 @@ fn run(input:&[i32])->Option<Vec<i32>>{
   assert_eq!(gift_targets(&p,&cards,2),[2,0]);
   cards[5].kind=31;cards[5].tool[0]=20;cards[5].tool[1]=-1;cards[5].tool[2]=-1;
   foe.active.as_mut().unwrap().tool=Some(5);foe.active.as_mut().unwrap().damage=100;
-  assert_eq!(strip_target(&foe),Some(0));let(mut finished,mut winner)=(false,-1);
+  assert_eq!(strip_target(&p,&foe),Some(0));let(mut finished,mut winner)=(false,-1);
   assert_eq!(remove_external_modifier(&mut p,&mut foe,0,&cards,1,0,&mut finished,&mut winner),Some(()));
   assert_eq!(p.points,1);assert_eq!(foe.tools,[5]);assert_eq!(foe.discard,[0]);assert!(!finished);
   assert_eq!(foe.active.as_ref().unwrap().card,1);
+ }
+ #[test] fn strip_selection_rejects_equal_cross_owner_entries(){
+  let mut p=synthetic_player();let mut foe=synthetic_player();
+  p.active.as_mut().unwrap().tool=Some(4);foe.active.as_mut().unwrap().tool=Some(4);
+  assert!(p.active==foe.active); // value equality, separate ownership
+  assert_eq!(strip_target(&p,&foe),None);
+  foe.bench[1].tool=Some(4);
+  assert_eq!(strip_target(&p,&foe),Some(2));
+  p.bench[1].tool=Some(4);
+  assert_eq!(strip_target(&p,&foe),None);
+  foe.active.as_mut().unwrap().energy.push(2);
+  assert_eq!(strip_target(&p,&foe),Some(0));
  }
  #[test] fn batch_removal_preserves_original_slots_and_order(){
   let mut players=[synthetic_player(),synthetic_player()];let cards=vec![synthetic_card();4];
