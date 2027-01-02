@@ -7,6 +7,7 @@ import ctypes
 import inspect
 import struct
 import textwrap
+from collections import OrderedDict
 
 KINDS=('grass','fire','water','lightning','psychic','fighting','darkness','metal','colorless')
 IDS={v:i for i,v in enumerate(KINDS)}
@@ -84,6 +85,41 @@ class NativeProjection:
             result.append((None if a==NONE else a,None if r==NONE else r,c,board))
         return result
 
+class CachedProjection:
+    """Per-agent, per-match, immutable numeric projection cache.
+
+    Stores only compact rows, not cards, battle state, RNG or policy decisions.
+    Both entry count and projected row count are bounded.
+    """
+    def __init__(self,backend,capacity=128,row_capacity=2048):
+        if capacity<1 or row_capacity<1:raise ValueError('Invalid cache limits')
+        self.backend=backend;self.capacity=capacity;self.row_capacity=row_capacity
+        self.cache=OrderedDict();self.rows=0
+        self.stats=dict(calls=0,backend_calls=0,hits=0,evictions=0,oversize=0,max_entries=0,max_rows=0)
+
+    def __call__(self,rows,zone,attach,retreat,limit,cost,turn,mode):
+        key=(tuple((i,tuple(e),d,t) for i,e,d,t in rows),zone,attach,retreat,limit,cost,turn,mode)
+        s=self.stats;s['calls']+=1
+        if key in self.cache:
+            s['hits']+=1;self.cache.move_to_end(key)
+            return self.cache[key][0]
+        s['backend_calls']+=1
+        value=self.backend(rows,zone,attach,retreat,limit,cost,turn,mode)
+        # Freeze every nested container; the projection consumer materializes
+        # fresh mutable objects from these numeric rows on every request.
+        freeze=lambda r:(r[0],tuple(r[1]),r[2],r[3])
+        if mode==1:
+            result=tuple((freeze(a),freeze(b)) for a,b in value);weight=2*len(result)
+        else:
+            result=tuple((a,r,c,tuple(map(freeze,b))) for a,r,c,b in value);weight=sum(len(b) for _,_,_,b in result)
+        if weight>self.row_capacity:
+            s['oversize']+=1;return result
+        while self.cache and (len(self.cache)>=self.capacity or self.rows+weight>self.row_capacity):
+            _,(_,old)=self.cache.popitem(last=False);self.rows-=old;s['evictions']+=1
+        self.cache[key]=(result,weight);self.rows+=weight
+        s['max_entries']=max(s['max_entries'],len(self.cache));s['max_rows']=max(s['max_rows'],self.rows)
+        return result
+
 def materialize(board,row,evolution=None):
     from battle_engine import InPlay
     i,e,d,t=row
@@ -124,8 +160,9 @@ def extract():
     return seq,fut,compile_method(s,seq),compile_method(f,fut)
 
 class ProjectionAdapter:
-    def __init__(self,native=None):
+    def __init__(self,native=None,*,hooks=None):
         self.backend=native or python_projection
+        self.hooks=hooks
         self.stats=dict(sequence_batches=0,future_batches=0,projected_boards=0,projected_mons=0,
                         native_batches=0,fallbacks=0)
         self.native=native is not None
@@ -137,9 +174,10 @@ class ProjectionAdapter:
     def agent_class(self,base):
         from battle_engine import Battle
         from planning_agent import PlanningAgentV0914
-        from neural195 import Neural195Direct
-        if base not in (PlanningAgentV0914,Neural195Direct):return base
-        original_seq,original_fut,seq,fut=extract()
+        if base is not PlanningAgentV0914:
+            from neural195 import Neural195Direct
+            if base is not Neural195Direct:return base
+        original_seq,original_fut,seq,fut=self.hooks if self.hooks is not None else extract()
         adapter=self
         class Hooks(PlanningAgentV0914):
             def _sequence_options(self,p,foe,allow_energy=True,allow_retreat=True):
