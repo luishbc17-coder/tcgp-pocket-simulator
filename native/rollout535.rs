@@ -217,6 +217,20 @@ fn remove_active_ko(owner:&mut Player,c:&[Card],direct:bool,from_attack:bool)->O
 // context. Validate the entire plan first, then preserve caller order and
 // compensate only for earlier removals from the same indexed collection.
 #[derive(Clone,Copy)] struct Removal {owner:usize,slot:usize,direct:bool,from_attack:bool}
+// Collect against the original snapshot before scoring or moving any entry.
+fn collect_lethal_removals(players:&[Player;2],c:&[Card],defender:usize,direct_ko:bool)->Option<([Removal;8],usize)>{
+ let mut plan=[Removal{owner:0,slot:0,direct:false,from_attack:false};8];let mut n=0;
+ if defender>=2{return None;}
+ for (owner,p) in players.iter().enumerate(){
+  if p.bench.len()>3{return None;}
+  for slot in 0..1+p.bench.len(){
+   if let Some(m)=board_mon(p,slot){if m.damage>=max_hp(m,c){
+    plan[n]=Removal{owner,slot,direct:owner==defender&&slot==0&&direct_ko,from_attack:owner==defender};n+=1;
+   }}
+  }
+ }
+ Some((plan,n))
+}
 fn settle_removals(players:&mut [Player;2],c:&[Card],plan:&[Removal])->Option<()>{
  let mut seen=[0u8;2];
  for removal in plan{
@@ -460,12 +474,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  if hit{
   // A direct KO activates attacker draw first. Both simultaneous KOs are scored before promoting.
   if direct_ko&&s.p[i].active.as_ref().map_or(false,|m|tool_hook(m,c,13)==3){draw(&mut s.p[i],1);}
-  let mut pending=[Removal{owner:0,slot:0,direct:false,from_attack:false};2];let mut n=0;
-  for victim in 0..2{
-   if s.p[victim].active.as_ref().map_or(false,|m|m.damage>=max_hp(m,c)){
-    pending[n]=Removal{owner:victim,slot:0,direct:victim==j&&direct_ko,from_attack:victim==j};n+=1;
-   }
-  }
+  let (pending,n)=collect_lethal_removals(&s.p,c,j,direct_ko)?;
   settle_removals(&mut s.p,c,&pending[..n])?;
   let conditions=[(s.p[0].points>=3) as i32+(s.p[1].active.is_none()&&s.p[1].bench.is_empty()) as i32,
                   (s.p[1].points>=3) as i32+(s.p[0].active.is_none()&&s.p[0].bench.is_empty()) as i32];
@@ -569,6 +578,41 @@ fn run(input:&[i32])->Option<Vec<i32>>{
   assert_eq!(settle_removals(&mut ascending,&cards,&[remove(0,1),remove(0,3)]),Some(()));
   assert_eq!(ascending[0].discard,[1,3]);assert_eq!(ascending[0].bench[0].card,2);
   assert_eq!(ascending[1].points,2);
+ }
+ // Exhaust all lethal masks for two full four-entry boards, both defender
+ // identities and direct flags. Verify stable ordering and conservation.
+ #[test] fn lethal_snapshot_exhaustive(){
+  let mut cards=vec![synthetic_card();5];cards[4].tool[0]=20;cards[4].tool[1]=-1;cards[4].tool[2]=-1;
+  for mask in 0u16..256{for defender in 0..2{for direct in [false,true]{
+   let mut players=[synthetic_player(),synthetic_player()];
+   for owner in 0..2{for slot in 0..4{
+    let m=board_mon_mut(&mut players[owner],slot).unwrap();
+    if slot==3{m.tool=Some(4);}
+    let limit=max_hp(m,&cards);
+    m.damage=if mask&(1u16<<(owner*4+slot))!=0{limit}else{limit-1};
+   }}
+   let (plan,n)=collect_lethal_removals(&players,&cards,defender,direct).unwrap();
+   assert_eq!(n,mask.count_ones() as usize);
+   let expected:Vec<_>=(0..8).filter(|&k|mask&(1u16<<k)!=0).map(|k|(k/4,k%4)).collect();
+   assert_eq!(plan[..n].iter().map(|r|(r.owner,r.slot)).collect::<Vec<_>>(),expected);
+   for r in &plan[..n]{assert_eq!(r.direct,direct&&r.owner==defender&&r.slot==0);assert_eq!(r.from_attack,r.owner==defender);}
+   assert_eq!(settle_removals(&mut players,&cards,&plan[..n]),Some(()));
+   for owner in 0..2{
+    let removed:Vec<_>=(0..4).filter(|&slot|mask&(1u16<<(owner*4+slot))!=0).collect();
+    let survivors:Vec<_>=(0..4).filter(|slot|!removed.contains(slot)).collect();
+    let p=&players[owner];assert_eq!(p.discard,removed);
+    assert_eq!(p.active.iter().chain(p.bench.iter()).map(|m|m.card).collect::<Vec<_>>(),survivors);
+    assert_eq!(players[1-owner].points,removed.len() as i32);
+    assert_eq!(p.discard_energy,[removed.len() as i32,removed.len() as i32,0,0,0,0,0,0]);
+    assert_eq!(p.tools.len(),removed.contains(&3) as usize);
+   }
+  }}}
+  // A sparse snapshot must not invent absent entries.
+  let mut players=[synthetic_player(),synthetic_player()];
+  players[0].active=None;players[0].bench.clear();players[1].bench.truncate(1);
+  players[1].bench[0].damage=100;
+  let (plan,n)=collect_lethal_removals(&players,&cards,1,true).unwrap();
+  assert_eq!(n,1);assert_eq!((plan[0].owner,plan[0].slot,plan[0].direct),(1,1,false));
  }
  #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[720,1,0]).is_none());}
 }
