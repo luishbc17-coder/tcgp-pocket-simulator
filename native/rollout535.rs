@@ -177,15 +177,62 @@ fn expire_tools(p:&mut Player,c:&[Card],hook:i32){
 }
 fn board_mon(p:&Player,k:usize)->Option<&Mon>{if k==0{p.active.as_ref()}else{p.bench.get(k-1)}}
 fn board_mon_mut(p:&mut Player,k:usize)->Option<&mut Mon>{if k==0{p.active.as_mut()}else{p.bench.get_mut(k-1)}}
+// Fixed-width, snapshot-based board updates. Selection and validation finish
+// before mutation; slots refer to the original board and may not repeat.
+fn apply_board_deltas(p:&mut Player,updates:&[(usize,i32)])->Option<()>{
+ let mut values=[None;4];
+ for &(slot,delta) in updates{
+  if slot>=values.len()||values[slot].is_some(){return None;}
+  values[slot]=Some(board_mon(p,slot)?.damage.checked_add(delta)?.max(0));
+ }
+ for (slot,value) in values.into_iter().enumerate(){
+  if let Some(damage)=value{board_mon_mut(p,slot)?.damage=damage;}
+ }
+ Some(())
+}
+fn adjust_selected(p:&mut Player,delta:i32,select:impl Fn(&Mon)->bool)->Option<()>{
+ let mut updates=[(0,0);4];let mut n=0;
+ for slot in 0..1+p.bench.len(){
+  if let Some(m)=board_mon(p,slot){if select(m){if n>=updates.len(){return None;}updates[n]=(slot,delta);n+=1;}}
+ }
+ apply_board_deltas(p,&updates[..n])
+}
+fn take_board_entry(owner:&mut Player,slot:usize)->Option<Mon>{
+ if slot==0{owner.active.take()}else if slot<=owner.bench.len(){Some(owner.bench.remove(slot-1))}else{None}
+}
 // Direct attachment damage is not attack damage: no attack-triggered Tool hooks.
-fn remove_active_ko(owner:&mut Player,c:&[Card],direct:bool,from_attack:bool)->Option<i32>{
- let mut knocked=owner.active.take()?;let hook=tool_hook(&knocked,c,13);
+fn remove_board_entry(owner:&mut Player,slot:usize,c:&[Card],direct:bool,from_attack:bool)->Option<i32>{
+ let mut knocked=take_board_entry(owner,slot)?;let hook=tool_hook(&knocked,c,13);
  discard_units(&mut owner.discard_energy,knocked.energy.drain(..));knocked.stack.push(knocked.card);
  if direct&&hook==2{let n=knocked.stack.len().min(10-owner.hand.len());owner.hand.extend(knocked.stack.drain(..n));}
  owner.discard.extend(knocked.stack);
  if from_attack&&hook==1{let n=5usize.saturating_sub(owner.hand.len());draw(owner,n);}
  if let Some(id)=knocked.tool{owner.tools.push(id);}
  Some(c[knocked.card].points)
+}
+fn remove_active_ko(owner:&mut Player,c:&[Card],direct:bool,from_attack:bool)->Option<i32>{
+ remove_board_entry(owner,0,c,direct,from_attack)
+}
+// Entries identify original owner/slot; caller supplies the existing lifecycle
+// context. Validate the entire plan first, then preserve caller order and
+// compensate only for earlier removals from the same indexed collection.
+#[derive(Clone,Copy)] struct Removal {owner:usize,slot:usize,direct:bool,from_attack:bool}
+fn settle_removals(players:&mut [Player;2],c:&[Card],plan:&[Removal])->Option<()>{
+ let mut seen=[0u8;2];
+ for removal in plan{
+  let owner=removal.owner;let slot=removal.slot;
+  if owner>=2||slot>=4||seen[owner]&(1u8<<slot)!=0{return None;}
+  if board_mon(&players[owner],slot).is_none(){return None;}
+  seen[owner]|=1u8<<slot;
+ }
+ let mut removed=[0u8;2];
+ for removal in plan{
+  let owner=removal.owner;let slot=removal.slot;
+  let prior=if slot==0{0}else{(removed[owner]&((1u8<<slot)-1)&!1u8).count_ones() as usize};
+  let points=remove_board_entry(&mut players[owner],slot-prior,c,removal.direct,removal.from_attack)?;
+  removed[owner]|=1u8<<slot;players[1-owner].points+=points;
+ }
+ Some(())
 }
 fn zone_grant(p:&mut Player,foe:&mut Player,k:usize,kind:i32,n:i32,turn:i32,i:usize,c:&[Card],finished:&mut bool,winner:&mut i32)->Option<()>{
  for _ in 0..n{
@@ -257,7 +304,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
   }else if d.kind==29{let k=rising_target(p,c)?;swap_active(p,k,s.turn)?;}
   else if matches!(d.kind,48..=50){if let Some(k)=random_slot(&p.deck,c,|x|x.search_mask&search_mask_for_trainer(d.kind)!=0,tape,&mut s.consumed)?{p.hand.push(p.deck.remove(k));}}
   else if matches!(d.kind,56..=59){let k=mobility_target(d.kind,p,opponent,c)?;if matches!(d.kind,56|59){swap_active(opponent,k,s.turn)?;}else{swap_active(p,k,s.turn)?;}}
-  else if d.heal_group==1{for m in p.active.iter_mut().chain(p.bench.iter_mut()){if count_energy(m,d.heal_type)>0{m.damage=(m.damage-d.heal).max(0);}}}
+  else if d.heal_group==1{adjust_selected(p,-d.heal,|m|count_energy(m,d.heal_type)>0)?;}
   else{let m=p.active.as_mut()?;m.damage=(m.damage-d.heal).max(0);if d.kind==24{m.sleep=0;}}
  }
  if let Some(k)=p.hand.iter().position(|&id|matches!(c[id].kind,11|12)&&switch_target(&c[id],opponent,c).is_some()){
@@ -413,12 +460,13 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
  if hit{
   // A direct KO activates attacker draw first. Both simultaneous KOs are scored before promoting.
   if direct_ko&&s.p[i].active.as_ref().map_or(false,|m|tool_hook(m,c,13)==3){draw(&mut s.p[i],1);}
+  let mut pending=[Removal{owner:0,slot:0,direct:false,from_attack:false};2];let mut n=0;
   for victim in 0..2{
    if s.p[victim].active.as_ref().map_or(false,|m|m.damage>=max_hp(m,c)){
-    let points=remove_active_ko(&mut s.p[victim],c,victim==j&&direct_ko,victim==j)?;
-    s.p[1-victim].points+=points;
+    pending[n]=Removal{owner:victim,slot:0,direct:victim==j&&direct_ko,from_attack:victim==j};n+=1;
    }
   }
+  settle_removals(&mut s.p,c,&pending[..n])?;
   let conditions=[(s.p[0].points>=3) as i32+(s.p[1].active.is_none()&&s.p[1].bench.is_empty()) as i32,
                   (s.p[1].points>=3) as i32+(s.p[0].active.is_none()&&s.p[0].bench.is_empty()) as i32];
   if conditions[0]>0||conditions[1]>0{s.finished=true;s.winner=if conditions[0]>conditions[1]{0}else if conditions[1]>conditions[0]{1}else{-1};}
@@ -436,7 +484,7 @@ fn step(s:&mut State,c:&[Card],tape:&[i32])->Option<()> {
   if let Some(m)=p.active.as_mut(){if tool_hook(m,c,12)==1{m.damage=(m.damage-10).max(0);}}
   if p.active.as_ref().map_or(false,|m|c[m.card].passive==5){draw(p,1);}
   if let Some(rule)=stadium{if rule.end_floor>p.hand.len() as i32{let n=(rule.end_floor-p.hand.len() as i32) as usize;draw(p,n);}
-   if rule.end_heal>0{for m in p.active.iter_mut().chain(p.bench.iter_mut()){if count_energy(m,2)>0{m.damage=(m.damage-rule.end_heal).max(0);}}}
+   if rule.end_heal>0{adjust_selected(p,-rule.end_heal,|m|count_energy(m,2)>0)?;}
   }
   expire_tools(&mut s.p[j],c,2);
   for owner in [i,j]{let p=&mut s.p[owner];for m in p.active.iter_mut().chain(p.bench.iter_mut()){
@@ -483,6 +531,44 @@ fn run(input:&[i32])->Option<Vec<i32>>{
   assert_eq!(count_energy(&m,1),2);assert_eq!(remove_type(&mut m,1,1),Some(()));assert_eq!(m.energy,vec![2,1,0,6,2]);
   assert_eq!(take_type(&mut m,2),2);assert_eq!(m.energy,vec![1,0,6]);grant(&mut m,3,2);
   let mut discarded=[0;8];discard_units(&mut discarded,m.energy.drain(..2));assert_eq!(m.energy,vec![6,3,3]);assert_eq!(discarded,[1,1,0,0,0,0,0,0]);
+ }
+ fn synthetic_entry(card:usize,damage:i32)->Mon{
+  Mon{card,damage,energy:vec![0,1],entered:-1,active_at:-1,evolved:-1,ability_turn:-1,sleep:0,tool:None,stack:Vec::new()}
+ }
+ fn synthetic_player()->Player{
+  Player{zone:0,points:0,turns:0,used:0,retreated:0,available:0,discard_energy:[0;8],supporter:0,discount:0,stadium_used:0,draw_mask:0,items:Vec::new(),tools:Vec::new(),deck:Vec::new(),hand:Vec::new(),discard:Vec::new(),
+   active:Some(synthetic_entry(0,30)),bench:vec![synthetic_entry(1,10),synthetic_entry(2,20),synthetic_entry(3,40)]}
+ }
+ fn synthetic_card()->Card{
+  Card{hp:100,points:1,retreat:0,element:0,second_type:-1,weakness:-1,kind:0,stage:0,name:0,parent:-1,switch_stage:-2,damaged:0,retreat_discount:0,passive:0,stadium_flips:0,stadium_cap:0,stadium_draw:0,end_floor:0,end_heal:0,plaza:0,training:0,is_ex:0,mart:0,heal:0,heal_mode:0,heal_type:-1,heal_stage:-1,heal_group:0,tool:[0;14],pikachu:0,search_mask:0,mobility_names:0,ability_rule:[0;6],attacks:Vec::new()}
+ }
+ fn damages(p:&Player)->Vec<i32>{p.active.iter().chain(p.bench.iter()).map(|m|m.damage).collect()}
+ #[test] fn board_deltas_validate_entire_plan_before_commit(){
+  let mut p=synthetic_player();let original=damages(&p);
+  assert_eq!(apply_board_deltas(&mut p,&[(1,20),(4,1)]),None);assert_eq!(damages(&p),original);
+  assert_eq!(apply_board_deltas(&mut p,&[(1,20),(1,-20)]),None);assert_eq!(damages(&p),original);
+  assert_eq!(apply_board_deltas(&mut p,&[(1,20),(2,i32::MAX)]),None);assert_eq!(damages(&p),original);
+  assert_eq!(apply_board_deltas(&mut p,&[(3,-50),(1,5)]),Some(()));assert_eq!(damages(&p),[30,15,20,0]);
+  assert_eq!(adjust_selected(&mut p,-10,|m|m.damage>=20),Some(()));assert_eq!(damages(&p),[20,15,10,0]);
+ }
+ #[test] fn batch_removal_preserves_original_slots_and_order(){
+  let mut players=[synthetic_player(),synthetic_player()];let cards=vec![synthetic_card();4];
+  let remove=|owner,slot|Removal{owner,slot,direct:false,from_attack:false};
+  let bad=[remove(0,1),remove(1,4)];assert_eq!(settle_removals(&mut players,&cards,&bad),None);
+  assert_eq!(settle_removals(&mut players,&cards,&[remove(0,1),remove(0,1)]),None);
+  assert_eq!(players[0].bench.len(),3);assert!(players[0].discard.is_empty());assert_eq!(players[1].points,0);
+  let plan=[remove(0,3),remove(1,0),remove(0,1),remove(0,0)];
+  assert_eq!(settle_removals(&mut players,&cards,&plan),Some(()));
+  assert_eq!(players[0].discard,[3,1,0]);assert_eq!(players[1].discard,[0]);
+  assert_eq!(players[0].bench.iter().map(|m|m.card).collect::<Vec<_>>(),[2]);
+  assert_eq!(players[1].bench.len(),3);assert!(players.iter().all(|p|p.active.is_none()));
+  assert_eq!(players[0].discard_energy,[3,3,0,0,0,0,0,0]);assert_eq!(players[1].discard_energy,[1,1,0,0,0,0,0,0]);
+  assert_eq!([players[0].points,players[1].points],[1,3]);
+  let mut ascending=[synthetic_player(),synthetic_player()];
+  assert_eq!(settle_removals(&mut ascending,&cards,&[]),Some(()));
+  assert_eq!(settle_removals(&mut ascending,&cards,&[remove(0,1),remove(0,3)]),Some(()));
+  assert_eq!(ascending[0].discard,[1,3]);assert_eq!(ascending[0].bench[0].card,2);
+  assert_eq!(ascending[1].points,2);
  }
  #[test] fn rejects_invalid(){assert!(run(&[]).is_none());assert!(run(&[720,1,0]).is_none());}
 }
